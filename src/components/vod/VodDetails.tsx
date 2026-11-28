@@ -298,7 +298,8 @@ export function VodDetails({
   const handleBackdropPalette = useCallback((palette: ArtworkPalette | null) => {
     setBackdropPalette(palette ?? undefined);
   }, []);
-  const titleRow = <VodTitleRow title={detail?.name ?? title ?? ""} />;
+  const detailPoster = detail?.logo || poster;
+  const titleRow = <VodTitleRow title={detail?.name || title || ""} />;
 
   if (resource.state === "loading" || resource.state === "idle") {
     return (
@@ -359,7 +360,7 @@ export function VodDetails({
     <section className="vod-details loaded" aria-busy={playbackPending}>
       <VodBackdrop
         url={detail.metadata.backdrops[0]}
-        poster={detail.logo}
+        poster={detailPoster}
         posterPalette={posterPalette}
         onPalette={handleBackdropPalette}
       />
@@ -429,7 +430,7 @@ export function VodDetails({
           </div>
         </div>
         <Artwork
-          src={detail.logo}
+          src={detailPoster}
           alt={t("vod.movieArtwork")}
           kind="poster"
           width={posterBox.width}

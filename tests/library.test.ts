@@ -605,6 +605,106 @@ test("movie details and series seasons and episodes are cached independently", a
   expect(disk.has("xtream:pl-1:v1:series:200")).toBe(true);
 });
 
+test.each(["movie", "series"] as const)(
+  "blank cached %s details recover without repeatedly fetching healthy details",
+  async (kind) => {
+    const fetch = provider();
+    vi.stubGlobal("fetch", fetch);
+    const { useLibrary } = await loadStore();
+    useLibrary.getState().selectPlaylist(playlist());
+    const id = kind === "movie" ? "100" : "200";
+    const key = `xtream:pl-1:${kind}:${id}`;
+    const cacheKey = `xtream:pl-1:v1:${kind}:${id}`;
+    disk.set(cacheKey, JSON.stringify({ name: "", logo: "" }));
+    const load = () =>
+      kind === "movie"
+        ? useLibrary.getState().loadMovie(key)
+        : useLibrary.getState().loadSeries(key);
+    const resource = () =>
+      kind === "movie"
+        ? useLibrary.getState().movieDetails[key]
+        : useLibrary.getState().seriesDetails[key];
+    await load();
+    const name = kind === "movie" ? "Provider Movie Name" : "Provider Series Name";
+    expect(resource()).toMatchObject({ state: "loaded", value: { name } });
+    expect(JSON.parse(String(disk.get(cacheKey))).name).toBe(name);
+
+    if (kind === "movie") {
+      const value = useLibrary.getState().movieDetails[key].value;
+      if (!value) throw new Error("Expected loaded Movie details");
+      useLibrary.setState({
+        movieDetails: {
+          [key]: {
+            state: "loaded",
+            value: { ...value, name: "", logo: "", plot: "", extension: undefined },
+          },
+        },
+      });
+    } else {
+      const value = useLibrary.getState().seriesDetails[key].value;
+      if (!value) throw new Error("Expected loaded Series details");
+      useLibrary.setState({
+        seriesDetails: {
+          [key]: {
+            state: "loaded",
+            value: { ...value, name: "", logo: "", seasons: [], episodes: [] },
+          },
+        },
+      });
+    }
+    await load();
+    expect(resource()).toMatchObject({ state: "loaded", value: { name } });
+    await load();
+    expect(
+      fetch.mock.calls.filter(
+        ([url]) =>
+          new URL(String(url)).searchParams.get("action") ===
+          (kind === "movie" ? "get_vod_info" : "get_series_info"),
+      ),
+    ).toHaveLength(1);
+  },
+);
+
+test.each(["movie", "series"] as const)(
+  "sparse %s details retain the catalogue title and artwork",
+  async (kind) => {
+    const poster = "https://images.example/catalogue.jpg";
+    vi.stubGlobal(
+      "fetch",
+      provider({
+        get_vod_streams: [
+          { stream_id: "100", name: "Catalogue Movie", category_id: "10", stream_icon: poster },
+        ],
+        get_series: [
+          { series_id: "200", name: "Catalogue Series", category_id: "20", cover: poster },
+        ],
+        get_vod_info: { info: {}, movie_data: { stream_id: "100" } },
+        get_series_info: {
+          info: {},
+          episodes: { "1": [{ id: "201", title: "Pilot", episode_num: 1 }] },
+        },
+      }),
+    );
+    const { useLibrary } = await loadStore();
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategories(kind);
+    await useLibrary.getState().loadCategory(kind === "movie" ? "movie:10" : "series:20");
+    if (kind === "movie") {
+      await useLibrary.getState().loadMovie("xtream:pl-1:movie:100");
+      expect(useLibrary.getState().movieDetails["xtream:pl-1:movie:100"]).toMatchObject({
+        state: "loaded",
+        value: { name: "Catalogue Movie", logo: poster },
+      });
+    } else {
+      await useLibrary.getState().loadSeries("xtream:pl-1:series:200");
+      expect(useLibrary.getState().seriesDetails["xtream:pl-1:series:200"]).toMatchObject({
+        state: "loaded",
+        value: { name: "Catalogue Series", logo: poster },
+      });
+    }
+  },
+);
+
 test("resolved Continue progress opens details before its category or favourites load", async () => {
   localStorage.setItem(
     "openiptv.personal",

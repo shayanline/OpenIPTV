@@ -56,18 +56,33 @@ function libraryFetch(
     movieCategories?: unknown[];
     seriesCategories?: unknown[];
     failMovieDetailOnce?: boolean;
+    failSeriesDetailOnce?: boolean;
+    emptyDetailOnce?: "movie" | "series";
     failIndexCount?: number;
     unplayableEpisode?: boolean;
     seriesInfo?: unknown;
   } = {},
 ) {
   let failMovieDetail = options.failMovieDetailOnce ?? false;
+  let failSeriesDetail = options.failSeriesDetailOnce ?? false;
+  let emptyDetail = options.emptyDetailOnce;
   let failIndexCount = options.failIndexCount ?? 0;
   return vi.fn(async (input: string | URL) => {
     const url = new URL(String(input));
     const action = url.searchParams.get("action") ?? "authenticate";
+    if (
+      (action === "get_vod_info" && emptyDetail === "movie") ||
+      (action === "get_series_info" && emptyDetail === "series")
+    ) {
+      emptyDetail = undefined;
+      return response({});
+    }
     if (action === "get_vod_info" && failMovieDetail) {
       failMovieDetail = false;
+      return response({ error: "fixture failure" }, 503);
+    }
+    if (action === "get_series_info" && failSeriesDetail) {
+      failSeriesDetail = false;
       return response({ error: "fixture failure" }, 503);
     }
     if (
@@ -1954,6 +1969,46 @@ test("failed Movie details expose one local Retry action", async () => {
   await settle(0);
   expect(screen.getByText("A provider supplied plot")).toBeTruthy();
 });
+
+test.each([
+  ["Movies", "movie", "network"],
+  ["Series", "series", "network"],
+  ["Movies", "movie", "empty"],
+  ["Series", "series", "empty"],
+] as const)(
+  "%s retries a %s detail failure on reopen after %s replies",
+  async (mode, kind, failure) => {
+    const { fetch } = await mountLibrary({
+      ...(failure === "empty"
+        ? { emptyDetailOnce: kind }
+        : { failMovieDetailOnce: kind === "movie", failSeriesDetailOnce: kind === "series" }),
+    });
+    await chooseMode(mode);
+    const title = kind === "movie" ? /Film, exactly/ : /Series, exactly/;
+    await chooseButton(title);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeTruthy();
+    press(KEY.BACK);
+    await settle(0);
+    expect(document.querySelector(".vod-details")).toBeNull();
+    await chooseButton(title);
+    expect(document.querySelector(".vod-details.loaded")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    const action = kind === "movie" ? "get_vod_info" : "get_series_info";
+    expect(
+      fetch.mock.calls.filter(
+        ([input]) => new URL(String(input)).searchParams.get("action") === action,
+      ),
+    ).toHaveLength(2);
+    press(KEY.BACK);
+    await settle(0);
+    await chooseButton(title);
+    expect(
+      fetch.mock.calls.filter(
+        ([input]) => new URL(String(input)).searchParams.get("action") === action,
+      ),
+    ).toHaveLength(2);
+  },
+);
 
 test("Series Play requires OK and ignores Right", async () => {
   await mountLibrary();
