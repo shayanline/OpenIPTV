@@ -1704,6 +1704,61 @@ const mountSeekable = () => {
   return { ...mounted, engine };
 };
 
+test.each([false, true])(
+  "native finite seeking reopens a released decoder and preserves paused intent: %s",
+  (paused) => {
+    playerMock.tizen = true;
+    const { result, engine } = mountSeekable();
+    if (paused) act(() => result.current.setPlaying(false));
+    engine.pause.mockClear();
+    engine.play.mockClear();
+    engine.stop.mockClear();
+    act(() => result.current.seekBy(10));
+    act(() => result.current.flushSeek());
+    expect(engine.seekTo).not.toHaveBeenCalled();
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(engine.stop).toHaveBeenCalledExactlyOnceWith();
+    expect(engine.play).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ mode: "finite", startSeconds: 70 }),
+    );
+    expect(engine.stop.mock.invocationCallOrder[0]).toBeLessThan(
+      engine.play.mock.invocationCallOrder[0],
+    );
+    expect(result.current.snapshot.target?.resumeAt).toBe(70);
+    expect(result.current.snapshot.phase).toBe("connecting");
+    expect(result.current.snapshot.paused).toBe(paused);
+    engine.clock.position = 70;
+    act(() => engine.emit({ type: "playing" }));
+    expect(result.current.snapshot.phase).toBe(paused ? "paused" : "playing");
+    expect(result.current.snapshot.position).toBe(70);
+    expect(engine.pause).toHaveBeenCalledTimes(paused ? 1 : 0);
+  },
+);
+
+test("native finite seeking commits only the newest preview and ignores input while reopening", () => {
+  playerMock.tizen = true;
+  const { result, engine } = mountSeekable();
+  engine.play.mockClear();
+  engine.stop.mockClear();
+  act(() => result.current.seekBy(10));
+  act(() => result.current.seekBy(20));
+  act(() => result.current.flushSeek());
+  expect(engine.play).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ startSeconds: 90 }),
+  );
+  act(() => result.current.seekBy(30));
+  act(() => result.current.flushSeek());
+  expect(engine.play).toHaveBeenCalledTimes(1);
+  expect(engine.stop).toHaveBeenCalledTimes(1);
+  expect(engine.seekTo).not.toHaveBeenCalled();
+  engine.clock.position = 90;
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.seekBy(15));
+  act(() => result.current.flushSeek());
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 105 }));
+  expect(engine.play).toHaveBeenCalledTimes(2);
+});
+
 test("flushSeek commits a pending seek immediately and clears the overlay", async () => {
   const { result, engine } = mountSeekable();
   act(() => result.current.seekBy(10));

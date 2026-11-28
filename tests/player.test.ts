@@ -6,6 +6,7 @@ import {
   type PlayerEvent,
   type PlayerOpenRequest,
 } from "../src/services/player";
+import { SEEK_TIMEOUT_MS } from "../src/services/playbackRange";
 
 interface FakeHlsInstance {
   source: string;
@@ -1439,9 +1440,135 @@ test("an absolute AVPlay seek resolves false when the engine never calls back", 
   player.play(finiteRequest());
   av.prepared?.ok();
   const pending = player.seekTo(45);
-  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS);
 
   await expect(pending).resolves.toBe(false);
+});
+
+test.each([true, false])(
+  "a slow native seek serves cached reads and coalesces playing intent: %s",
+  async (playing) => {
+    player.play(finiteRequest());
+    av.prepared?.ok();
+    player.pause();
+    const before = player.getClock();
+    const stats = player.getStats();
+    let complete = () => {};
+    av.seekTo = (_milliseconds, ok) => {
+      complete = ok;
+    };
+    const queries = [
+      vi.spyOn(av, "getState"),
+      vi.spyOn(av, "getCurrentTime"),
+      vi.spyOn(av, "getDuration"),
+      vi.spyOn(av, "getStreamingProperty"),
+      vi.spyOn(av, "getCurrentStreamInfo"),
+      vi.spyOn(av, "getTotalTrackInfo"),
+    ];
+    const seek = player.seekTo(45);
+    const counts = queries.map((query) => query.mock.calls.length);
+    const calls = av.calls.slice();
+    player.resumePlayback();
+    player.resumePlayback();
+    if (!playing) player.pause();
+    player.setFit("fill");
+    player.selectTrack("audio", 1);
+    player.hide();
+    player.show();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(player.getClock()).toEqual(before);
+    expect(player.getPosition()).toBe(before.position);
+    expect(player.getDuration()).toBe(before.duration);
+    expect(player.getStats()).toEqual(stats);
+    expect(player.canPause()).toBe(true);
+    expect(queries.map((query) => query.mock.calls.length)).toEqual(counts);
+    expect(av.calls).toEqual(calls);
+    complete();
+    await expect(seek).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(av.calls.filter((call) => call === "play")).toHaveLength(playing ? 2 : 1);
+    expect(av.getState()).toBe(playing ? "PLAYING" : "PAUSED");
+  },
+);
+
+test("a seek timeout cannot release the native API fence or start overlapping seeks", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  player.pause();
+  const callbacks: Array<() => void> = [];
+  const nativeSeek = vi.fn((_milliseconds: number, ok: () => void) => callbacks.push(ok));
+  av.seekTo = nativeSeek;
+  const first = player.seekTo(45);
+  await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS);
+  await expect(first).resolves.toBe(false);
+  player.resumePlayback();
+  const second = player.seekTo(90);
+  expect(nativeSeek).toHaveBeenCalledTimes(1);
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
+  callbacks[0]();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(nativeSeek).toHaveBeenCalledTimes(2);
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
+  callbacks[1]();
+  await expect(second).resolves.toBe(true);
+  player.resumePlayback();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(2);
+  expect(av.calls.filter((call) => call.startsWith("open:"))).toHaveLength(1);
+});
+
+test.each(["stop", "replace"] as const)(
+  "%s waits for a native seek callback and discards superseded opens",
+  async (action) => {
+    player.play(finiteRequest());
+    av.prepared?.ok();
+    player.pause();
+    let complete = () => {};
+    av.seekTo = (_milliseconds, ok) => {
+      complete = ok;
+    };
+    const seek = player.seekTo(45);
+    const calls = av.calls.slice();
+    if (action === "stop") {
+      player.stop();
+    } else {
+      player.play(finiteRequest("http://example.invalid/superseded.mp4"));
+      player.play(finiteRequest("http://example.invalid/newest.mp4"));
+    }
+    expect(av.calls).toEqual(calls);
+    expect(player.getClock().position).toBeNull();
+    complete();
+    await expect(seek).resolves.toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    if (action === "stop") {
+      expect(av.calls.at(-1)).toBe("close");
+    } else {
+      expect(av.calls).toContain("open:http://example.invalid/newest.mp4");
+      expect(av.calls).not.toContain("open:http://example.invalid/superseded.mp4");
+      av.prepared?.ok();
+      expect(av.calls.filter((call) => call === "play")).toHaveLength(2);
+    }
+  },
+);
+
+test("seeking during initial resume starts playback only once after the latest seek", async () => {
+  const callbacks: Array<() => void> = [];
+  av.seekTo = (_milliseconds, ok) => {
+    callbacks.push(ok);
+  };
+  player.play(finiteRequest(undefined, { startSeconds: 35 }));
+  av.prepared?.ok();
+  const newer = player.seekTo(75);
+  expect(callbacks).toHaveLength(1);
+  callbacks[0]();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(callbacks).toHaveLength(2);
+  expect(av.calls).not.toContain("play");
+  callbacks[1]();
+  await expect(newer).resolves.toBe(true);
+  player.resumePlayback();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
 });
 
 test("AVPlay waits for the resume seek callback before reading tracks or starting play", async () => {
@@ -1460,7 +1587,7 @@ test("AVPlay waits for the resume seek callback before reading tracks or startin
   expect(av.calls).toContain("play");
 });
 
-test("a transient first AVPlay seek rejection retries without another viewer request", async () => {
+test("an AVPlay seek rejection never retries an operation the SDK may still own", async () => {
   player.play(finiteRequest());
   av.prepared?.ok();
   let attempts = 0;
@@ -1471,8 +1598,65 @@ test("a transient first AVPlay seek rejection retries without another viewer req
   const pending = player.seekTo(45);
   expect(attempts).toBe(1);
   await vi.advanceTimersByTimeAsync(200);
+  await expect(pending).resolves.toBe(false);
+  expect(attempts).toBe(1);
+});
+
+test("a synchronous SDK bridge error followed by late seek success remains one operation", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  let complete = () => {};
+  const seek = vi.fn((_milliseconds, ok, fail) => {
+    complete = ok;
+    fail({ name: "UnknownError" });
+  });
+  av.seekTo = seek;
+  let settled = false;
+  const pending = player.seekTo(45).then((moved) => {
+    settled = true;
+    return moved;
+  });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(seek).toHaveBeenCalledOnce();
+  expect(settled).toBe(false);
+  complete();
   await expect(pending).resolves.toBe(true);
-  expect(attempts).toBe(2);
+  expect(seek).toHaveBeenCalledOnce();
+});
+
+test("an asynchronous seek failure does not start an automatic second native seek", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  let fail = () => {};
+  const seek = vi.fn((_milliseconds, _ok, error) => {
+    fail = () => error({ name: "UnknownError" });
+  });
+  av.seekTo = seek;
+  const pending = player.seekTo(45);
+  fail();
+  await expect(pending).resolves.toBe(false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(seek).toHaveBeenCalledOnce();
+});
+
+test("a pending full decoder release survives a newer retained open", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  let complete = () => {};
+  av.seekTo = (_milliseconds, ok) => {
+    complete = ok;
+  };
+  const pending = player.seekTo(45);
+  player.stop();
+  player.play(finiteRequest("http://example.invalid/reopened.mp4"));
+  expect(av.calls).not.toContain("close");
+  complete();
+  await expect(pending).resolves.toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(av.calls.indexOf("close")).toBeGreaterThanOrEqual(0);
+  expect(av.calls.indexOf("close")).toBeLessThan(
+    av.calls.indexOf("open:http://example.invalid/reopened.mp4"),
+  );
 });
 
 test("an AVPlay seek retry never runs against a replacement target", async () => {
