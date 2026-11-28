@@ -334,7 +334,9 @@ const hlsDynamicRange = (
 ): PlaybackDynamicRange | undefined => {
   const range = hlsVideoRange(videoRange);
   const supplemental = String(supplementalCodecs ?? "");
-  if (/(?:^|[\s,"])(?:dvh1|dvhe|dav1|dva1)\./i.test(`${String(codecs ?? "")},${supplemental}`)) {
+  if (
+    /(?:^|[\s,"])(?:dvh1|dvhe|dav1|dva1)\./i.test(`${String(codecs ?? "")},${supplemental}`)
+  ) {
     return "Dolby Vision";
   }
   const hdr10plus = supplemental.split(",").some((codec) => {
@@ -437,6 +439,8 @@ export class Player {
   private frameSample: { total: number; at: number } | null = null;
   private generation = 0;
   private tracks: MediaTrack[] = [];
+  private nativeTrackTimer: number | undefined;
+  private triedUnselectedAudio = false;
   private segmentSeconds: number | null = null;
   private engineLiveEdge: number | null = null;
   private subtitlesEnabled = true;
@@ -589,6 +593,7 @@ export class Player {
   }
 
   private onPlaying = () => {
+    this.failed = false;
     this.nativeCorsFallback = null;
     this.emit({ type: "playing" });
   };
@@ -660,6 +665,7 @@ export class Player {
    * instead, and the viewer sees the ordinary loading state until then.
    */
   private tryPlay(video: HTMLVideoElement, generation = this.generation) {
+    if (this.held) return;
     const attempt = this.nativeAttempt;
     Promise.resolve(video.play()).catch((e: unknown) => {
       if (generation !== this.generation || attempt !== this.nativeAttempt) return;
@@ -818,12 +824,19 @@ export class Player {
        * tell a refusal from a dead host. Joined, the viewer gets told the truth.
        */
       let status = "";
+      const refreshAudio = () => {
+        if (current()) this.queueAvPlayAudio(av, generation);
+      };
 
       av.setListener({
         onbufferingstart: () => current() && this.emit({ type: "buffering-start" }),
         onbufferingprogress: (percent) =>
           current() && this.emit({ type: "buffering-progress", percent }),
-        onbufferingcomplete: () => current() && this.emit({ type: "buffering-complete" }),
+        onbufferingcomplete: () => {
+          if (!current()) return;
+          this.emit({ type: "buffering-complete" });
+          refreshAudio();
+        },
         onstreamcompleted: () => current() && this.emit({ type: "ended" }),
         onsubtitlechange: (durationMs, text) => {
           if (!current() || !this.subtitlesEnabled) return;
@@ -862,12 +875,16 @@ export class Player {
         () => {
           if (!current()) return;
           const startPlayback = () => {
-            if (!current()) return;
+            if (!current() || this.held) return;
             try {
               this.readAvPlayTracks(av);
               this.applySubtitleSilence(av);
+              if (!current() || this.held) return;
+              this.failed = false;
               av.play(); // READY -> PLAYING
+              if (!current() || this.held || this.failed) return;
               this.emit({ type: "playing" });
+              refreshAudio();
             } catch (error) {
               this.fail(codeOf(error));
             }
@@ -1213,8 +1230,52 @@ export class Player {
     try {
       const state = av.getState();
       if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") return;
-      this.setTracks(normalizeAvPlayTracks(av.getTotalTrackInfo?.() ?? []));
+      const tracks = normalizeAvPlayTracks(av.getTotalTrackInfo?.() ?? []);
+      if (JSON.stringify(tracks) !== JSON.stringify(this.tracks)) this.setTracks(tracks);
     } catch {}
+  }
+
+  private queueAvPlayAudio(av: AVPlay, generation: number): void {
+    if (generation !== this.generation || this.held) return;
+    window.clearTimeout(this.nativeTrackTimer);
+    this.nativeTrackTimer = window.setTimeout(
+      () => this.refreshAvPlayAudio(av, generation),
+      1000,
+    );
+  }
+
+  private refreshAvPlayAudio(av: AVPlay, generation: number, attempt = 0): void {
+    if (generation !== this.generation || this.held) return;
+    window.clearTimeout(this.nativeTrackTimer);
+    this.nativeTrackTimer = undefined;
+    try {
+      const state = av.getState();
+      if (state !== "PLAYING" && state !== "PAUSED") return;
+      this.readAvPlayTracks(av);
+      if (generation !== this.generation || this.held) return;
+      const selected = av.getCurrentStreamInfo?.();
+      const audio = this.tracks.find((track) => track.kind === "audio");
+      const hasAudio = selected?.some((track) => track.type === "AUDIO");
+      if (hasAudio && audio) return;
+      if (selected && !hasAudio && audio && !this.triedUnselectedAudio && av.setSelectTrack) {
+        try {
+          av.setSelectTrack("AUDIO", audio.engineIndex);
+          if (generation === this.generation) this.triedUnselectedAudio = true;
+        } catch (error) {
+          if (generation === this.generation)
+            this.triedUnselectedAudio = /NOT.?SUPPORTED/i.test(codeOf(error));
+        }
+      }
+    } catch {
+      // An unavailable audio selection must not interrupt the picture.
+    }
+    if (generation !== this.generation || this.held) return;
+    // Slow sources can expose audio much later. Keep checking without reopening the stream.
+    const delay = [1000, 2000, 4000, 8000][attempt] ?? 15000;
+    this.nativeTrackTimer = window.setTimeout(
+      () => this.refreshAvPlayAudio(av, generation, Math.min(attempt + 1, 4)),
+      delay,
+    );
   }
 
   /**
@@ -1714,6 +1775,17 @@ export class Player {
     });
   }
 
+  confirmPlayback(): void {
+    this.failed = false;
+  }
+
+  /** Suppress a pending first picture after a newer channel has been requested. */
+  holdPreparation(): void {
+    this.held = true;
+    this.ungate();
+    this.video?.pause();
+  }
+
   pause(): boolean {
     if (!this.canPause()) return false;
     this.held = true;
@@ -1759,7 +1831,9 @@ export class Player {
         const av = window.webapis!.avplay!;
         const state = av.getState();
         if (state !== "READY" && state !== "PAUSED") return false;
+        const generation = this.generation;
         av.play();
+        this.queueAvPlayAudio(av, generation);
         return true;
       } catch {
         return false;
@@ -1785,6 +1859,9 @@ export class Player {
    */
   private teardown(release: boolean) {
     this.generation += 1;
+    window.clearTimeout(this.nativeTrackTimer);
+    this.nativeTrackTimer = undefined;
+    this.triedUnselectedAudio = false;
     this.nativeCorsFallback = null;
     this.nativeAttempt += 1;
     this.pausedByViewer = false;
@@ -1818,8 +1895,11 @@ export class Player {
       const av = window.webapis!.avplay!;
       try {
         if (av.getState() !== "NONE") {
-          av.stop();
-          if (release) av.close();
+          try {
+            av.stop();
+          } finally {
+            if (release) av.close();
+          }
         }
       } catch {
         // Closing an already closed player throws, which is not worth reporting.

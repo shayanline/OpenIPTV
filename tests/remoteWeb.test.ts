@@ -1610,22 +1610,152 @@ test("the continuous reconnect toggle writes the same setting as the TV", async 
   });
 });
 
-test("refreshes state after a revision conflict", async () => {
+test("rebases an unchanged setting without restoring unrelated old settings", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  window.history.replaceState({}, "", "/#appearance");
+  const initial = snapshot();
+  const fresh = snapshot({
+    revision: 4,
+    settings: { ...initial.settings, showLogos: false },
+  });
+  const saved = snapshot({
+    revision: 5,
+    settings: { ...fresh.settings, showClock: false },
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() =>
+      reply(409, { ok: false, reason: "conflict", snapshot: fresh }),
+    )
+    .mockImplementationOnce(() => reply(200, { ok: true, snapshot: saved }));
+  vi.stubGlobal("fetch", fetchMock);
+  await loadApp().start();
+
+  (document.querySelector('[data-setting="showClock"]') as HTMLInputElement).click();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]")?.textContent).toBe(labels.saved),
+  );
+  const first = JSON.parse(fetchMock.mock.calls[1][1].body);
+  const retried = JSON.parse(fetchMock.mock.calls[2][1].body);
+  expect(retried.revision).toBe(4);
+  expect(retried.id).not.toBe(first.id);
+  expect(retried.command).toEqual({ type: "setting", key: "showClock", value: false });
+  expect(
+    (document.querySelector('[data-setting="showLogos"]') as HTMLInputElement).checked,
+  ).toBe(false);
+});
+
+test("an idle dashboard accepts a restarted server and rebases on its lower revision", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  window.history.replaceState({}, "", "/#appearance");
+  const initial = snapshot({ epoch: "previous-server", revision: 40 });
+  const fresh = snapshot({ epoch: "current-server", revision: 0 });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() =>
+      reply(409, { ok: false, reason: "conflict", snapshot: fresh }),
+    )
+    .mockImplementationOnce(() =>
+      reply(200, {
+        ok: true,
+        snapshot: snapshot({
+          epoch: "current-server",
+          revision: 1,
+          settings: { ...fresh.settings, showClock: false },
+        }),
+      }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await loadApp().start();
+  (document.querySelector('[data-setting="showClock"]') as HTMLInputElement).click();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]")?.textContent).toBe(labels.saved),
+  );
+  const retried = JSON.parse(fetchMock.mock.calls[2][1].body);
+  expect(retried).toMatchObject({ epoch: "current-server", revision: 0 });
+  expect(retried.command).toEqual({ type: "setting", key: "showClock", value: false });
+});
+
+test("a genuinely conflicting setting value remains unchanged and is not replayed", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  window.history.replaceState({}, "", "/#appearance");
+  const initial = snapshot();
+  const fresh = snapshot({
+    revision: 4,
+    settings: { ...initial.settings, fontSizeId: "s" },
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() =>
+      reply(409, { ok: false, reason: "conflict", snapshot: fresh }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await loadApp().start();
+  const control = document.querySelector('[data-setting="fontSizeId"]') as HTMLSelectElement;
+  control.value = "l";
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=alert]")?.textContent).toBe(labels.conflict),
+  );
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(
+    (document.querySelector('[data-setting="fontSizeId"]') as HTMLSelectElement).value,
+  ).toBe("s");
+});
+
+test("an already applied setting succeeds without another write", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  window.history.replaceState({}, "", "/#appearance");
+  const initial = snapshot();
+  const fresh = snapshot({
+    revision: 4,
+    settings: { ...initial.settings, showClock: false },
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() =>
+      reply(409, { ok: false, reason: "conflict", snapshot: fresh }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  await loadApp().start();
+  (document.querySelector('[data-setting="showClock"]') as HTMLInputElement).click();
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]")?.textContent).toBe(labels.saved),
+  );
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test("a second revision conflict is presented for review without a retry loop", async () => {
   localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
   window.history.replaceState({}, "", "/#appearance");
   const fetchMock = vi
     .fn()
     .mockImplementationOnce(() => reply(200, snapshot()))
     .mockImplementationOnce(() =>
-      reply(409, { ok: false, reason: "conflict", snapshot: snapshot({ revision: 4 }) }),
+      reply(409, {
+        ok: false,
+        reason: "conflict",
+        snapshot: snapshot({ revision: 4 }),
+      }),
+    )
+    .mockImplementationOnce(() =>
+      reply(409, {
+        ok: false,
+        reason: "conflict",
+        snapshot: snapshot({ revision: 5 }),
+      }),
     );
   vi.stubGlobal("fetch", fetchMock);
   await loadApp().start();
-
   (document.querySelector('[data-setting="showClock"]') as HTMLInputElement).click();
   await vi.waitFor(() =>
     expect(document.querySelector("[role=alert]")?.textContent).toBe(labels.conflict),
   );
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
 test("clears revoked credentials and reports an unavailable TV", async () => {

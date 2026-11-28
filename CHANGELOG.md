@@ -4,24 +4,16 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## 2.0.0
 
-- Movies and Series now have full VOD browsing, playback and search across large catalogues.
-- Continue watching and Favourites are available for Movies and Series.
-- Navigation and Settings have been redesigned.
-- Playlist management has been redesigned on the TV and remote dashboard.
-- Playlist Shortcut adds switching from the main menu.
-- Startup can open the last active playlist, ask which playlist to use or open a specific saved playlist.
-- Switching playlists uses the destination's cached channels and categories while refreshing in the background.
-- First setup starts Live playback automatically, and activated playlists begin playback when returning to Live TV.
-- Welcome setup supports clearer remote navigation and renews phone pairing codes automatically.
-- Text fields wait for selection before opening the Samsung keyboard.
-- Channels and categories can be renamed, hidden and reordered. Channel numbers come from M3U playlists or Xtream providers and can be customised.
-- Playback has new controls and menus for audio, subtitles and the programme guide.
-- Pause handling, seeking and connection recovery have been improved.
-- Browsing now includes country flags and artwork previews.
-- Artwork loading adapts to device capacity so stronger hardware can load more images concurrently.
-- Xtream address entry accepts more provider formats and preserves credentials when the server address changes.
-- Installed widgets start correctly on Tizen 5.5, and Xtream playback tries the configured server before its advertised fallback.
-- Focus, validation and error messages have been fixed.
+- Movies and Series offer redesigned catalogue browsing and search, with Favourites and Continue watching.
+- Navigation, Settings and Welcome setup have been redesigned for TV remotes and right to left layouts.
+- Playlist management on the TV and paired device dashboard supports adding, editing and organising M3U playlists and Xtream accounts.
+- Playlist Shortcut provides switching from the main menu, while startup can restore the last playlist, open a specific playlist or ask which one to use.
+- Channels and categories can be renamed, hidden and reordered. Provider channel numbers are supported alongside personal numbering.
+- Playback has redesigned controls for audio tracks, subtitles, seeking and the programme guide, with automatic connection recovery.
+- Catalogue and artwork loading adapt to large playlists and available device resources, with cached browsing during playlist refresh.
+- Browsing includes country flags and artwork previews.
+- Xtream setup recognises more provider address formats, and playback respects the configured server address.
+- Installed widgets support Tizen 5.5 startup. Unsigned release widgets can be installed through Apps2Samsung or signed with a personal Tizen certificate.
 
 ## 1.10.0
 

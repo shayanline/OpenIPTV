@@ -602,6 +602,7 @@ describe("management API", () => {
       headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify({
         id: "clock",
+        epoch: JSON.parse(state.body).epoch,
         revision: 0,
         command: { type: "setting", key: "showClock", value: false },
       }),

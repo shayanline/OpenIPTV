@@ -172,18 +172,67 @@ test("preflight keeps a healthy master on its source and measures its child segm
   assert.equal(sent.length, 0, "a healthy master opened the repair socket");
 });
 
-test("a healthy diagnosis survives a relaunch and skips the next preflight fetch", async () => {
+test("a persisted healthy diagnosis returns synchronously without a preflight fetch", async () => {
   const { prepare } = await load();
   const first = await prepare("https://host.example/healthy/index.m3u8");
   assert.equal(first?.repaired, false);
   assert.equal(fetch.mock.calls.length, 1);
 
   const next = await load();
-  const second = await next.prepare("https://host.example/healthy/index.m3u8");
-
-  assert.equal(second?.url, "https://host.example/healthy/index.m3u8");
-  assert.equal(second?.repaired, false);
+  const second = next.prepare("https://host.example/healthy/index.m3u8");
+  expect(second).toMatchObject({
+    url: "https://host.example/healthy/index.m3u8",
+    repaired: false,
+    cached: true,
+  });
   assert.equal(fetch.mock.calls.length, 1);
+});
+
+test("a nonmanifest selection aborts the previous preflight request", async () => {
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url: string, options: RequestInit) =>
+        new Promise<never>((_resolve, reject) => {
+          const signal = options.signal!;
+          signals.push(signal);
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        }),
+    ),
+  );
+  const { prepare } = await load();
+  const pending = prepare(UPSTREAM);
+  expect(prepare("https://host.example/next.ts")).toBeNull();
+  expect(signals[0].aborted).toBe(true);
+  expect(await pending).toBeNull();
+});
+
+test("leaving a master playlist aborts all pending variant requests", async () => {
+  const signals: AbortSignal[] = [];
+  const master =
+    "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhigh.m3u8\n";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, options: RequestInit) => {
+      if (url === UPSTREAM) return Promise.resolve({ ok: true, url, text: async () => master });
+      return new Promise<never>((_resolve, reject) => {
+        const signal = options.signal!;
+        signals.push(signal);
+        signal.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    }),
+  );
+  const { prepare, idleRepair } = await load();
+  const pending = prepare(UPSTREAM);
+  await vi.waitFor(() => expect(signals).toHaveLength(2));
+  idleRepair();
+  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  expect(await pending).toBeNull();
 });
 
 test("an old persisted diagnosis defaults and stores its segment duration", async () => {
@@ -235,7 +284,7 @@ test("revalidation uses HTTP validators and rediagnoses changed playlists", asyn
   assert.equal(knownToNeedRepair(UPSTREAM), true);
 });
 
-test("revalidation reports a changed diagnosed segment duration", async () => {
+test("revalidation records duration changes without requesting a healthy retune", async () => {
   let duration = 2;
   vi.stubGlobal(
     "fetch",
@@ -250,7 +299,7 @@ test("revalidation reports a changed diagnosed segment duration", async () => {
   expect((await prepare(UPSTREAM))?.segmentSeconds).toBe(2);
   duration = 5;
 
-  expect(await revalidate(UPSTREAM)).toBe(true);
+  expect(await revalidate(UPSTREAM)).toBe(false);
   expect((await prepare(UPSTREAM))?.segmentSeconds).toBe(5);
 });
 

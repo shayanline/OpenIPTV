@@ -278,6 +278,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
      down engine cannot mutate the session that replaced it. */
   const eventToken = useRef(-1);
   const seenPicture = useRef(false);
+  const holdingPreparation = useRef(false);
+  const resumedProgress = useRef(() => {});
   const announced = useRef("");
   const wasAtLiveEdge = useRef(true);
   const hooks = useRef(options);
@@ -363,6 +365,23 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     const target = currentRef.current;
     if (!player.current || !target) return;
     const clock: PlaybackClock = player.current.getClock();
+    if (
+      parts.current.fault &&
+      seenPicture.current &&
+      playingIntent.current &&
+      !holdingPreparation.current &&
+      !seekSession.current &&
+      !seekInFlight.current &&
+      eventToken.current === tuneToken.current &&
+      parts.current.position !== null &&
+      clock.position !== null &&
+      clock.position > parts.current.position &&
+      (!/AUDIO/i.test(parts.current.fault) || player.current.getStats()?.audioCodec)
+    ) {
+      parts.current.fault = null;
+      resumedProgress.current();
+      return;
+    }
     parts.current.position = clock.position;
     parts.current.duration = clock.duration;
     if (clock.seekableStart !== null && clock.seekableEnd !== null) {
@@ -508,7 +527,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   const handleEvent = useCallback(
     (e: PlayerEvent) => {
-      if (eventToken.current !== tuneToken.current) return;
+      if (eventToken.current !== tuneToken.current || holdingPreparation.current) return;
       switch (e.type) {
         case "buffering-start":
           coordinator.current.bufferingStarted();
@@ -532,6 +551,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           }
           break;
         case "playing": {
+          player.current.confirmPlayback();
           const firstTrackRestore = !trackPlaybackReady.current;
           trackPlaybackReady.current = true;
           seenPicture.current = true;
@@ -612,6 +632,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     },
     [publish, refreshCapabilities, refreshClock, reapplyTrackChoices, applyReadyIntent],
   );
+  resumedProgress.current = () => handleEvent({ type: "playing" });
 
   if (!player.current) {
     player.current = new Player(handleEvent);
@@ -646,7 +667,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       publish();
 
       const begin = (request: PlayerOpenRequest) => {
-        if (tuneToken.current !== token) return;
+        if (tuneToken.current !== token || holdingPreparation.current) return;
         coordinator.current.select({
           key: keyOf(target),
           target,
@@ -678,11 +699,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
        * after. The result is an ordinary open request, so the player itself never knows.
        */
       const preparing = prepare(target.url, target.playlistId);
-      coordinator.current.stop();
-      // Stop the old picture while checking the new stream, but retain the decoder.
-      player.current?.stop(false);
-      void preparing.then((prepared) => {
-        if (tuneToken.current !== token) return;
+      const finish = (prepared: Awaited<ReturnType<typeof prepare>>) => {
+        if (tuneToken.current !== token || holdingPreparation.current) return;
         if (!compatRef.current || !prepared) {
           idleRepair();
           begin({
@@ -706,10 +724,24 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         });
         if (prepared.cached) {
           void revalidate(target.url, target.playlistId).then((changed) => {
-            if (changed && sameTarget(currentRef.current, target)) tuneTo(target);
+            if (
+              changed &&
+              tuneToken.current === token &&
+              !holdingPreparation.current &&
+              sameTarget(currentRef.current, target)
+            )
+              tuneTo(target);
           });
         }
-      });
+      };
+      if (preparing && "then" in preparing) {
+        coordinator.current.stop();
+        // Stop the old picture only while a network preflight is pending.
+        player.current?.stop(false);
+        void preparing.then(finish);
+      } else {
+        finish(preparing);
+      }
     },
     [open, publish],
   );
@@ -724,7 +756,17 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       pendingStep.current = null;
       previewRef.current = null;
       setPreview(null);
-      if (sameTarget(currentRef.current, target) && !opts?.restart) return;
+      const wasHeld = holdingPreparation.current;
+      holdingPreparation.current = false;
+      const selected = sameTarget(currentRef.current, target);
+      const active =
+        !parts.current.fault &&
+        (parts.current.phase === "playing" || isLoading(parts.current.phase));
+      if (selected && !opts?.restart && !wasHeld && (target.mode !== "live" || active)) return;
+      if (selected && target.mode === "live") {
+        coordinator.current.stop();
+        if (!active) player.current.stop();
+      }
       currentRef.current = target;
       playingIntent.current = true;
       announced.current = "";
@@ -755,6 +797,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     playingIntent.current = true;
     announced.current = "";
     seenPicture.current = false;
+    holdingPreparation.current = false;
     previewRef.current = null;
     setPreview(null);
     setQuickSeek(null);
@@ -816,6 +859,16 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       previewRef.current = target;
       setPreview(target);
       hooks.current.onNamed(target);
+      if (
+        !seenPicture.current &&
+        !holdingPreparation.current &&
+        currentRef.current &&
+        !sameTarget(currentRef.current, target)
+      ) {
+        holdingPreparation.current = true;
+        player.current?.holdPreparation();
+        coordinator.current.stop();
+      }
       window.clearTimeout(zapTimer.current);
       cancelAnimationFrame(zapFrame.current);
       zapFrame.current = 0;

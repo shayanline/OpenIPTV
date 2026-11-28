@@ -87,6 +87,7 @@ export type RemoteCommand =
   | { type: "remote.key"; code: number };
 
 export interface RemoteSnapshot {
+  epoch: string;
   revision: number;
   locale: string;
   direction: "ltr" | "rtl";
@@ -123,6 +124,7 @@ export interface RemoteSnapshot {
 
 export interface CommandRequest {
   id: string;
+  epoch?: string;
   revision: number;
   command: RemoteCommand;
 }
@@ -155,6 +157,7 @@ const REMOTE_KEYS = new Set([
   417, 427, 428, 448, 449, 10009, 10232, 10233, 10252,
 ]);
 const completed = new Map<string, CommandResult>();
+const epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 let revision = 0;
 let commandQueue: Promise<void> = Promise.resolve();
 
@@ -347,6 +350,7 @@ export function remoteSnapshot(): RemoteSnapshot {
   const activeSummary =
     summary && summary.playlistId === settings.activePlaylistId ? summary : null;
   return {
+    epoch,
     revision,
     locale,
     direction: directionFor(locale),
@@ -976,7 +980,12 @@ async function applyRemoteCommandNow(request: CommandRequest): Promise<CommandRe
   const done = completed.get(request.id);
   if (done) return { ...done, snapshot: remoteSnapshot() };
   const command = parseRemoteCommand(request.command);
-  if (!request.id || !Number.isInteger(request.revision) || !command) {
+  if (
+    !request.id ||
+    !Number.isInteger(request.revision) ||
+    (request.epoch !== undefined && typeof request.epoch !== "string") ||
+    !command
+  ) {
     const invalid = result(false, "invalid");
     return request.id ? remember(request.id, invalid) : invalid;
   }
@@ -986,7 +995,8 @@ async function applyRemoteCommandNow(request: CommandRequest): Promise<CommandRe
       return remember(request.id, result(true, undefined, undefined, true));
     return remember(request.id, result(!outcome.reason, outcome.reason, outcome.message));
   }
-  if (request.revision !== revision) return remember(request.id, result(false, "conflict"));
+  if ((request.epoch !== undefined && request.epoch !== epoch) || request.revision !== revision)
+    return remember(request.id, result(false, "conflict"));
 
   const outcome = await performGuarded(command);
   if (outcome.cancelled) {

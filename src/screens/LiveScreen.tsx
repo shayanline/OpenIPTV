@@ -1538,7 +1538,7 @@ export function LiveScreen({
         cursorRef.current = cat + 1;
         showCategory(cat, lists[cat].channels.indexOf(channel), true);
       }
-      if (channel.id !== currentRef.current?.id) playback.start(channel);
+      playback.start(channel);
       watch();
     },
     [endSearch, locate, lists, showCategory, playback.start, watch],
@@ -2929,6 +2929,7 @@ export function LiveScreen({
        */}
       {current && !covered && (
         <PictureState
+          owner={current}
           channel={current.name}
           busy={busy && !deckOpen && !compactRecoveryVisible && !playback.recovery.hasPlayed}
           filling={snapshot.bufferedPercent}
