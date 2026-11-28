@@ -449,6 +449,15 @@ export class Player {
   private nativeTrackCleanup: (() => void) | null = null;
   private nativeCorsFallback: (() => void) | null = null;
   private nativeAttempt = 0;
+  private nativeSeek: {
+    generation: number;
+    done: Promise<void>;
+    canPause: boolean;
+  } | null = null;
+  private nativeDeferred = new Map<string, { generation: number; run: () => void }>();
+  private nativeClock: PlaybackClock | null = null;
+  private nativeStats: PlaybackStats | null = null;
+  private nativeReleasePending = false;
   private sourceUrl = "";
   private manifestVariants: HlsRange[] = [];
   private manifestProbe: AbortController | null = null;
@@ -464,6 +473,7 @@ export class Player {
 
   /** Where the playhead is, in seconds, or null when neither engine will say. */
   getPosition(): number | null {
+    if (this.nativeSeek) return this.nativeClock?.position ?? null;
     if (onTizen()) {
       try {
         const av = window.webapis?.avplay;
@@ -485,6 +495,7 @@ export class Player {
   }
 
   getDuration(): number | null {
+    if (this.nativeSeek) return this.nativeClock?.duration ?? null;
     if (onTizen()) {
       try {
         const av = window.webapis?.avplay;
@@ -502,6 +513,18 @@ export class Player {
   }
 
   getClock(): PlaybackClock {
+    if (this.nativeSeek) {
+      return (
+        this.nativeClock ?? {
+          position: null,
+          duration: null,
+          seekableStart: null,
+          seekableEnd: null,
+          engineLiveEdge: this.engineLiveEdge,
+          segmentSeconds: this.segmentSeconds,
+        }
+      );
+    }
     const position = this.getPosition();
     const duration = this.getDuration();
     let seekableStart: number | null = null;
@@ -528,7 +551,7 @@ export class Player {
       seekableStart = this.video.seekable.start(0);
       seekableEnd = this.video.seekable.end(last);
     }
-    return {
+    const clock = {
       position,
       duration,
       seekableStart,
@@ -536,10 +559,14 @@ export class Player {
       engineLiveEdge: this.engineLiveEdge,
       segmentSeconds: this.segmentSeconds,
     };
+    if (onTizen()) this.nativeClock = clock;
+    return clock;
   }
 
   canPause(): boolean {
     if (!onTizen()) return !!this.video;
+    if (this.nativeSeek)
+      return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
     try {
       const state = window.webapis?.avplay?.getState();
       return state === "PLAYING" || state === "PAUSED";
@@ -733,6 +760,13 @@ export class Player {
     startSeconds: number,
     generation: number,
   ) {
+    if (generation !== this.generation) return;
+    if (
+      this.deferAVPlay("open", () =>
+        this.playAVPlay(url, bufferSeconds, startSeconds, generation),
+      )
+    )
+      return;
     const av = window.webapis!.avplay!;
     const current = () => generation === this.generation;
     try {
@@ -876,12 +910,13 @@ export class Player {
           if (!current()) return;
           const startPlayback = () => {
             if (!current() || this.held) return;
+            if (this.deferAVPlay("transport", startPlayback)) return;
             try {
               this.readAvPlayTracks(av);
               this.applySubtitleSilence(av);
               if (!current() || this.held) return;
               this.failed = false;
-              av.play(); // READY -> PLAYING
+              if (av.getState() !== "PLAYING") av.play(); // READY -> PLAYING
               if (!current() || this.held || this.failed) return;
               this.emit({ type: "playing" });
               refreshAudio();
@@ -919,6 +954,7 @@ export class Player {
   setFit(fit: Fit) {
     this.fit = fit;
     if (onTizen()) {
+      if (this.deferAVPlay("fit", () => this.setFit(fit))) return;
       try {
         window.webapis?.avplay?.setDisplayMethod?.(AVPLAY_MODE[fit]);
       } catch {
@@ -989,6 +1025,7 @@ export class Player {
       this.video?.pause();
       return;
     }
+    if (this.deferAVPlay("visibility", () => this.hide())) return;
     const av = window.webapis!.avplay!;
     try {
       const state = av.getState();
@@ -1003,6 +1040,7 @@ export class Player {
       if (!this.pausedByViewer && this.video) this.tryPlay(this.video);
       return;
     }
+    if (this.deferAVPlay("visibility", () => this.show())) return;
     const av = window.webapis!.avplay!;
     try {
       if (av.getState() !== "NONE") av.restore?.();
@@ -1227,6 +1265,7 @@ export class Player {
   }
 
   private readAvPlayTracks(av: AVPlay): void {
+    if (this.nativeSeek) return;
     try {
       const state = av.getState();
       if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") return;
@@ -1246,6 +1285,12 @@ export class Player {
 
   private refreshAvPlayAudio(av: AVPlay, generation: number, attempt = 0): void {
     if (generation !== this.generation || this.held) return;
+    if (
+      this.deferAVPlay("audio-discovery", () =>
+        this.refreshAvPlayAudio(av, generation, attempt),
+      )
+    )
+      return;
     window.clearTimeout(this.nativeTrackTimer);
     this.nativeTrackTimer = undefined;
     try {
@@ -1401,6 +1446,8 @@ export class Player {
     };
 
     if (onTizen()) {
+      if (this.deferAVPlay(`track:${kind}`, () => this.selectTrack(kind, engineIndex)))
+        return true;
       const av = window.webapis?.avplay;
       try {
         const state = av?.getState();
@@ -1477,6 +1524,7 @@ export class Player {
       return true;
     }
     if (!onTizen()) return false;
+    if (this.deferAVPlay("transport", () => this.warmRecover(kind))) return true;
     try {
       const av = window.webapis?.avplay;
       const state = av?.getState();
@@ -1554,7 +1602,10 @@ export class Player {
 
   getStats(): PlaybackStats {
     if (onTizen()) {
+      if (this.nativeSeek)
+        return this.nativeStats ?? { engine: "AVPlay", switches: this.switches };
       const stats: PlaybackStats = { engine: "AVPlay", switches: this.switches };
+      this.nativeStats = stats;
       const av = window.webapis!.avplay!;
       let video: Record<string, unknown> = {};
       let audio: Record<string, unknown> = {};
@@ -1695,6 +1746,22 @@ export class Player {
     return stats;
   }
 
+  private deferAVPlay(key: string, run: () => void): boolean {
+    if (!this.nativeSeek) return false;
+    this.nativeDeferred.set(key, { generation: this.generation, run });
+    return true;
+  }
+
+  private flushAVPlayDeferred(): void {
+    const jobs = Array.from(this.nativeDeferred);
+    this.nativeDeferred.clear();
+    for (const [key, job] of jobs) {
+      if (job.generation !== this.generation) continue;
+      if (this.nativeSeek) this.nativeDeferred.set(key, job);
+      else job.run();
+    }
+  }
+
   async seekTo(seconds: number): Promise<boolean> {
     if (!Number.isFinite(seconds) || seconds < 0) return false;
     const target = seconds;
@@ -1713,13 +1780,39 @@ export class Player {
 
     const av = window.webapis!.avplay!;
     if (!av.seekTo) return finish(false);
+    if (this.nativeSeek) {
+      const pending = this.nativeSeek;
+      this.nativeDeferred.delete("transport");
+      await pending.done;
+      if (generation !== this.generation) return false;
+      return this.seekTo(target);
+    }
+
+    this.getClock();
+    let release = () => {};
+    const fence = {
+      generation,
+      canPause: false,
+      done: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    };
+    this.nativeSeek = fence;
+    const releaseFence = () => {
+      if (this.nativeSeek !== fence) return;
+      this.nativeSeek = null;
+      release();
+      window.setTimeout(() => this.flushAVPlayDeferred(), 0);
+    };
 
     return new Promise<boolean>((resolve) => {
       let settled = false;
+      let nativePending = false;
       let retried = false;
       let retryTimer = 0;
       let attemptId = 0;
       const done = (success: boolean) => {
+        if (!nativePending) releaseFence();
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
@@ -1727,7 +1820,10 @@ export class Player {
         resolve(finish(success));
       };
       const retry = (error: unknown) => {
-        if (settled) return;
+        if (settled) {
+          releaseFence();
+          return;
+        }
         if (
           retried ||
           generation !== this.generation ||
@@ -1749,27 +1845,54 @@ export class Player {
           return;
         }
         const id = ++attemptId;
+        let invoking = false;
         try {
           const state = av.getState();
+          fence.canPause = state === "PLAYING" || state === "PAUSED";
           if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") {
             retry("InvalidStateError");
             return;
           }
           const duration = this.mode === "finite" ? (av.getDuration?.() ?? 0) : 0;
           const milliseconds = Math.round(target * 1000);
+          nativePending = true;
+          invoking = true;
           av.seekTo?.(
             duration > 0 ? Math.min(milliseconds, Math.max(0, duration - 1)) : milliseconds,
             () => {
-              if (id === attemptId) done(true);
+              if (id !== attemptId) return;
+              nativePending = false;
+              done(true);
             },
             (error) => {
-              if (id === attemptId) retry(error);
+              if (id !== attemptId) return;
+              // The SDK can report a synchronous bridge error, then complete the same seek.
+              if (
+                invoking &&
+                !/not.?supported|unsupported|invalid.?state|invalid.?values|type.?mismatch/i.test(
+                  codeOf(error),
+                )
+              )
+                return;
+              nativePending = false;
+              done(false);
             },
           );
         } catch (error) {
-          retry(error);
+          if (
+            !nativePending ||
+            /not.?supported|unsupported|invalid.?state|invalid.?values|type.?mismatch/i.test(
+              codeOf(error),
+            )
+          ) {
+            nativePending = false;
+            done(false);
+          }
+        } finally {
+          invoking = false;
         }
       };
+      // A timeout may update the UI, but only AVPlay's callback releases its API fence.
       const timeout = window.setTimeout(() => done(false), SEEK_TIMEOUT_MS);
       attempt();
     });
@@ -1793,6 +1916,7 @@ export class Player {
     // browser was holding out for is no longer wanted.
     this.ungate();
     if (onTizen()) {
+      if (this.deferAVPlay("transport", () => this.pause())) return true;
       try {
         const av = window.webapis!.avplay!;
         if (av.getState() === "PAUSED") return true;
@@ -1827,9 +1951,11 @@ export class Player {
   resumePlayback(): boolean {
     this.held = false;
     if (onTizen()) {
+      if (this.deferAVPlay("transport", () => this.resumePlayback())) return true;
       try {
         const av = window.webapis!.avplay!;
         const state = av.getState();
+        if (state === "PLAYING") return true;
         if (state !== "READY" && state !== "PAUSED") return false;
         const generation = this.generation;
         av.play();
@@ -1859,6 +1985,8 @@ export class Player {
    */
   private teardown(release: boolean) {
     this.generation += 1;
+    this.nativeClock = null;
+    this.nativeStats = null;
     window.clearTimeout(this.nativeTrackTimer);
     this.nativeTrackTimer = undefined;
     this.triedUnselectedAudio = false;
@@ -1891,19 +2019,25 @@ export class Player {
       this.video.removeAttribute("src");
       this.video.load();
     }
-    if (onTizen()) {
-      const av = window.webapis!.avplay!;
-      try {
-        if (av.getState() !== "NONE") {
-          try {
-            av.stop();
-          } finally {
-            if (release) av.close();
-          }
+    if (onTizen()) this.stopAVPlay(release);
+  }
+
+  private stopAVPlay(release: boolean): void {
+    this.nativeReleasePending ||= release;
+    if (this.deferAVPlay("stop", () => this.stopAVPlay(release))) return;
+    const close = this.nativeReleasePending;
+    this.nativeReleasePending = false;
+    const av = window.webapis!.avplay!;
+    try {
+      if (av.getState() !== "NONE") {
+        try {
+          av.stop();
+        } finally {
+          if (close) av.close();
         }
-      } catch {
-        // Closing an already closed player throws, which is not worth reporting.
       }
+    } catch {
+      // Closing an already closed player throws, which is not worth reporting.
     }
   }
 }

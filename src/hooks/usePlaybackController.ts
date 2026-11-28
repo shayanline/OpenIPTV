@@ -962,6 +962,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         publish();
         return;
       }
+      const clamped = clampSeekTarget(session.target, range);
+      if (onTizen() && target.mode === "finite") {
+        // Active 4K seeks can block AVPlay's bridge. Seek only on a fresh READY decoder.
+        const next = { ...target, resumeAt: clamped };
+        currentRef.current = next;
+        engine.stop();
+        tuneTo(next);
+        return;
+      }
       seekInFlight.current = session;
       if (playingIntent.current && parts.current.phase === "playing") {
         engine.pause();
@@ -969,7 +978,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         parts.current.phase = "paused";
       }
       setSeeking(true);
-      const clamped = clampSeekTarget(session.target, range);
       const token = tuneToken.current;
       coordinator.current.seeking(true);
       publish();
