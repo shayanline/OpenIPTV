@@ -131,6 +131,30 @@ test("cached category metadata hydrates Movie and Series together", async () => 
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test("playlist activation shares prepared categories without another metadata request", async () => {
+  const fetch = provider();
+  vi.stubGlobal("fetch", fetch);
+  const { useLibrary } = await loadStore();
+  const selected = playlist();
+  useLibrary.getState().selectPlaylist(selected);
+  expect(useLibrary.getState().categoriesReady).toBe(false);
+  useLibrary
+    .getState()
+    .adoptCategories(selected, [
+      { key: "movie:10", id: "10", kind: "movie", name: "Prepared Movies" },
+    ]);
+  await useLibrary.getState().loadCategories("movie");
+  await useLibrary.getState().loadCategories("series");
+  expect(useLibrary.getState().categoriesReady).toBe(true);
+  expect(useLibrary.getState().categories.movie.items[0].name).toBe("Prepared Movies");
+  expect(useLibrary.getState().categories.series.state).toBe("empty");
+  expect(fetch).not.toHaveBeenCalled();
+  useLibrary.getState().selectPlaylist(playlist("pl-2"));
+  useLibrary.getState().adoptCategories(selected, []);
+  expect(useLibrary.getState().categoriesReady).toBe(false);
+  expect(useLibrary.getState().categories.movie.items).toEqual([]);
+});
+
 test("a complete index supplies missing provider category counts without category requests", async () => {
   const fetch = provider({
     get_vod_categories: [

@@ -134,6 +134,8 @@ export default {
   "common.scroll": "Faire défiler",
   "common.open": "Ouvrir",
   "common.noAction": "Aucune action",
+  "playlist.entryAddressAuthentication":
+    "Le fournisseur de la liste de lecture exige une authentification. Vérifiez l'adresse complète de la liste de lecture et les informations d'accès du fournisseur.",
   "playlist.entryAuthentication":
     "Vérifiez votre nom d'utilisateur et votre mot de passe, puis réessayez.",
   "playlist.entryPermission":

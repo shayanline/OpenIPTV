@@ -40,6 +40,7 @@ export interface VodSearchProps {
   onExitStart: () => void;
   onExitEnd: () => void;
   onDismissKeyboard: () => void;
+  onKeyboardChange?: (open: boolean) => void;
 }
 
 export function VodSearch({
@@ -74,6 +75,7 @@ export function VodSearch({
   onExitStart,
   onExitEnd,
   onDismissKeyboard,
+  onKeyboardChange,
 }: VodSearchProps) {
   const { t, number } = useLocale();
   const submit = useRef<HTMLButtonElement>(null);
@@ -131,6 +133,7 @@ export function VodSearch({
           onExitStart={onExitStart}
           onExitEnd={onExitEnd}
           onDismissKeyboard={onDismissKeyboard}
+          onKeyboardChange={onKeyboardChange}
         />
         <button
           ref={submit}

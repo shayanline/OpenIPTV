@@ -85,6 +85,7 @@ export interface VodScreenProps {
   scale: number;
   active: boolean;
   visible: boolean;
+  catalogueReady?: boolean;
   playbackPending: boolean;
   onCancelPending: () => void;
   onAppNavigationFocus: () => void;
@@ -176,6 +177,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     scale,
     active,
     visible,
+    catalogueReady = true,
     playbackPending,
     onCancelPending,
     onAppNavigationFocus,
@@ -201,6 +203,12 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   const kind: LibraryKind = mode;
   const libraryCategories = useLibrary((state) =>
     visible ? state.categories : EMPTY_LIBRARY_CATEGORIES,
+  );
+  const categoriesReady = useLibrary(
+    (state) =>
+      visible &&
+      state.playlistId === playlist.id &&
+      (state.categoriesReady || state.categories[kind].state === "failed"),
   );
   const libraryCategoryItems = useLibrary((state) =>
     visible ? state.categoryItems : EMPTY_LIBRARY_CATEGORY_ITEMS,
@@ -832,9 +840,10 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   }, []);
 
   useEffect(() => {
+    if (!visible || !catalogueReady) return;
     library.selectPlaylist(playlist);
     void library.loadCategories(kind);
-  }, [kind, library.loadCategories, library.selectPlaylist, playlist]);
+  }, [catalogueReady, kind, library.loadCategories, library.selectPlaylist, playlist, visible]);
 
   useEffect(() => {
     if (!visible || !appliedQuery.trim()) return;
@@ -1262,8 +1271,8 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   }, [onSearchClosed, vodSearchOpen]);
 
   useLayoutEffect(() => {
-    if (visible) onPageReady?.(mode);
-  }, [mode, onPageReady, visible]);
+    if (categoriesReady) onPageReady?.(mode);
+  }, [categoriesReady, mode, onPageReady]);
 
   const displayedCategory = useMemo(
     () => categories.find((category) => category.key === displayedKey),
@@ -1428,6 +1437,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
           appliedQuery={navigation.state.search.applied}
           fieldFocused={active && navigation.state.zone === "search-field"}
           keyboardOpen={navigation.state.search.keyboardOpen}
+          onKeyboardChange={navigation.setKeyboardOpen}
           submitFocused={active && navigation.state.zone === "search-submit"}
           retryFocused={active && navigation.state.zone === "retry"}
           categories={searchCategoryRows}

@@ -126,6 +126,8 @@ export default {
   "common.scroll": "滚动",
   "common.open": "打开",
   "common.noAction": "无可用操作",
+  "playlist.entryAddressAuthentication":
+    "播放列表提供商要求身份验证。请检查完整的播放列表地址及提供商的访问凭据。",
   "playlist.entryAuthentication": "请检查用户名和密码，然后重试。",
   "playlist.entryPermission": "提供商拒绝了访问。请检查您的账户权限。",
   "playlist.entryExpired": "此账户已过期或已停用。请联系提供商。",

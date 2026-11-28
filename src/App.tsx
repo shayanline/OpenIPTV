@@ -55,6 +55,7 @@ import {
 } from "./services/surfaceStack";
 import { formatEpisodePlaybackName } from "./services/xtream";
 import { useChannels } from "./stores/channels";
+import { useLibrary } from "./stores/library";
 import { useLineup } from "./stores/lineup";
 import { usePersonal } from "./stores/personal";
 import { useSettings } from "./stores/settings";
@@ -636,15 +637,14 @@ function Application({
   useLayoutEffect(() => {
     const next = activePlaylist?.id ?? "";
     if (playbackOwner.current === next) return;
-    const switched = !!playbackOwner.current;
-    if (switched) resumeInitialLive.current = false;
+    resumeInitialLive.current = false;
     playbackOwner.current = next;
     vodToken.current += 1;
     if (playlistHandoff?.to !== playlistOwnerKey) cancelPageTransition();
     chrome.clear();
     if (playback.snapshot.target) playback.stop();
     rememberedLive.current = rememberedLiveChannel();
-    setPendingLivePlaylistId(switched && next ? next : null);
+    setPendingLivePlaylistId(next || null);
     vodRequest.current = null;
     setDeckOpen(false);
     setPlaybackDrawer(null);
@@ -1113,8 +1113,25 @@ function Application({
       }
       if (code === KEY.BACK || code === KEY.ESC) {
         cancelPageTransition();
-        setAppNavigationFocused(false);
         event.preventDefault();
+        if (showSettings || playlistShortcutOpen) {
+          setAppNavigationFocused(false);
+        } else if (appMode === "live") {
+          changeMode("live");
+          setAppNavigationFocused(false);
+          setSearchRequest((request) => ({
+            id: request.id + 1,
+            mode: "live",
+            open: false,
+          }));
+          setDeckOpen(false);
+          setPlaybackDrawer(null);
+          setGuideChannelId("");
+          setLiveSurface("picture");
+          chrome.clear();
+        } else {
+          requestExit();
+        }
         return true;
       }
       if (code === KEY.ENTER) {
@@ -1129,7 +1146,10 @@ function Application({
       appMode,
       appNavigationFocused,
       cancelPageTransition,
+      changeMode,
+      chrome.clear,
       releaseAppNavigation,
+      requestExit,
       appNavigationItems,
       direction,
       playlistShortcutOpen,
@@ -1142,7 +1162,7 @@ function Application({
   useRemote(
     useCallback(
       (code, event) => {
-        if (event.defaultPrevented) return;
+        if (event.defaultPrevented || showExit) return;
         if (pageTransitionPhase === "leaving") {
           if (code === KEY.BACK || code === KEY.ESC) {
             cancelPageTransition();
@@ -1171,6 +1191,7 @@ function Application({
         handleAppNavigationKey,
         pageTransitionPhase,
         playlistHandoff,
+        showExit,
       ],
     ),
     true,
@@ -1335,6 +1356,14 @@ function Application({
     appMode !== "live" &&
     vodPhase !== "playing";
   const vodPageVisible = vodVisible && !showSettings && !playlistShortcutOpen;
+  const catalogueReady = !loading && lineupPlaylistId === activePlaylist?.id;
+  const vodCategoriesPrepared = useLibrary(
+    (state) =>
+      state.playlistId === activePlaylist?.id &&
+      state.sourceVersion === activePlaylist?.sourceVersion &&
+      (state.categoriesReady || state.categories[vodMode].state === "failed"),
+  );
+  const preparingVod = vodPageVisible && (!catalogueReady || !vodCategoriesPrepared);
 
   /*
    * A visible VOD screen answers readiness itself through onPageReady once mounted,
@@ -1465,6 +1494,7 @@ function Application({
           <div
             className={`vod-host ${vodVisible ? "" : "hidden"}`.trim()}
             aria-hidden={!vodVisible || playlistShortcutOpen}
+            aria-busy={preparingVod || undefined}
           >
             <Suspense fallback={null}>
               <MemoVodScreen
@@ -1475,6 +1505,7 @@ function Application({
                 scale={scale}
                 active={
                   vodVisible &&
+                  !preparingVod &&
                   pageTransitionPhase !== "leaving" &&
                   !playlistHandoff &&
                   !appNavigationFocused &&
@@ -1483,6 +1514,7 @@ function Application({
                   !showExit
                 }
                 visible={vodPageVisible}
+                catalogueReady={catalogueReady}
                 playbackPending={vodPhase === "resolving" || vodPhase === "starting"}
                 onCancelPending={cancelPendingVod}
                 onAppNavigationFocus={focusAppNavigation}
@@ -1501,6 +1533,15 @@ function Application({
                 onPlay={vodPlayRequest}
               />
             </Suspense>
+            {preparingVod && (
+              <div className="splash" role="status">
+                <div className="splash-body">
+                  <img className="splash-mark" src="./icon.svg" alt="" aria-hidden="true" />
+                  <p>{t("vod.loading")}</p>
+                  <div className="spinner" />
+                </div>
+              </div>
+            )}
           </div>
         )}
         {configured && playlistShortcutOpen && (
@@ -1652,6 +1693,8 @@ function Application({
           onExit={exitApp}
           remoteAccess={remoteAccess}
           onOpenPairing={remoteAccess.openPairing}
+          onCancelPairing={remoteAccess.cancelPairing}
+          onRetryRemoteAccess={remoteAccess.retry}
           showRemoteSetup={remoteAccessSupported}
         />
       )}

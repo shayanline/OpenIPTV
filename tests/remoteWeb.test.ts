@@ -924,7 +924,7 @@ test.each(["ltr", "rtl"] as const)(
   },
 );
 
-test("matches the player welcome field order", async () => {
+test("keeps setup language in the header while associating it with the playlist form", async () => {
   localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
   vi.stubGlobal(
     "fetch",
@@ -937,7 +937,14 @@ test("matches the player welcome field order", async () => {
   );
   expect(labelsInOrder[0]).toContain(labels.playlistAddress);
   expect(labelsInOrder[1]).toContain(labels.playlistName);
-  expect(labelsInOrder[2]).toContain(labels.language);
+  expect(labelsInOrder).toHaveLength(2);
+  const locale = document.querySelector<HTMLSelectElement>(".top [name='locale']")!;
+  expect(!!locale.closest("form")).toBe(false);
+  expect(locale.form).toBe(document.querySelector("form"));
+  expect(locale.closest("label")?.textContent).toContain(labels.language);
+  const submit = document.querySelector<HTMLButtonElement>(".setup-submit")!;
+  expect(submit.firstElementChild?.tagName.toLowerCase()).toBe("svg");
+  expect(submit.lastElementChild?.textContent).toBe(labels.finish);
 });
 
 test("remote first setup keeps M3U default and submits Xtream credentials as M3U Plus", async () => {
@@ -14094,9 +14101,124 @@ test("a language change during first setup sends its setting command and frees b
   );
   const after = document.querySelector('[name="locale"]') as HTMLSelectElement;
   expect(after.disabled).toBe(false);
+  expect(document.documentElement.lang).toBe("fa");
+  expect(document.documentElement.dir).toBe("rtl");
   expect(
     document.querySelector('[data-operation-status][data-toast-kind="loading"]'),
   ).toBeNull();
+});
+
+test.each(["setup", "management"])(
+  "%s language changes restore both document directions",
+  async (view) => {
+    let current = snapshot(view === "setup" ? { playlists: [], activePlaylistId: "" } : {});
+    const fetchMock = vi.fn((path: string, options?: RequestInit) => {
+      if (path === "/api/v1/state") return reply(200, current);
+      const command = JSON.parse(String(options?.body)).command;
+      if (command.type === "setting" && command.key === "locale") {
+        current = snapshot({
+          ...current,
+          revision: current.revision + 1,
+          locale: command.value,
+          direction: command.value === "fa" ? "rtl" : "ltr",
+          settings: { ...current.settings, locale: command.value },
+        });
+      }
+      return reply(200, { ok: true, snapshot: current });
+    });
+    const app = await startSavedRemote(fetchMock);
+    for (const locale of ["fa", "en"]) {
+      if (view === "setup") {
+        const select = document.querySelector('[name="locale"]') as HTMLSelectElement;
+        select.value = locale;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await vi.waitFor(() => expect(document.documentElement.lang).toBe(locale));
+        await vi.waitFor(() =>
+          expect(document.querySelector("#app")?.hasAttribute("aria-busy")).toBe(false),
+        );
+      } else {
+        expect(
+          await app.sendCommandForTest(
+            { type: "setting", key: "locale", value: locale },
+            false,
+            null,
+          ),
+        ).toBe(true);
+      }
+      expect(document.documentElement.lang).toBe(locale);
+      expect(document.documentElement.dir).toBe(locale === "fa" ? "rtl" : "ltr");
+    }
+  },
+);
+
+test("M3U setup stays separate from Xtream after a delayed preview and language change", async () => {
+  vi.useFakeTimers();
+  const pending = deferredReply();
+  let held = false;
+  let current = snapshot({ playlists: [], activePlaylistId: "" });
+  const commands: Array<Record<string, unknown>> = [];
+  const fetchMock = vi.fn((path: string, options?: RequestInit) => {
+    if (path === "/api/v1/state") return reply(200, current);
+    const command = JSON.parse(String(options?.body)).command;
+    commands.push(command);
+    if (command.type === "setup.preview") {
+      current = snapshot({
+        ...current,
+        revision: current.revision + 1,
+        setup: { name: command.name, source: command.source },
+      });
+      if (command.source.kind === "xtream" && !held) {
+        held = true;
+        return pending.promise;
+      }
+    } else if (command.type === "setting") {
+      current = snapshot({
+        ...current,
+        revision: current.revision + 1,
+        locale: command.value,
+        direction: "rtl",
+        settings: { ...current.settings, locale: command.value },
+      });
+    }
+    return reply(200, { ok: true, snapshot: current });
+  });
+  await startSavedRemote(fetchMock);
+  (document.querySelector('[data-source="xtream"]') as HTMLButtonElement).click();
+  for (const [name, value] of [
+    ["xtreamServer", "https://provider.example"],
+    ["xtreamUsername", "fixture-user"],
+    ["xtreamPassword", "fixture-password"],
+  ]) {
+    const field = document.querySelector(`[name="${name}"]`) as HTMLInputElement;
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  await vi.advanceTimersByTimeAsync(250);
+  expect(held).toBe(true);
+  const oldPreview = current;
+  (document.querySelector('[data-source="m3u"]') as HTMLButtonElement).click();
+  const address = document.querySelector('[name="playlistUrl"]') as HTMLInputElement;
+  address.value = "https://example.invalid/list.m3u?access=fixture";
+  address.dispatchEvent(new Event("input", { bubbles: true }));
+  const language = document.querySelector('[name="locale"]') as HTMLSelectElement;
+  language.value = "fa";
+  language.dispatchEvent(new Event("change", { bubbles: true }));
+  pending.complete(200, { ok: true, snapshot: oldPreview });
+  await vi.waitFor(() => expect(document.documentElement.dir).toBe("rtl"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("#app")?.hasAttribute("aria-busy")).toBe(false),
+  );
+  expect(!!document.querySelector('[name="xtreamUsername"]')).toBe(false);
+  (document.querySelector("#setup-playlist-form") as HTMLFormElement).dispatchEvent(
+    new Event("submit", { bubbles: true, cancelable: true }),
+  );
+  await vi.waitFor(() =>
+    expect(commands.some((command) => command.type === "setup")).toBe(true),
+  );
+  expect(commands.find((command) => command.type === "setup")?.source).toEqual({
+    kind: "m3u",
+    url: "https://example.invalid/list.m3u?access=fixture",
+  });
 });
 
 test("a drained command cannot close or overwrite a newer playlist form", async () => {

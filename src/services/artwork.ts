@@ -472,15 +472,26 @@ async function decode(
   fit = false,
   signal?: AbortSignal,
 ): Promise<ImageBitmap | null> {
-  const bitmap = (await performArtworkOperation(
-    { kind: "decode", blob, width, height, fit, dimensions: pngDimensions.get(blob) },
-    () => Boolean(signal?.aborted),
-  )) as ImageBitmap | null;
+  const operation = {
+    kind: "decode" as const,
+    blob,
+    width,
+    height,
+    fit,
+    dimensions: pngDimensions.get(blob),
+  };
+  let bitmap = (await artworkOperation(operation, signal)) as ImageBitmap | null | undefined;
+  // A null result is a failed image, while undefined means the worker is unavailable.
+  if (bitmap === undefined && !signal?.aborted) {
+    bitmap = (await performArtworkOperation(operation, () =>
+      Boolean(signal?.aborted),
+    )) as ImageBitmap | null;
+  }
   if (signal?.aborted) {
     bitmap?.close();
     return null;
   }
-  return bitmap;
+  return bitmap ?? null;
 }
 
 const pendingPersistence = new Map<string, { entry: ArtworkEntry; kind: ArtworkKind }>();

@@ -448,18 +448,19 @@ test("source buttons own physical arrow navigation on the welcome screen", () =>
   }
   fireEvent.keyDown(document.activeElement!, { keyCode: KEY.DOWN });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a playlist" }));
-  /* The language picker sits in the header above the form, so it is the last stop down
-     before the cycle wraps back to the selected source. */
   fireEvent.keyDown(document.activeElement!, { keyCode: KEY.DOWN });
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Language, English" }),
-  );
-  fireEvent.keyDown(document.activeElement!, { keyCode: KEY.DOWN });
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Xtream login" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a playlist" }));
+  xtream.focus();
   fireEvent.keyDown(document.activeElement!, { keyCode: KEY.UP });
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Language, English" }),
   );
+  fireEvent.keyDown(document.activeElement!, { keyCode: KEY.UP });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Language, English" }),
+  );
+  fireEvent.keyDown(document.activeElement!, { keyCode: KEY.DOWN });
+  expect(document.activeElement).toBe(xtream);
 });
 
 test("M3U stays the default and Xtream login submits a typed source", () => {

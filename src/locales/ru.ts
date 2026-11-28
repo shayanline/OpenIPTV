@@ -142,6 +142,8 @@ export default {
   "common.scroll": "Прокрутка",
   "common.open": "Открыть",
   "common.noAction": "Нет действий",
+  "playlist.entryAddressAuthentication":
+    "Провайдер плейлиста требует аутентификацию. Проверьте полный адрес плейлиста и данные доступа провайдера.",
   "playlist.entryAuthentication": "Проверьте имя пользователя и пароль и попробуйте снова.",
   "playlist.entryPermission":
     "Провайдер отказал в доступе. Проверьте разрешения своей учётной записи.",

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Direction } from "../services/locale";
+import { isEditingTextInput } from "../services/inputEditing";
 import type { XtreamSeasonKey } from "../services/xtream";
 import { stepDetailAction } from "../services/vodActionLayout";
 import { pointerInputActive } from "./usePointerAwake";
@@ -191,6 +192,7 @@ export interface VodNavigation {
   setQuery: (value: string) => void;
   submitQuery: () => void;
   focusSearchControl: (control: "search-field" | "search-submit") => void;
+  setKeyboardOpen: (open: boolean) => void;
   focusSearchCategory: (index: number) => void;
   retry: () => void;
   openSearch: () => void;
@@ -679,6 +681,7 @@ export function reduceVodNavigation(
     };
   }
   if (action.type === "keyboard" && state.search) {
+    if (state.search.keyboardOpen === action.open) return state;
     return { ...state, search: { ...state.search, keyboardOpen: action.open } };
   }
   if (action.type === "details-open") {
@@ -1519,7 +1522,7 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
     (code: number, event: KeyboardEvent) => {
       const before = stateRef.current;
       const typing =
-        before.zone === "search-field" && document.activeElement instanceof HTMLInputElement;
+        before.zone === "search-field" && isEditingTextInput(document.activeElement);
       const inlineStart = optionsRef.current.direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
       const inlineEnd = optionsRef.current.direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
       const scrolling =
@@ -1806,6 +1809,7 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
     setQuery,
     submitQuery,
     focusSearchControl: (control) => dispatch({ type: "search-control-focus", control }),
+    setKeyboardOpen: (open: boolean) => dispatch({ type: "keyboard", open }),
     focusSearchCategory,
     retry,
     openSearch: () => dispatch({ type: "search-open" }),

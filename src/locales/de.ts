@@ -133,6 +133,8 @@ export default {
   "common.scroll": "Scrollen",
   "common.open": "Öffnen",
   "common.noAction": "Keine Aktion",
+  "playlist.entryAddressAuthentication":
+    "Der Anbieter der Wiedergabeliste verlangt eine Authentifizierung. Prüfe die vollständige Adresse der Wiedergabeliste und die Zugangsdaten des Anbieters.",
   "playlist.entryAuthentication":
     "Überprüfen Sie Ihren Benutzernamen und Ihr Passwort und versuchen Sie es erneut.",
   "playlist.entryPermission":

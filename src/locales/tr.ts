@@ -131,6 +131,8 @@ export default {
   "common.scroll": "Kaydır",
   "common.open": "Aç",
   "common.noAction": "İşlem yok",
+  "playlist.entryAddressAuthentication":
+    "Oynatma listesi sağlayıcısı kimlik doğrulaması gerektiriyor. Oynatma listesinin tam adresini ve sağlayıcının erişim bilgilerini kontrol edin.",
   "playlist.entryAuthentication": "Kullanıcı adınızı ve şifrenizi kontrol edip tekrar deneyin.",
   "playlist.entryPermission": "Sağlayıcı erişimi reddetti. Hesap izinlerinizi kontrol edin.",
   "playlist.entryExpired":

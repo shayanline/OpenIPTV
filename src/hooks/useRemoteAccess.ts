@@ -14,7 +14,7 @@ import {
 } from "../services/remoteServer";
 
 export type RemoteAccessControl = RemoteAccessState & {
-  openPairing: () => PairingSessionView | null;
+  openPairing: (renewOnExpiry?: boolean) => PairingSessionView | null;
   cancelPairing: () => void;
   retry: () => void;
 };

@@ -10,6 +10,10 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 - Playlist management has been redesigned on the TV and remote dashboard.
 - Playlist Shortcut adds switching from the main menu.
 - Startup can open the last active playlist, ask which playlist to use or open a specific saved playlist.
+- Switching playlists uses the destination's cached channels and categories while refreshing in the background.
+- First setup starts Live playback automatically, and activated playlists begin playback when returning to Live TV.
+- Welcome setup supports clearer remote navigation and renews phone pairing codes automatically.
+- Text fields wait for selection before opening the Samsung keyboard.
 - Channels and categories can be renamed, hidden and reordered. Channel numbers come from M3U playlists or Xtream providers and can be customised.
 - Playback has new controls and menus for audio, subtitles and the programme guide.
 - Pause handling, seeking and connection recovery have been improved.

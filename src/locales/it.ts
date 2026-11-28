@@ -132,6 +132,8 @@ export default {
   "common.scroll": "Scorri",
   "common.open": "Apri",
   "common.noAction": "Nessuna azione",
+  "playlist.entryAddressAuthentication":
+    "Il fornitore della playlist richiede l'autenticazione. Controlla l'indirizzo completo della playlist e i dati di accesso del fornitore.",
   "playlist.entryAuthentication": "Controlla nome utente e password, quindi riprova.",
   "playlist.entryPermission":
     "Il provider ha negato l'accesso. Controlla le autorizzazioni del tuo account.",

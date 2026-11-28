@@ -171,6 +171,93 @@ describe("management lifecycle", () => {
     expect(server.remoteAccessState().pairing).toBeNull();
   });
 
+  test("Welcome rotates expired sessions silently until its owner cancels", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("Worker", FakeWorker);
+    (window as unknown as { webapis: unknown }).webapis = {
+      network: { getIp: () => "192.168.1.8" },
+    };
+    const server = await load();
+    server.startRemoteAccess();
+    FakeWorker.instances[0].emit({
+      type: "listening",
+      address: "192.168.1.8",
+      port: 8976,
+    });
+    const first = server.openPairing(true);
+    if (!first) throw new Error("pairing did not open");
+    const errors: boolean[] = [];
+    const unsubscribe = server.subscribeRemoteAccess((state) => {
+      errors.push(state.pairingError);
+    });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const renewed = server.remoteAccessState().pairing;
+    expect(!!renewed).toBe(true);
+    expect(renewed?.secret === first.secret).toBe(false);
+    expect(renewed?.expiresAt).toBeGreaterThan(first.expiresAt);
+    expect(errors.some(Boolean)).toBe(false);
+    server.cancelPairing();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(server.remoteAccessState().pairing).toBeNull();
+    expect(server.remoteAccessState().pairingError).toBe(false);
+    unsubscribe();
+  });
+
+  test("an expired Welcome request rotates before a delayed timer can report an error", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("Worker", FakeWorker);
+    (window as unknown as { webapis: unknown }).webapis = {
+      network: { getIp: () => "192.168.1.8" },
+    };
+    const server = await load();
+    server.startRemoteAccess();
+    FakeWorker.instances[0].emit({
+      type: "listening",
+      address: "192.168.1.8",
+      port: 8976,
+    });
+    const first = server.openPairing(true);
+    if (!first) throw new Error("pairing did not open");
+    vi.setSystemTime(first.expiresAt + 1);
+    const response = await server.routeRemoteRequest({
+      method: "POST",
+      path: "/api/v1/pair",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret: first.secret, name: "Device" }),
+    });
+    expect(response.status).toBe(410);
+    expect(!!server.remoteAccessState().pairing).toBe(true);
+    expect(server.remoteAccessState().pairingError).toBe(false);
+    expect(server.remoteAccessState().pairing?.secret === first.secret).toBe(false);
+  });
+
+  test("a failed renewal exposes recovery without repeatedly generating new sessions", async () => {
+    vi.stubGlobal("Worker", FakeWorker);
+    (window as unknown as { webapis: unknown }).webapis = {
+      network: { getIp: () => "192.168.1.8" },
+    };
+    const server = await load();
+    server.startRemoteAccess();
+    FakeWorker.instances[0].emit({
+      type: "listening",
+      address: "192.168.1.8",
+      port: 8976,
+    });
+    const random = vi.spyOn(crypto, "getRandomValues").mockImplementation(() => {
+      throw new Error("random source unavailable");
+    });
+    try {
+      expect(server.openPairing(true)).toBeNull();
+      expect(server.remoteAccessState().pairingError).toBe(true);
+      expect(server.remoteAccessState().pairing).toBeNull();
+      expect(random).toHaveBeenCalledOnce();
+    } finally {
+      random.mockRestore();
+    }
+    expect(!!server.openPairing(true)).toBe(true);
+    expect(server.remoteAccessState().pairingError).toBe(false);
+  });
+
   test("returns an internal response when request handling rejects", async () => {
     vi.stubGlobal("Worker", FakeWorker);
     (window as unknown as { webapis: unknown }).webapis = {
@@ -532,6 +619,70 @@ describe("management API", () => {
       }),
     });
     expect(stale.status).toBe(409);
+  });
+
+  test("paired setup survives code expiry and provider rejection while revocation remains enforced", async () => {
+    vi.useFakeTimers();
+    const server = await load();
+    const session = server.createPairingSession();
+    const response = await server.routeRemoteRequest({
+      method: "POST",
+      path: "/api/v1/pair",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret: session.secret, name: "Device" }),
+    });
+    expect(response.status).toBe(200);
+    const paired = JSON.parse(response.body) as { deviceId: string; credential: string };
+    const authorization = `Bearer ${paired.deviceId}:${paired.credential}`;
+    vi.setSystemTime(session.expiresAt + 60_000);
+    const { useChannels } = await import("../src/stores/channels");
+    const activate = vi
+      .spyOn(useChannels.getState(), "activatePlaylist")
+      .mockResolvedValue({ count: 1, error: "" });
+    const provider = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => "#EXTM3U\n#EXTINF:-1,Fixture\nhttps://example.invalid/live.m3u8",
+      });
+    vi.stubGlobal("fetch", provider);
+    const command = (id: string) =>
+      server.routeRemoteRequest({
+        method: "POST",
+        path: "/api/v1/command",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({
+          id,
+          revision: server.remoteSnapshot().revision,
+          command: {
+            type: "setup",
+            locale: "en",
+            name: "Fixture",
+            source: { kind: "m3u", url: "https://example.invalid/list.m3u" },
+          },
+        }),
+      });
+    try {
+      const rejected = await command("provider-rejected");
+      expect(rejected.status).toBe(400);
+      expect(JSON.parse(rejected.body).message).toContain("playlist provider");
+      const added = await command("provider-recovered");
+      expect(added.status).toBe(200);
+      expect(JSON.parse(added.body).ok).toBe(true);
+      expect(activate).toHaveBeenCalledOnce();
+      expect(provider).toHaveBeenCalledTimes(2);
+      expect(
+        provider.mock.calls.every(([url]) => url === "https://example.invalid/list.m3u"),
+      ).toBe(true);
+      server.revokePairedDevice(paired.deviceId);
+      const revoked = await command("after-revocation");
+      expect(revoked.status).toBe(401);
+      expect(provider).toHaveBeenCalledTimes(2);
+    } finally {
+      activate.mockRestore();
+    }
   });
 
   test("rejects missing and revoked credentials without affecting another device", async () => {

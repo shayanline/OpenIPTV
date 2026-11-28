@@ -129,6 +129,8 @@ export default {
   "common.scroll": "스크롤",
   "common.open": "열기",
   "common.noAction": "수행할 작업 없음",
+  "playlist.entryAddressAuthentication":
+    "재생 목록 제공업체의 인증이 필요합니다. 전체 재생 목록 주소와 제공업체의 접근 정보를 확인하세요.",
   "playlist.entryAuthentication": "사용자 이름과 비밀번호를 확인한 후 다시 시도하세요.",
   "playlist.entryPermission": "제공업체가 접근을 거부했습니다. 계정 권한을 확인하세요.",
   "playlist.entryExpired": "이 계정은 만료되었거나 비활성화되었습니다. 제공업체에 문의하세요.",

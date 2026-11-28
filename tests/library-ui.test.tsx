@@ -912,9 +912,7 @@ test("committed grids claim eighteen nearby posters before loading without inter
       height: 288,
     }));
     expect(fixture.claim.mock.calls.map(([request]) => request)).toEqual(requests);
-    expect(fixture.load.mock.calls.map(([request]) => request)).toEqual(
-      requests.map((request) => ({ ...request, eager: false })),
-    );
+    expect(fixture.load.mock.calls.map(([request]) => request)).toEqual(requests);
     expect(Math.max(...fixture.claim.mock.invocationCallOrder)).toBeLessThan(
       Math.min(...fixture.load.mock.invocationCallOrder),
     );

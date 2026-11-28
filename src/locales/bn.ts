@@ -127,6 +127,8 @@ export default {
   "common.scroll": "স্ক্রল",
   "common.open": "খুলুন",
   "common.noAction": "কোনো কাজ নেই",
+  "playlist.entryAddressAuthentication":
+    "প্লেলিস্ট প্রদানকারীর কাছে পরিচয় যাচাই প্রয়োজন। সম্পূর্ণ প্লেলিস্ট ঠিকানা এবং প্রদানকারীর অ্যাক্সেসের তথ্য পরীক্ষা করুন।",
   "playlist.entryAuthentication": "আপনার ব্যবহারকারীর নাম ও পাসওয়ার্ড পরীক্ষা করে আবার চেষ্টা করুন।",
   "playlist.entryPermission": "প্রদানকারী অ্যাক্সেস প্রত্যাখ্যান করেছেন। আপনার অ্যাকাউন্টের অনুমতি পরীক্ষা করুন।",
   "playlist.entryExpired":

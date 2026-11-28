@@ -610,7 +610,7 @@
         (draft.output === "m3u8" ? " selected" : "") + '>' + escape(l.hls) + '</option><option value="ts"' +
         (draft.output === "ts" ? " selected" : "") + '>' + escape(l.mpegTs) + "</option></select></label>";
     return (
-      '<label>' + escape(l.serverAddress) + '<input name="' + prefix + 'Server" type="url" inputmode="url" dir="ltr" value="' + escape(draft.server) + '" required' + disabled + '></label>' +
+      '<label>' + escape(l.serverAddress) + '<input name="' + prefix + 'Server" type="url" inputmode="url" dir="ltr" placeholder="https://example.com:8080" value="' + escape(draft.server) + '" required' + disabled + '></label>' +
       credentials +
       outputField
     );
@@ -1505,7 +1505,7 @@
     }
   }
 
-  function shell(content, message, failed) {
+  function shell(content, message, failed, headerControls) {
     managementActive = false;
     managementViewAnimation = null;
     resetRender();
@@ -1513,7 +1513,7 @@
     root.innerHTML =
       '<div class="public-shell"><header class="top"><img class="brand-mark" src="/icon.svg" alt=""><strong>' +
       escape(l.title) +
-      '</strong></header><main class="content">' + content + "</main></div>";
+      "</strong>" + (headerControls || "") + '</header><main class="content">' + content + "</main></div>";
     if (message) operationStatus(message, failed, false);
   }
 
@@ -1664,7 +1664,6 @@
       await sendSetupPreview(draft, false);
       return;
     }
-    if (response.status === 200) applyLocale();
   }
 
   function queueSetupPreview(form, immediate) {
@@ -1698,20 +1697,19 @@
     shell(
       '<section class="setup"><h1>' +
         escape(l.setupTitle) +
-        '</h1><form>' + sourceOptions(setupSource, l) + sourceFields + '<label>' +
+        '</h1><form id="setup-playlist-form">' + sourceOptions(setupSource, l) + sourceFields + '<label>' +
         escape(l.playlistName) +
         '<input name="playlistName" value="' +
         escape(setupDraft.name) +
-        '"></label><label>' +
-        escape(l.language) +
-        '<select name="locale">' +
-        localeOptions(setupDraft.locale) +
-        '</select></label><button type="submit">' +
-        icon("check") +
-        escape(l.finish) +
+        '"></label><button class="setup-submit" type="submit">' +
+        icon("plus") +
+        "<span>" + escape(l.finish) + "</span>" +
         "</button></form></section>",
       error,
       !!error && !success,
+      '<label class="setup-language">' + escape(l.language) +
+        '<select name="locale" form="setup-playlist-form">' +
+        localeOptions(setupDraft.locale) + "</select></label>",
     );
     var form = root.querySelector("form");
     root.querySelectorAll("[data-source]").forEach(function (button) {
@@ -8689,6 +8687,7 @@
       return;
     }
     current = snapshot;
+    applyLocale();
     playlistRowOperations.forEach(function (token, id) {
       var playlist = playlistById(id);
       if (!playlist || playlistRowSourceVersion(playlist) !== token.sourceVersion) {

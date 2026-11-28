@@ -132,6 +132,8 @@ export default {
   "common.scroll": "スクロール",
   "common.open": "開く",
   "common.noAction": "操作はありません",
+  "playlist.entryAddressAuthentication":
+    "プレイリストのプロバイダーによる認証が必要です。プレイリストの完全なアドレスとプロバイダーのアクセス情報を確認してください。",
   "playlist.entryAuthentication": "ユーザー名とパスワードを確認して、もう一度お試しください。",
   "playlist.entryPermission":
     "プロバイダーがアクセスを拒否しました。アカウントの権限を確認してください。",

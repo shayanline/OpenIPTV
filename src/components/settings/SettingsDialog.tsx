@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useLocale } from "../../hooks/useLocale";
 import { KEY, useRemote } from "../../hooks/useRemote";
 import { containsOwnedFocus, useSpatialNav } from "../../hooks/useSpatialNav";
+import { isEditingTextInput } from "../../services/inputEditing";
+import { verticalFormTargets } from "../../services/formNavigation";
 import { Icon } from "../Icon";
 import { DialogGuide } from "../KeyGuide";
 import { textInputExit } from "../TextInput";
@@ -105,7 +107,7 @@ export function SettingsDialog({
     )
       return;
     const inField =
-      active instanceof HTMLInputElement ||
+      isEditingTextInput(active) ||
       active instanceof HTMLTextAreaElement ||
       (active instanceof HTMLElement && active.isContentEditable);
     if (code === KEY.BACK || code === KEY.ESC) {
@@ -124,15 +126,18 @@ export function SettingsDialog({
         (code === KEY.UP || code === KEY.DOWN) &&
         panel?.querySelector("[data-ordered-form]")
       ) {
-        const ordered = enabledFocusable(panel).filter((element) => {
-          const group = element.closest("[data-form-navigation-group]");
-          if (!group) return true;
-          const current =
-            active && group.contains(active)
-              ? active
-              : group.querySelector('[aria-pressed="true"]');
-          return element === current;
-        });
+        const ordered = verticalFormTargets(
+          enabledFocusable(panel).filter((element) => {
+            const group = element.closest("[data-form-navigation-group]");
+            if (!group) return true;
+            const current =
+              active && group.contains(active)
+                ? active
+                : group.querySelector('[aria-pressed="true"]');
+            return element === current;
+          }),
+          active,
+        );
         const at = Math.max(0, ordered.indexOf(active as HTMLElement));
         const next = Math.max(
           0,

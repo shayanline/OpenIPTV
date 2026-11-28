@@ -126,6 +126,8 @@ export default {
   "common.scroll": "स्क्रॉल करें",
   "common.open": "खोलें",
   "common.noAction": "कोई कार्रवाई नहीं",
+  "playlist.entryAddressAuthentication":
+    "प्लेलिस्ट प्रदाता को प्रमाणीकरण की आवश्यकता है। प्लेलिस्ट का पूरा पता और प्रदाता की पहुँच संबंधी जानकारी जाँचें।",
   "playlist.entryAuthentication": "अपना उपयोगकर्ता नाम और पासवर्ड जाँचें, फिर पुनः प्रयास करें।",
   "playlist.entryPermission": "प्रदाता ने एक्सेस अस्वीकार कर दिया। अपने खाते की अनुमतियाँ जाँचें।",
   "playlist.entryExpired": "यह खाता समाप्त हो गया है या अक्षम है। अपने प्रदाता से संपर्क करें।",

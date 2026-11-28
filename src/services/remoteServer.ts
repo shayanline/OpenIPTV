@@ -61,6 +61,7 @@ let stopPromise: Promise<void> | null = null;
 let stopResolve: (() => void) | null = null;
 let stopTimer: number | undefined;
 let pairingTimer: number | undefined;
+let renewPairingOnExpiry = false;
 let restartRequested = false;
 
 function publish(change: Partial<RemoteAccessState>): void {
@@ -139,6 +140,7 @@ export function developmentRemoteAccess(search = window.location.search): boolea
 function clearPairing(): void {
   if (pairingTimer !== undefined) window.clearTimeout(pairingTimer);
   pairingTimer = undefined;
+  renewPairingOnExpiry = false;
   clearPairingSession();
 }
 
@@ -160,13 +162,22 @@ export function cancelPairing(failed = false): void {
   publish({ pairing: null, pairingError: failed });
 }
 
-export function openPairing(): PairingSessionView | null {
+export function openPairing(renewOnExpiry = false): PairingSessionView | null {
   if (state.status !== "listening") return null;
   clearPairing();
-  const pairing = createPairingSession();
-  pairingTimer = window.setTimeout(() => cancelPairing(true), pairing.expiresAt - Date.now());
-  publish({ pairing, pairingError: false, connectedDevice: "" });
-  return pairing;
+  try {
+    const pairing = createPairingSession();
+    renewPairingOnExpiry = renewOnExpiry;
+    pairingTimer = window.setTimeout(() => {
+      if (renewPairingOnExpiry) openPairing(true);
+      else cancelPairing(true);
+    }, pairing.expiresAt - Date.now());
+    publish({ pairing, pairingError: false, connectedDevice: "" });
+    return pairing;
+  } catch {
+    cancelPairing(true);
+    return null;
+  }
 }
 
 export async function routeRemoteRequest(request: RemoteRequest): Promise<RemoteResponse> {
@@ -206,7 +217,10 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
       ...(typeof values.code === "string" ? { code: values.code } : {}),
     });
     if (!paired.ok) {
-      if (!hasPairingSession()) cancelPairing(true);
+      if (!hasPairingSession()) {
+        if (paired.reason === "expired" && renewPairingOnExpiry) openPairing(true);
+        else cancelPairing(true);
+      }
       return json(paired.reason === "expired" ? 410 : 401, { error: paired.reason });
     }
     clearPairing();

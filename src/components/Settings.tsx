@@ -6,6 +6,7 @@ import type { RemoteAccessControl } from "../hooks/useRemoteAccess";
 import { useSpatialNav } from "../hooks/useSpatialNav";
 import { useToast } from "../hooks/useToast";
 import type { MessageKey } from "../services/locale";
+import { isEditingTextInput } from "../services/inputEditing";
 import { Icon, type IconName } from "./Icon";
 import { KeyGuide, NavigationGuide } from "./KeyGuide";
 import { About } from "./settings/About";
@@ -657,7 +658,7 @@ export function Settings({
   const onKey = useCallback(
     (code: number, event: KeyboardEvent) => {
       if (event.defaultPrevented || !inputEnabled || asking) return;
-      const editing = document.activeElement instanceof HTMLInputElement;
+      const editing = isEditingTextInput(document.activeElement);
 
       if (code === KEY.BACK || code === KEY.ESC) {
         event.preventDefault();

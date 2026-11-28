@@ -59,14 +59,20 @@ form { display: grid; gap: 18px; margin-top: 28px; }
 
 #app { min-height: 100vh; }
 .public-shell { width: min(920px, 100%); margin: 0 auto; padding: max(22px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(60px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
-.top { display: flex; align-items: center; gap: 13px; margin-bottom: 42px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; margin-bottom: 42px; }
 .top strong { font-size: 20px; letter-spacing: -0.03em; }
 .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: var(--blue); color: white; font-size: 21px; font-weight: 850; object-fit: cover; box-shadow: 0 10px 30px rgba(62, 145, 255, 0.24); }
 .content { display: grid; gap: 26px; }
 .page-loading { display: grid; min-height: 70vh; place-items: center; align-content: center; gap: 14px; color: var(--muted); }
 .hero, .setup, .setup-result { width: min(560px, 100%); margin: 8vh auto 0; padding: 34px; border: 1px solid var(--line); border-radius: 24px; background: rgba(23, 23, 26, 0.92); box-shadow: 0 28px 90px rgba(0, 0, 0, 0.4); }
 .hero h1, .setup h1, .setup-result h1, section h2 { overflow-wrap: anywhere; margin: 7px 0 0; letter-spacing: -0.04em; line-height: 1.04; }
-.hero h1, .setup h1, .setup-result h1 { font-size: clamp(34px, 8vw, 54px); }
+.hero h1, .setup-result h1 { font-size: clamp(34px, 8vw, 54px); }
+.setup { margin-top: 0; }
+.setup h1 { margin-top: 0; font-size: clamp(26px, 4vw, 34px); line-height: 1.15; letter-spacing: -0.025em; }
+.setup-language { display: flex; align-items: center; gap: 10px; margin-inline-start: auto; }
+.setup-language select { width: 180px; min-height: 44px; }
+.setup-submit { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; }
+.setup-submit .remote-icon { width: 20px; height: 20px; flex: 0 0 20px; }
 .hero p { color: var(--muted); line-height: 1.55; }
 .setup-result { display: grid; justify-items: center; gap: 22px; text-align: center; }
 .setup-result-mark { display: grid; width: 78px; height: 78px; place-items: center; border-radius: 50%; }
@@ -77,7 +83,7 @@ form { display: grid; gap: 18px; margin-top: 28px; }
 .setup-result.error .setup-result-mark::before { content: "!"; color: var(--danger); font-size: 48px; font-weight: 800; line-height: 1; }
 .setup-result-description { margin: -8px 0 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
 .setup-result button { min-width: 180px; margin-top: 6px; }
-.notification-host { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); left: max(16px, env(safe-area-inset-left)); z-index: 100; pointer-events: none; }
+.notification-host { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(48px + env(safe-area-inset-bottom, 0px)); left: max(16px, env(safe-area-inset-left)); z-index: 100; pointer-events: none; }
 .toast { display: flex; align-items: center; gap: 10px; width: max-content; max-width: 100%; margin: 0 auto; padding: 12px 18px; border: 1px solid var(--line); border-radius: var(--control-radius); background: rgba(35, 35, 40, 0.98); color: var(--text); line-height: 1.4; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.46); pointer-events: none; animation: toast-in 160ms ease-out; }
 .toast .toast-icon { width: 20px; height: 20px; flex: 0 0 20px; color: var(--muted); }
 .toast > span { min-width: 0; overflow-wrap: break-word; }
@@ -682,7 +688,9 @@ form { display: grid; gap: 18px; margin-top: 28px; }
   .brand-mark { width: 40px; height: 40px; border-radius: 12px; }
   .content { gap: 18px; }
   .hero, .setup, .setup-result { width: 100%; margin-top: 0; padding: 24px; border-radius: 22px; }
-  .hero h1, .setup h1, .setup-result h1 { font-size: clamp(32px, 10vw, 42px); line-height: 1.08; }
+  .hero h1, .setup-result h1 { font-size: clamp(32px, 10vw, 42px); line-height: 1.08; }
+  .setup-language { width: 100%; justify-content: space-between; }
+  .setup-language select { width: min(220px, 60%); }
   .hero p { margin-bottom: 0; }
   .setup-result { min-height: 62vh; align-content: center; gap: 18px; }
   .setup-result-mark { width: 72px; height: 72px; }

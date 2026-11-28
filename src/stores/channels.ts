@@ -580,6 +580,7 @@ export const useChannels = create<State>((set, get) => {
       adoptPersonal(playlist, catalogue.channels);
       const effective = await adopt(playlist, catalogue.provider, prepared);
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
+      useLibrary.getState().adoptCategories(playlist, categories);
       void disk.write(
         xtreamCacheKey(playlist, "account"),
         JSON.stringify(session.account),
@@ -663,7 +664,10 @@ export const useChannels = create<State>((set, get) => {
           return { count: 0, error: "", cancelled: true };
         }
         const problem = timedOut ? "timeout" : playlistEntryProblem(error);
-        let key = PLAYLIST_ENTRY_MESSAGE[problem];
+        let key: MessageKey =
+          source.kind === "m3u" && problem === "authentication"
+            ? "playlist.entryAddressAuthentication"
+            : PLAYLIST_ENTRY_MESSAGE[problem];
         const address = source.kind === "xtream" ? source.server : source.url;
         if (
           problem === "network" &&
@@ -779,8 +783,13 @@ export const useChannels = create<State>((set, get) => {
               errorKey: "",
               errorDetail: "",
             });
-            if (refreshCached) {
-              return refreshM3U(
+            const at = Number(read(stampKey(url))) || 0;
+            if (!refreshCached && Date.now() - at < CACHE_TTL_MS) {
+              return { count: catalogue.channels.length, error: "" };
+            }
+            cancelPending = whenIdle(() => {
+              cancelPending = null;
+              void refreshM3U(
                 playlist,
                 cached,
                 attempt,
@@ -788,14 +797,6 @@ export const useChannels = create<State>((set, get) => {
                 prepared,
                 validated?.kind === "m3u" ? validated.text : undefined,
               );
-            }
-            const at = Number(read(stampKey(url))) || 0;
-            if (Date.now() - at < CACHE_TTL_MS) {
-              return { count: catalogue.channels.length, error: "" };
-            }
-            cancelPending = whenIdle(() => {
-              cancelPending = null;
-              void refreshM3U(playlist, cached, attempt, token, prepared);
             }, 4000);
             return { count: catalogue.channels.length, error: "" };
           }
@@ -833,6 +834,7 @@ export const useChannels = create<State>((set, get) => {
         adoptPersonal(playlist, catalogue.channels);
         const effective = await adopt(playlist, catalogue.provider, prepared);
         if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
+        useLibrary.getState().adoptCategories(playlist, categories);
         rememberCounts(playlist.id, managedCategories.length, catalogue.channels.length);
         commit(attempt, token, {
           ...effective,
@@ -843,23 +845,20 @@ export const useChannels = create<State>((set, get) => {
           errorKey: "",
           errorDetail: "",
         });
-        if (refreshCached) {
-          return refreshXtream(
+        const fresh = XTREAM_SCOPES.every(
+          (scope) =>
+            Date.now() - (Number(read(xtreamStampKey(playlist, scope))) || 0) < CACHE_TTL_MS,
+        );
+        if (!refreshCached && fresh) return { count: catalogue.channels.length, error: "" };
+        cancelPending = whenIdle(() => {
+          cancelPending = null;
+          void refreshXtream(
             playlist,
             attempt,
             token,
             prepared,
             validated?.kind === "xtream" ? validated.session : undefined,
           );
-        }
-        const fresh = XTREAM_SCOPES.every(
-          (scope) =>
-            Date.now() - (Number(read(xtreamStampKey(playlist, scope))) || 0) < CACHE_TTL_MS,
-        );
-        if (fresh) return { count: catalogue.channels.length, error: "" };
-        cancelPending = whenIdle(() => {
-          cancelPending = null;
-          void refreshXtream(playlist, attempt, token, prepared);
         }, 4000);
         return { count: catalogue.channels.length, error: "" };
       }

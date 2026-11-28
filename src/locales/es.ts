@@ -134,6 +134,8 @@ export default {
   "common.scroll": "Desplazar",
   "common.open": "Abrir",
   "common.noAction": "Ninguna acción",
+  "playlist.entryAddressAuthentication":
+    "El proveedor de la lista de reproducción requiere autenticación. Comprueba la dirección completa de la lista y los datos de acceso del proveedor.",
   "playlist.entryAuthentication":
     "Comprueba tu nombre de usuario y contraseña, y vuelve a intentarlo.",
   "playlist.entryPermission":
