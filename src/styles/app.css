@@ -1974,7 +1974,7 @@ html[dir="rtl"] .top-strip {
   justify-content: center;
   padding: var(--s1) var(--s2);
   border-radius: var(--r-pill);
-  background: var(--surface-1);
+  background: var(--over-video);
   font-size: var(--t-section);
   font-variant-numeric: tabular-nums;
   line-height: 1;

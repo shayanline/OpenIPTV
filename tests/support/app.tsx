@@ -290,6 +290,8 @@ export async function mountApp(
       attach() {}
       detach() {}
       stop() {}
+      confirmPlayback() {}
+      holdPreparation() {}
       hide() {}
       show() {}
       pause() {

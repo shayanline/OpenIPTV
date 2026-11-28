@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef } from "react";
 import { KEY } from "./useRemote";
 
-export const MAX_LIST_STEP = 20;
+export const MAX_LIST_STEP = 25;
 
 export interface ListHold {
   code: number;
   scope: string;
   startedAt: number;
   steppedAt: number;
+  remainder?: number;
 }
 
 export const createListHold = (): ListHold => ({
@@ -28,13 +29,19 @@ export function listStepFromKey(
     hold.code = code;
     hold.scope = scope;
     hold.startedAt = hold.steppedAt = now;
+    hold.remainder = 0;
     return 1;
   }
   // Bound unusually fast repeat streams without delaying a fresh press.
   if (now - hold.steppedAt < 70) return 0;
   hold.steppedAt = now;
   const elapsed = now - hold.startedAt;
-  return elapsed >= 10000 ? MAX_LIST_STEP : elapsed >= 5000 ? 10 : elapsed >= 2000 ? 5 : 1;
+  const step =
+    elapsed >= 10000 ? MAX_LIST_STEP : elapsed >= 5000 ? 12.5 : elapsed >= 2000 ? 6.25 : 1;
+  const distance = step + (hold.remainder ?? 0);
+  const whole = Math.floor(distance);
+  hold.remainder = distance - whole;
+  return whole;
 }
 
 export function useListAcceleration(enabled: boolean) {

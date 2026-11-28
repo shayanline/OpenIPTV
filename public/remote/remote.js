@@ -8676,15 +8676,32 @@
     return result;
   }
 
-  function adoptRemoteSnapshot(snapshot) {
-    if (!snapshot) return;
+  var retiredSnapshotEpochs = new Set();
+
+  function adoptRemoteSnapshot(snapshot, expectedEpoch) {
+    if (!snapshot) return false;
+    var changedEpoch = current && current.epoch !== snapshot.epoch;
+    if (changedEpoch) {
+      if (
+        (current.epoch && !snapshot.epoch) ||
+        expectedEpoch !== current.epoch ||
+        retiredSnapshotEpochs.has(snapshot.epoch)
+      ) return false;
+      if (current.epoch) {
+        retiredSnapshotEpochs.add(current.epoch);
+        if (retiredSnapshotEpochs.size > 32) {
+          retiredSnapshotEpochs.delete(retiredSnapshotEpochs.values().next().value);
+        }
+      }
+    }
     if (
+      !changedEpoch &&
       current &&
       typeof current.revision === "number" &&
       typeof snapshot.revision === "number" &&
       snapshot.revision < current.revision
     ) {
-      return;
+      return false;
     }
     current = snapshot;
     applyLocale();
@@ -8695,6 +8712,7 @@
         playlistRowOperations.delete(id);
       }
     });
+    return true;
   }
 
   function commandFailure(reason, setup) {
@@ -8779,21 +8797,47 @@
   }
 
   async function requestRemoteCommand(command, failureScope) {
-    var response = await request(
-      "/api/v1/command",
-      {
-        method: "POST",
-        headers: headers(true),
-        body: JSON.stringify({
-          id: commandId(),
-          revision: current.revision,
-          command: command,
-        }),
-      },
-      failureScope,
-    );
-    if (response && response.body && response.body.snapshot) {
-      adoptRemoteSnapshot(response.body.snapshot);
+    var baseline = current;
+    var acceptedAuth = auth;
+    var owner = operationOwner;
+    async function submit(snapshot) {
+      var response = await request(
+        "/api/v1/command",
+        {
+          method: "POST",
+          headers: headers(true),
+          body: JSON.stringify({
+            id: commandId(),
+            epoch: snapshot.epoch,
+            revision: snapshot.revision,
+            command: command,
+          }),
+        },
+        failureScope,
+      );
+      if (auth === acceptedAuth && response && response.body && response.body.snapshot) {
+        adoptRemoteSnapshot(response.body.snapshot, snapshot.epoch);
+      }
+      return response;
+    }
+    var response = await submit(baseline);
+    if (
+      response && response.status === 409 &&
+      command.type === "setting" &&
+      auth === acceptedAuth &&
+      owner && operationOwner === owner && commandOwnerCurrent(owner) &&
+      response.body && current === response.body.snapshot &&
+      baseline.settings && current.settings &&
+      Object.prototype.hasOwnProperty.call(baseline.settings, command.key)
+    ) {
+      var previous = JSON.stringify(baseline.settings[command.key]);
+      var latest = JSON.stringify(current.settings[command.key]);
+      var wanted = JSON.stringify(command.value);
+      if (latest === wanted) {
+        return { status: 200, ok: true, body: { ok: true, snapshot: current } };
+      }
+      // Rebase only the chosen setting when its value has not changed on the TV.
+      if (previous === latest) response = await submit(current);
     }
     return response;
   }

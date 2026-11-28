@@ -1601,6 +1601,125 @@ test("callbacks from a torn down target are ignored", () => {
   expect(events).toEqual([]);
 });
 
+test("holding a pending picture prevents AVPlay from starting before the next tune", () => {
+  player.play(liveRequest("http://example.invalid/first.m3u8"));
+  player.holdPreparation();
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(0);
+  expect(events.some((event) => event.type === "playing")).toBe(false);
+  player.play(liveRequest("http://example.invalid/second.m3u8"));
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
+});
+
+test("late native audio is discovered and selected without reopening video", async () => {
+  const audio = {
+    index: 1,
+    type: "AUDIO" as const,
+    extra_info: JSON.stringify({ language: "en", label: "English" }),
+  };
+  const total = vi.spyOn(av, "getTotalTrackInfo").mockReturnValue([]);
+  vi.spyOn(av, "getCurrentStreamInfo").mockReturnValue([]);
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(player.getTracks().filter((track) => track.kind === "audio")).toHaveLength(0);
+  total.mockReturnValue([audio]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(player.getTracks().filter((track) => track.kind === "audio")).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(16000);
+  expect(av.calls.filter((call) => call === "setSelectTrack:AUDIO:1")).toHaveLength(1);
+  expect(av.calls.filter((call) => call.startsWith("open:"))).toHaveLength(1);
+  expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
+});
+
+test("a synchronous native Play failure cannot be replaced by a successful playback event", () => {
+  vi.spyOn(av, "play").mockImplementation(() => {
+    av.listener?.onerror?.("PLAYER_ERROR_NOT_SUPPORTED_FILE");
+  });
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(events.some((event) => event.type === "error")).toBe(true);
+  expect(events.some((event) => event.type === "playing")).toBe(false);
+});
+
+test("a full release closes the decoder even when native Stop fails", () => {
+  player.play(liveRequest());
+  vi.spyOn(av, "stop").mockImplementationOnce(() => {
+    throw new DOMException("Invalid state", "InvalidStateError");
+  });
+  player.stop();
+  expect(av.calls).toContain("close");
+});
+
+test("audio discovery preserves an active audio selection and stops when playback stops", async () => {
+  player.play(liveRequest());
+  av.prepared?.ok();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(av.calls.some((call) => call.startsWith("setSelectTrack:AUDIO:"))).toBe(false);
+  const total = vi.spyOn(av, "getTotalTrackInfo");
+  player.stop();
+  const calls = total.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(16000);
+  expect(total.mock.calls).toHaveLength(calls);
+});
+
+test.each([false, true])(
+  "audio tracks arriving after 45 seconds are discovered when native audio is active: %s",
+  async (active) => {
+    const total = vi.spyOn(av, "getTotalTrackInfo").mockReturnValue([]);
+    if (!active) vi.spyOn(av, "getCurrentStreamInfo").mockReturnValue([]);
+    player.play(liveRequest());
+    av.prepared?.ok();
+    await vi.advanceTimersByTimeAsync(45000);
+    total.mockReturnValue([
+      {
+        index: 1,
+        type: "AUDIO",
+        extra_info: JSON.stringify({ language: "en", label: "English" }),
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(player.getTracks().filter((track) => track.kind === "audio")).toHaveLength(1);
+    expect(av.calls.filter((call) => call === "setSelectTrack:AUDIO:1")).toHaveLength(
+      active ? 0 : 1,
+    );
+    expect(av.calls.filter((call) => call.startsWith("open:"))).toHaveLength(1);
+  },
+);
+
+test("a transient native audio selection failure can retry without reopening video", async () => {
+  vi.spyOn(av, "getCurrentStreamInfo").mockReturnValue([]);
+  const select = vi.spyOn(av, "setSelectTrack").mockImplementationOnce(() => {
+    throw new DOMException("Audio is not ready", "InvalidStateError");
+  });
+  player.play(liveRequest());
+  av.prepared?.ok();
+  await vi.advanceTimersByTimeAsync(17000);
+  expect(select).toHaveBeenCalledTimes(2);
+  expect(av.calls.filter((call) => call.startsWith("open:"))).toHaveLength(1);
+});
+
+test("late audio discovery resumes after the viewer pauses and resumes playback", async () => {
+  const total = vi.spyOn(av, "getTotalTrackInfo").mockReturnValue([]);
+  vi.spyOn(av, "getCurrentStreamInfo").mockReturnValue([]);
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(player.pause()).toBe(true);
+  await vi.advanceTimersByTimeAsync(45000);
+  total.mockReturnValue([
+    {
+      index: 1,
+      type: "AUDIO",
+      extra_info: JSON.stringify({ language: "en", label: "English" }),
+    },
+  ]);
+  expect(player.resumePlayback()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(player.getTracks().filter((track) => track.kind === "audio")).toHaveLength(1);
+  expect(av.calls.filter((call) => call === "setSelectTrack:AUDIO:1")).toHaveLength(1);
+  expect(av.calls.filter((call) => call.startsWith("open:"))).toHaveLength(1);
+});
+
 test("native tracks are reported at loadedmetadata rather than the same tick", async () => {
   delete (window as unknown as { webapis?: unknown }).webapis;
   const browserEvents: PlayerEvent[] = [];

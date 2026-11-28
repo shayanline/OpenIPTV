@@ -285,7 +285,9 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
       !input ||
       typeof input !== "object" ||
       Array.isArray(input) ||
-      Object.keys(input).sort().join(",") !== "command,id,revision"
+      !["command,id,revision", "command,epoch,id,revision"].includes(
+        Object.keys(input).sort().join(","),
+      )
     ) {
       return json(400, { error: "invalidRequest" });
     }

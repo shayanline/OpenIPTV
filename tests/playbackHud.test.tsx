@@ -51,6 +51,32 @@ const spinnerCount = () =>
     ".picture-state .spinner, .recovery-status .spinner, .playback-deck .spinner",
   ).length;
 
+test("a cleared fault disappears immediately and cannot settle for a new playback owner", () => {
+  const first = {};
+  const second = {};
+  const props = {
+    channel: "Channel",
+    busy: false,
+    filling: null,
+    waited: 0,
+    fault: "PLAYER_ERROR_NOT_SUPPORTED_FILE",
+    finite: false,
+  };
+  const { rerender } = render(<PictureState {...props} owner={first} />);
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.queryByRole("alert")).toBeTruthy();
+  rerender(<PictureState {...props} owner={second} fault="" busy />);
+  expect(screen.queryByRole("alert")).toBeFalsy();
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.queryByRole("alert")).toBeFalsy();
+  rerender(<PictureState {...props} owner={second} />);
+  expect(screen.queryByRole("alert")).toBeFalsy();
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.queryByRole("alert")).toBeTruthy();
+  rerender(<PictureState {...props} owner={first} />);
+  expect(screen.queryByRole("alert")).toBeFalsy();
+});
+
 test("picture loading has priority over a requested pause", () => {
   render(
     <PictureState

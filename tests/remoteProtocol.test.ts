@@ -173,6 +173,20 @@ describe("remote command parsing", () => {
 });
 
 describe("remote command application", () => {
+  test("rejects a previous server epoch even when its revision matches", async () => {
+    const s = await load();
+    const initial = s.remoteSnapshot();
+    const result = await s.applyRemoteCommand({
+      id: "old-server-command",
+      epoch: `${initial.epoch}-previous`,
+      revision: initial.revision,
+      command: { type: "setting", key: "showClock", value: false },
+    });
+    expect(result.reason).toBe("conflict");
+    expect(s.useSettings.getState().showClock).toBe(true);
+    expect(result.snapshot.epoch).toBe(initial.epoch);
+  });
+
   test("rejects a stale revision without applying its command", async () => {
     const s = await load();
     const first = await s.applyRemoteCommand({

@@ -22,12 +22,25 @@ test("held list movement accelerates gradually and remains bounded", () => {
     observed.get(9900),
     observed.get(10000),
     observed.get(11000),
-  ]).toEqual([1, 5, 5, 10, 10, 20, 20]);
+  ]).toEqual([1, 6, 6, 13, 12, 25, 25]);
+});
+
+test("fractional acceleration adds exactly a quarter without fractional row indices", () => {
+  const hold = createListHold();
+  listStepFromKey(hold, KEY.DOWN, false, "channels", 0);
+  for (let now = 100; now < 2000; now += 100)
+    listStepFromKey(hold, KEY.DOWN, true, "channels", now);
+  const steps = [2000, 2100, 2200, 2300].map((now) =>
+    listStepFromKey(hold, KEY.DOWN, true, "channels", now),
+  );
+  expect(steps.every(Number.isInteger)).toBe(true);
+  expect(steps.reduce((sum, step) => sum + step, 0)).toBe(25);
+  expect(listStepFromKey(hold, KEY.UP, false, "channels", 2500)).toBe(1);
 });
 
 test("fresh presses, direction changes, and different lists reset acceleration", () => {
   const hold = { code: KEY.DOWN, scope: "channels", startedAt: 0, steppedAt: 10000 };
-  expect(listStepFromKey(hold, KEY.DOWN, true, "channels", 10100)).toBe(20);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "channels", 10100)).toBe(25);
   expect(listStepFromKey(hold, KEY.UP, true, "channels", 10200)).toBe(1);
   expect(listStepFromKey(hold, KEY.UP, true, "categories", 10300)).toBe(1);
   expect(listStepFromKey(hold, KEY.UP, false, "categories", 10400)).toBe(1);

@@ -47,6 +47,7 @@ export function PictureState({
   fault,
   finite,
   paused = false,
+  owner,
 }: {
   /** The channel this is about, named only when something has gone wrong with it. */
   channel: string;
@@ -59,6 +60,7 @@ export function PictureState({
   fault: string;
   finite: boolean;
   paused?: boolean;
+  owner?: object;
 }) {
   const { t, number } = useLocale();
   /*
@@ -68,18 +70,19 @@ export function PictureState({
    * half a second late, and everybody minds one that is still apologising after the picture has
    * come back.
    */
-  const [settled, setSettled] = useState("");
+  const identity = owner ?? channel;
+  const [settled, setSettled] = useState({ fault: "", owner: identity });
   useEffect(() => {
     if (!fault) {
-      setSettled("");
+      setSettled({ fault: "", owner: identity });
       return;
     }
-    const t = window.setTimeout(() => setSettled(fault), FAULT_SETTLE_MS);
+    const t = window.setTimeout(() => setSettled({ fault, owner: identity }), FAULT_SETTLE_MS);
     return () => window.clearTimeout(t);
-  }, [fault]);
+  }, [fault, identity]);
 
-  if (settled) {
-    const reason = explain(settled);
+  if (fault && settled.fault === fault && settled.owner === identity) {
+    const reason = explain(settled.fault);
     return (
       <div className="plate picture-state failed" role="alert">
         <section

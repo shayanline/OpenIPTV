@@ -21,6 +21,8 @@ const playerMock = vi.hoisted(() => ({
     attach: ReturnType<typeof vi.fn>;
     detach: ReturnType<typeof vi.fn>;
     pause: ReturnType<typeof vi.fn>;
+    holdPreparation: ReturnType<typeof vi.fn>;
+    confirmPlayback: ReturnType<typeof vi.fn>;
     resumePlayback: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     seekTo: ReturnType<typeof vi.fn>;
@@ -46,6 +48,8 @@ vi.mock("../src/services/player", () => ({
     attach = vi.fn();
     detach = vi.fn();
     pause = vi.fn(() => true);
+    holdPreparation = vi.fn();
+    confirmPlayback = vi.fn();
     resumePlayback = vi.fn(() => true);
     stop = vi.fn();
     seekTo = vi.fn().mockResolvedValue(true);
@@ -128,6 +132,16 @@ const episode: PlaybackTarget = {
   kind: "episode",
   name: "Episode",
   url: "http://example.invalid/episode.mp4",
+};
+
+const cachedPreparation = {
+  url: live.url,
+  upstream: live.url,
+  browser: false,
+  repaired: false,
+  bufferSeconds: 6,
+  segmentSeconds: 3,
+  cached: true,
 };
 
 function mount(compatibility = false, continuousReconnect = false) {
@@ -285,6 +299,63 @@ test("a normal channel press tunes after feedback paints without waiting for rel
   expect(result.current.snapshot.target?.id).toBe(next.id);
 });
 
+test("a newer preview holds the first picture of the channel still loading", async () => {
+  const { result, options } = mount();
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => result.current.step(1, [live, next]));
+  expect(engine.holdPreparation).toHaveBeenCalledOnce();
+  act(() => engine.emit({ type: "playing" }));
+  expect(result.current.snapshot.phase).toBe("connecting");
+  expect(options.onPicture).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(48));
+  expect(result.current.snapshot.target?.id).toBe(next.id);
+  act(() => engine.emit({ type: "playing" }));
+  expect(options.onPicture).toHaveBeenCalledWith(expect.objectContaining({ id: next.id }));
+});
+
+test("channel preview preserves a picture that is already playing", () => {
+  const { result } = mount();
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.step(1, [live, next]));
+  expect(engine.holdPreparation).not.toHaveBeenCalled();
+  expect(result.current.snapshot.phase).toBe("playing");
+});
+
+test("returning a preview to the held channel starts it again", async () => {
+  const { result } = mount();
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  act(() => result.current.start(live));
+  act(() => result.current.step(1, [live, next], true));
+  act(() => result.current.step(-1, [live, next], true));
+  await act(async () => vi.advanceTimersByTimeAsync(450));
+  expect(result.current.snapshot.target?.id).toBe(live.id);
+  expect(playerMock.instances[0].play).toHaveBeenCalledTimes(2);
+});
+
+test("compatibility preparation cannot open a channel after a newer preview", async () => {
+  const { result } = mount(true);
+  let finish!: (value: null) => void;
+  repairMock.prepare.mockReturnValueOnce(
+    new Promise<null>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  act(() => result.current.start(live));
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  act(() => result.current.step(1, [live, next], true));
+  await act(async () => finish(null));
+  expect(playerMock.instances[0].play).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(450));
+  expect(playerMock.instances[0].play).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: next.url }),
+  );
+});
+
 test("held channel repeats coalesce until release instead of opening every preview", async () => {
   const { result } = mount();
   const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
@@ -317,6 +388,65 @@ test("compatibility checks stop the old stream immediately without releasing its
   expect(result.current.snapshot.target?.id).toBe(next.id);
   expect(result.current.snapshot.phase).toBe("connecting");
   await act(async () => finish(null));
+  expect(playerMock.instances[0].play).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: next.url }),
+  );
+});
+
+test("a cached healthy selection opens immediately without an extra stop", () => {
+  const { result } = mount(true);
+  repairMock.prepare.mockReturnValueOnce(cachedPreparation);
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenCalledOnce();
+  expect(engine.stop).not.toHaveBeenCalled();
+  expect(repairMock.revalidate).toHaveBeenCalledWith(live.url, live.playlistId);
+});
+
+test("a nonmanifest compatibility selection uses the direct tune path", () => {
+  const { result } = mount(true);
+  repairMock.prepare.mockReturnValueOnce(null);
+  act(() => result.current.start({ ...live, url: "http://example.invalid/live.ts" }));
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenCalledOnce();
+  expect(engine.stop).not.toHaveBeenCalled();
+});
+
+test("a revalidation reply cannot restart the older visit to the same channel", async () => {
+  const { result } = mount(true);
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  let finish!: (changed: boolean) => void;
+  repairMock.revalidate.mockReturnValue(
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  repairMock.prepare
+    .mockReturnValueOnce(cachedPreparation)
+    .mockReturnValueOnce(null)
+    .mockReturnValueOnce(cachedPreparation);
+  act(() => result.current.start(live));
+  act(() => result.current.start(next));
+  act(() => result.current.start(live));
+  await act(async () => finish(true));
+  expect(playerMock.instances[0].play).toHaveBeenCalledTimes(4);
+});
+
+test("a revalidation reply cannot restart a channel held by a newer preview", async () => {
+  const { result } = mount(true);
+  const next = { ...live, id: "live-2", url: "http://example.invalid/2.m3u8" };
+  let finish!: (changed: boolean) => void;
+  repairMock.revalidate.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  repairMock.prepare.mockReturnValueOnce(cachedPreparation);
+  act(() => result.current.start(live));
+  act(() => result.current.step(1, [live, next], true));
+  await act(async () => finish(true));
+  expect(playerMock.instances[0].play).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(450));
   expect(playerMock.instances[0].play).toHaveBeenLastCalledWith(
     expect.objectContaining({ url: next.url }),
   );
@@ -625,6 +755,72 @@ test.each([
   expect(playerMock.instances[0].play).toHaveBeenCalledOnce();
 });
 
+test("reselecting a failed live channel starts a fresh recovery session", () => {
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() =>
+    engine.emit({ type: "error", code: "PLAYER_ERROR_NOT_SUPPORTED_FILE", warmKind: null }),
+  );
+  expect(result.current.snapshot.phase).toBe("failed");
+  act(() => result.current.start(live));
+  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.stop).toHaveBeenCalledOnce();
+  expect(result.current.snapshot).toMatchObject({ phase: "connecting", fault: null });
+  expect(result.current.recovery).toMatchObject({ attempt: 0, hasPlayed: false });
+});
+
+test("owned clock progress dismisses a terminal fault when native playback resumes", async () => {
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  act(() =>
+    engine.emit({ type: "error", code: "PLAYER_ERROR_NOT_SUPPORTED_FILE", warmKind: null }),
+  );
+  expect(result.current.snapshot.fault).toBeTruthy();
+  engine.clock.position = 5;
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(result.current.snapshot).toMatchObject({ phase: "playing", fault: null });
+  expect(result.current.recovery).toMatchObject({ stage: "idle", fault: null });
+  expect(engine.play).toHaveBeenCalledOnce();
+  expect(engine.confirmPlayback).toHaveBeenCalledTimes(2);
+});
+
+test("clock progress cannot clear a replacement channel fault before its first picture", async () => {
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  act(() =>
+    result.current.start({ ...live, id: "replacement", url: "http://example.invalid/2.m3u8" }),
+  );
+  act(() =>
+    engine.emit({ type: "error", code: "PLAYER_ERROR_NOT_SUPPORTED_FILE", warmKind: null }),
+  );
+  engine.clock.position = 5;
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(result.current.snapshot.phase).toBe("failed");
+  expect(result.current.snapshot.fault).toBe("PLAYER_ERROR_NOT_SUPPORTED_FILE");
+});
+
+test("video clock progress alone cannot dismiss an unsupported audio fault", async () => {
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  act(() =>
+    engine.emit({
+      type: "error",
+      code: "PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC",
+      warmKind: null,
+    }),
+  );
+  engine.clock.position = 5;
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(result.current.snapshot.fault).toBe("PLAYER_ERROR_NOT_SUPPORTED_AUDIO_CODEC");
+});
+
 test("a replacement target accepts Play/Pause while its track capabilities load", () => {
   const { result } = mount();
   act(() => result.current.start(live));
@@ -791,6 +987,7 @@ test("target equality includes playlist and URL and clears a pending preview", a
   const { result } = mount();
   const preview = { ...live, id: "live-2", url: "http://example.invalid/preview.m3u8" };
   act(() => result.current.start(live));
+  act(() => playerMock.instances[0].emit({ type: "playing" }));
   act(() => result.current.step(1, [live, preview]));
   act(() => result.current.start(live));
   expect(result.current.preview).toBeNull();
