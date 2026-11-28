@@ -934,6 +934,7 @@ export function Playlists({
             <label htmlFor="pl-server">{t("onboarding.serverAddress")}</label>
             <TextInput
               id="pl-server"
+              placeholder="https://example.com:8080"
               data-settings-detail-first
               value={server}
               spellCheck={false}

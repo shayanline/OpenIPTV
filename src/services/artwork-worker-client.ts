@@ -2,16 +2,27 @@ import type { ArtworkOperation, ArtworkOperationResult } from "./artwork-operati
 import ArtworkWorker from "./artwork-worker?worker";
 
 let worker: Worker | null = null;
+let unavailable = false;
 let sequence = 0;
-const pending = new Map<number, (result: ArtworkOperationResult) => void>();
+type WorkerResult = ArtworkOperationResult | undefined;
+const pending = new Map<number, (result: WorkerResult) => void>();
+
+function disableWorker(current: Worker | null) {
+  if (worker !== current) return;
+  unavailable = true;
+  worker?.terminate();
+  worker = null;
+  for (const resolve of pending.values()) resolve(undefined);
+  pending.clear();
+}
 
 export function artworkOperation(
   operation: ArtworkOperation,
   signal?: AbortSignal,
-): Promise<ArtworkOperationResult> {
-  if (signal?.aborted) {
+): Promise<WorkerResult> {
+  if (signal?.aborted || unavailable) {
     if (operation.kind === "pixels") operation.bitmap.close();
-    return Promise.resolve(null);
+    return Promise.resolve(unavailable ? undefined : null);
   }
   try {
     if (!worker) {
@@ -23,13 +34,7 @@ export function artworkOperation(
         if (resolve) resolve(data.result);
         else data.result?.close?.();
       };
-      current.onerror = () => {
-        if (worker !== current) return;
-        current.terminate();
-        worker = null;
-        for (const resolve of pending.values()) resolve(null);
-        pending.clear();
-      };
+      current.onerror = current.onmessageerror = () => disableWorker(current);
     }
     const current = worker;
     const id = ++sequence;
@@ -55,11 +60,13 @@ export function artworkOperation(
       } catch {
         pending.delete(id);
         if (operation.kind === "pixels") operation.bitmap.close();
-        resolve(null);
+        resolve(undefined);
+        disableWorker(current);
       }
     });
   } catch {
+    disableWorker(worker);
     if (operation.kind === "pixels") operation.bitmap.close();
-    return Promise.resolve(null);
+    return Promise.resolve(undefined);
   }
 }

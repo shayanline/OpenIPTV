@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,6 +10,8 @@ import { useLocale } from "../hooks/useLocale";
 import { useSettings } from "../stores/settings";
 import { useSetup } from "../stores/setup";
 import { KEY, useRemote } from "../hooks/useRemote";
+import { isEditingTextInput } from "../services/inputEditing";
+import { verticalFormTargets } from "../services/formNavigation";
 import { useSpatialNav } from "../hooks/useSpatialNav";
 import {
   nameFromUrl,
@@ -56,6 +59,8 @@ export function Onboarding({
   onExit,
   remoteAccess = NO_REMOTE_ACCESS,
   onOpenPairing,
+  onCancelPairing,
+  onRetryRemoteAccess,
   showRemoteSetup = false,
 }: {
   onAdd: (
@@ -69,7 +74,9 @@ export function Onboarding({
   /** RETURN here closes the application, because this screen is the application's home. */
   onExit: () => void;
   remoteAccess?: RemoteAccessState;
-  onOpenPairing?: () => PairingSessionView | null;
+  onOpenPairing?: (renewOnExpiry?: boolean) => PairingSessionView | null;
+  onCancelPairing?: () => void;
+  onRetryRemoteAccess?: () => void;
   showRemoteSetup?: boolean;
 }) {
   const { t, direction } = useLocale();
@@ -79,8 +86,11 @@ export function Onboarding({
   const first = useRef<HTMLInputElement>(null);
   const m3uButton = useRef<HTMLButtonElement>(null);
   const xtreamButton = useRef<HTMLButtonElement>(null);
+  const lastManualFocus = useRef<HTMLElement | null>(null);
+  const remoteFocused = useRef(false);
   const { move } = useSpatialNav(box, true);
-  const showPairing = showRemoteSetup && remoteAccess.status !== "unavailable";
+  const showPairing =
+    showRemoteSetup && (remoteAccess.status !== "unavailable" || !!onRetryRemoteAccess);
   const { name, source, set: setSetup } = useSetup();
   const [problems, setProblems] = useState<PlaylistSourceProblems>({});
   const [operation, setOperation] = useState<"idle" | "validating" | "saving">("idle");
@@ -97,6 +107,24 @@ export function Onboarding({
   const username = source.kind === "xtream" ? source.username : "";
   const password = source.kind === "xtream" ? source.password : "";
   const output = source.kind === "xtream" ? source.output : "m3u8";
+  const focusManual = useCallback(() => {
+    const held = lastManualFocus.current;
+    const target =
+      held?.isConnected && manual.current?.contains(held) && !held.matches(":disabled")
+        ? held
+        : (manual.current?.querySelector<HTMLElement>(
+            "input:not(:disabled), button:not(:disabled)",
+          ) ?? box.current?.querySelector<HTMLElement>(".onboard-head button"));
+    target?.focus();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (remoteFocused.current && !box.current?.contains(document.activeElement)) {
+      remoteFocused.current = false;
+      focusManual();
+    }
+  });
+
   const clearProblems = (field?: PlaylistSourceField) => {
     setProblems((current) => {
       if (!field) return {};
@@ -135,17 +163,22 @@ export function Onboarding({
       sources.find((button) => button.getAttribute("aria-pressed") === "true") ?? sources[0];
     const active = document.activeElement as HTMLElement | null;
     const sourceFocus = sources.includes(active as HTMLButtonElement) ? active : selectedSource;
-    const ordered = Array.from(
-      container.querySelectorAll<HTMLElement>(
-        "button:not([hidden]):not([disabled]):not([tabindex='-1']), input:not([hidden]):not([disabled]):not([tabindex='-1'])",
+    const ordered = verticalFormTargets(
+      Array.from(
+        box.current?.querySelectorAll<HTMLElement>(
+          "button:not([hidden]):not([disabled]):not([tabindex='-1']), input:not([hidden]):not([disabled]):not([tabindex='-1'])",
+        ) ?? [],
+      ).filter(
+        (element) =>
+          (container.contains(element) || element.closest(".onboard-head")) &&
+          (!sources.includes(element as HTMLButtonElement) || element === sourceFocus),
       ),
-    ).filter(
-      (element) => !sources.includes(element as HTMLButtonElement) || element === sourceFocus,
+      active,
     );
     if (!ordered.length) return false;
     const current = Math.max(0, ordered.indexOf(active as HTMLElement));
     const delta = code === KEY.DOWN ? 1 : -1;
-    ordered[(current + delta + ordered.length) % ordered.length].focus();
+    ordered[Math.max(0, Math.min(ordered.length - 1, current + delta))].focus();
     return true;
   };
 
@@ -233,7 +266,7 @@ export function Onboarding({
      */
     if (code === KEY.BACK || code === KEY.ESC) {
       event.preventDefault();
-      const typing = document.activeElement instanceof HTMLInputElement;
+      const typing = isEditingTextInput(document.activeElement);
       // While the on-screen keyboard is up, RETURN belongs to the keyboard.
       if (typing) (document.activeElement as HTMLInputElement).blur();
       else if (operation === "validating") {
@@ -251,7 +284,7 @@ export function Onboarding({
       return;
     }
     const active = document.activeElement;
-    const typing = active instanceof HTMLInputElement;
+    const typing = isEditingTextInput(active);
     if (!typing && code === KEY.ENTER && active instanceof HTMLButtonElement) {
       event.preventDefault();
       active.click();
@@ -260,19 +293,56 @@ export function Onboarding({
     // Enter in the address field is the same as pressing the button, so the viewer never
     // has to work out that there is one further down.
     if (typing && code === KEY.ENTER) {
+      if (event.isComposing) return;
       event.preventDefault();
       submit();
       return;
     }
     if (typing && !textInputExit(active as HTMLInputElement, code)) return;
     if (
+      active instanceof HTMLElement &&
+      active.closest(".onboard-head") &&
+      code === (direction === "rtl" ? KEY.RIGHT : KEY.LEFT)
+    ) {
+      event.preventDefault();
+      moveWelcomeVertical(KEY.DOWN);
+      return;
+    }
+    if (
       (code === KEY.UP || code === KEY.DOWN) &&
       active instanceof HTMLElement &&
-      manual.current?.contains(active)
+      (manual.current?.contains(active) || active.closest(".onboard-head"))
     ) {
       event.preventDefault();
       moveWelcomeVertical(code);
       return;
+    }
+    const retry = box.current?.querySelector<HTMLButtonElement>(
+      ".remote-setup button:not(:disabled)",
+    );
+    if (retry && active instanceof HTMLElement) {
+      const inlineStart = direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
+      const inlineEnd = direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
+      if (active === retry) {
+        if (code === inlineStart) {
+          event.preventDefault();
+          focusManual();
+          return;
+        }
+        if (code === KEY.UP) {
+          event.preventDefault();
+          box.current?.querySelector<HTMLElement>(".onboard-head button")?.focus();
+          return;
+        }
+        if (code === KEY.DOWN || code === inlineEnd) {
+          event.preventDefault();
+          return;
+        }
+      } else if (manual.current?.contains(active) && code === inlineEnd) {
+        event.preventDefault();
+        if (!move(code)) retry.focus();
+        return;
+      }
     }
     if ([KEY.UP, KEY.DOWN, KEY.LEFT, KEY.RIGHT].includes(code as never)) {
       event.preventDefault();
@@ -289,6 +359,8 @@ export function Onboarding({
           !event.currentTarget.contains(event.target)
         )
           return;
+        if (manual.current?.contains(event.target)) lastManualFocus.current = event.target;
+        remoteFocused.current = !!event.target.closest(".remote-setup");
         event.target.scrollIntoView?.({
           block: "nearest",
           behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
@@ -297,27 +369,37 @@ export function Onboarding({
         });
       }}
     >
-      <div className="onboard-box" ref={box}>
+      <div className={`onboard-box${showPairing ? "" : " onboard-box-single"}`} ref={box}>
+        <header className="onboard-head">
+          <h1 lang="en">
+            <img className="onboard-brand-icon" src="./icon.svg" alt="" />
+            <span>OpenIPTV</span>
+          </h1>
+          <div className="onboard-language">
+            <span className="onboard-language-label">
+              <Icon name="language" />
+              {t("settings.language")}
+            </span>
+            <LanguagePicker
+              value={settings.locale}
+              onChange={(id) => settings.set("locale", id)}
+            />
+          </div>
+        </header>
         <div className={showPairing ? "onboard-split" : "onboard-single"}>
           <section
             className="onboard-manual"
             ref={manual}
             onKeyDownCapture={captureWelcomeVertical}
           >
-            <header className="onboard-head">
-              <h1>OpenIPTV</h1>
-              <div className="onboard-language">
-                <span className="onboard-language-label">
-                  <Icon name="language" />
-                  {t("settings.language")}
-                </span>
-                <LanguagePicker
-                  value={settings.locale}
-                  onChange={(id) => settings.set("locale", id)}
-                />
-              </div>
-            </header>
-            <div className="form onboard-form">
+            <form
+              className="form onboard-form"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
               <div className="playlist-source-options">
                 <button
                   ref={m3uButton}
@@ -404,6 +486,7 @@ export function Onboarding({
                     <label htmlFor="ob-server">{t("onboarding.serverAddress")}</label>
                     <TextInput
                       id="ob-server"
+                      placeholder="https://example.com:8080"
                       value={server}
                       spellCheck={false}
                       dir="ltr"
@@ -488,27 +571,25 @@ export function Onboarding({
                   }}
                 />
               </div>
-            </div>
-
-            <button
-              type="button"
-              className="btn filled wide"
-              aria-busy={submitting || undefined}
-              aria-label={
-                submitting
-                  ? t(operation === "validating" ? "playlist.validating" : "playlist.saving")
-                  : undefined
-              }
-              onClick={() => void submit()}
-              disabled={submitting}
-            >
-              {submitting ? (
-                <span className="spinner small" aria-hidden="true" />
-              ) : (
-                <Icon name="plus" />
-              )}
-              {t("common.addPlaylist")}
-            </button>
+              <button
+                type="submit"
+                className="btn filled wide"
+                aria-busy={submitting || undefined}
+                aria-label={
+                  submitting
+                    ? t(operation === "validating" ? "playlist.validating" : "playlist.saving")
+                    : undefined
+                }
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <span className="spinner small" aria-hidden="true" />
+                ) : (
+                  <Icon name="plus" />
+                )}
+                {t("common.addPlaylist")}
+              </button>
+            </form>
           </section>
           {showPairing && (
             <>
@@ -516,6 +597,8 @@ export function Onboarding({
               <RemoteSetup
                 remoteAccess={remoteAccess}
                 onOpenPairing={onOpenPairing}
+                onCancelPairing={onCancelPairing}
+                onRetry={onRetryRemoteAccess}
                 manualFallback
               />
             </>

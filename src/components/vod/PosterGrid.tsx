@@ -124,9 +124,7 @@ const PosterCell = memo(function PosterCell({
           marquee
           active={selected}
         />
-        <span className="poster-meta">
-          {item.metadata}
-        </span>
+        <span className="poster-meta">{item.metadata}</span>
         {item.rating && (
           <span className="poster-rating" title={rating}>
             <Icon name="star" />
@@ -257,7 +255,8 @@ export function PosterGrid({
     }
     preparedPosters.current = next;
     for (const [url, request] of next) {
-      if (!previous.has(url)) void loadArtwork({ ...request, eager: false });
+      // Prepared visible posters share the urgent download lanes.
+      if (!previous.has(url)) void loadArtwork(request);
     }
   }, [artworkActive, resourceState, preparationSignature, preparationReady]);
 

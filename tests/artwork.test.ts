@@ -76,6 +76,52 @@ const logoRequest = (url: string) => ({
   height: 48,
 });
 
+test.each([false, true])(
+  "worker poster decoding preserves bitmap ownership when cancelled is %s",
+  async (cancelled) => {
+    let finish!: (result: ImageBitmap) => void;
+    const operation = vi.fn(
+      () =>
+        new Promise<ImageBitmap>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    vi.doMock("../src/services/artwork-worker-client", () => ({
+      artworkOperation: operation,
+    }));
+    const service = await artwork();
+    try {
+      const nativeDecode = vi.fn();
+      const normalized = bitmap(192, 288);
+      const controller = new AbortController();
+      const request = {
+        ...posterRequest("https://images.example/worker.jpg"),
+        signal: controller.signal,
+        eager: false,
+      };
+      vi.stubGlobal("createImageBitmap", nativeDecode);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(new Blob(["poster"]))),
+      );
+      const loaded = service.loadArtwork(request);
+      await vi.waitFor(() => expect(operation).toHaveBeenCalledTimes(1));
+      if (cancelled) controller.abort();
+      finish(normalized.value);
+      const entry = await loaded;
+      expect(entry?.bitmap ?? null).toBe(cancelled ? null : normalized.value);
+      expect(service.artworkOf(request)?.bitmap ?? null).toBe(
+        cancelled ? null : normalized.value,
+      );
+      expect(nativeDecode).not.toHaveBeenCalled();
+      expect(normalized.close).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    } finally {
+      service.releaseAllArtwork();
+      vi.doUnmock("../src/services/artwork-worker-client");
+    }
+  },
+);
+
 test.each([
   {
     name: "standard detail",

@@ -64,6 +64,86 @@ test("with resuming off, a launch opens the channel list as it always did", asyn
   assert.deepEqual(played, []);
 });
 
+test.each(["TV", "remote"])(
+  "first playlist setup from %s starts its first channel with launch resume disabled",
+  async (origin) => {
+    await mountApp(PLAYLIST, { emptyPlaylists: true });
+    if (origin === "TV") {
+      fireEvent.change(screen.getByLabelText("Playlist address"), {
+        target: { value: "http://list.invalid/a.m3u" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add a playlist" }));
+    } else {
+      const { applyRemoteCommand, remoteSnapshot } = await import(
+        "../src/services/remoteProtocol"
+      );
+      await act(async () => {
+        const result = await applyRemoteCommand({
+          id: "first-remote-setup",
+          revision: remoteSnapshot().revision,
+          command: {
+            type: "setup",
+            locale: "en",
+            name: "First",
+            source: { kind: "m3u", url: "http://list.invalid/a.m3u" },
+          },
+        });
+        assert.equal(result.ok, true);
+      });
+    }
+    await settle(0);
+    assert.deepEqual(played, ["http://example.invalid/a.m3u8"]);
+    assert.equal(
+      document.querySelector(".panel .list .row.cursor .row-label")?.textContent,
+      "Alpha",
+    );
+  },
+);
+
+test("activating a playlist in Settings starts its first channel when Live becomes visible", async () => {
+  const second = "#EXTM3U\n#EXTINF:-1,First in Second\nhttp://second.invalid/live.m3u8";
+  await mountApp(PLAYLIST, {
+    savedPlaylists: [
+      {
+        id: "pl-1",
+        name: "First",
+        source: { kind: "m3u", url: "http://list.invalid/a.m3u" },
+        sourceVersion: 1,
+      },
+      {
+        id: "pl-2",
+        name: "Second",
+        source: { kind: "m3u", url: "http://second.invalid/list.m3u" },
+        sourceVersion: 1,
+      },
+    ],
+    fetchImplementation: async (input) =>
+      new Response(String(input).includes("second.invalid") ? second : PLAYLIST, {
+        status: 200,
+      }),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await settle(0);
+  fireEvent.click(screen.getByRole("button", { name: "Content & playlists" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open, Manage playlists" }));
+  fireEvent.click(
+    document.querySelector('[data-playlist-activate="pl-2"]') as HTMLButtonElement,
+  );
+  await settle(0);
+  assert.deepEqual(played, []);
+  for (let level = 0; level < 5; level += 1) {
+    if (!document.querySelector(".settings-host:not(.hidden) .sheet")) break;
+    press(KEY.BACK);
+    await settle(0);
+  }
+  assert.equal(!!document.querySelector(".settings-host:not(.hidden) .sheet"), false);
+  assert.deepEqual(played, ["http://second.invalid/live.m3u8"]);
+  assert.equal(
+    document.querySelector(".panel .list .row.cursor .row-label")?.textContent,
+    "First in Second",
+  );
+});
+
 test("the remembered channel plays and the panel never opens", async () => {
   await mountApp(PLAYLIST, { resume: "c" });
 

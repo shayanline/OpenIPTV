@@ -663,6 +663,8 @@ const ENGLISH = {
   "playlist.editAria": ({ name }) => `Edit ${name}`,
   "playlist.managePlaylists": "Manage playlists",
   "playlist.entryAuthentication": "Check your username and password, then try again.",
+  "playlist.entryAddressAuthentication":
+    "The playlist provider requires authentication. Check the complete playlist address and its provider access details.",
   "playlist.entryPermission": "The provider denied access. Check your account permissions.",
   "playlist.entryExpired": "This account has expired or is disabled. Contact your provider.",
   "playlist.entryContent": "This address did not return an extended M3U playlist.",
@@ -1312,6 +1314,8 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "playlist.editAria": ({ name }) => `ویرایش ${name}`,
   "playlist.managePlaylists": "مدیریت فهرست‌ها",
   "playlist.entryAuthentication": "نام کاربری یا رمز عبور را بررسی کنید و دوباره تلاش کنید.",
+  "playlist.entryAddressAuthentication":
+    "ارائه‌دهنده فهرست به احراز هویت نیاز دارد. آدرس کامل فهرست و اطلاعات دسترسی ارائه‌دهنده را بررسی کنید.",
   "playlist.entryPermission": "ارائه‌دهنده دسترسی را رد کرد. مجوزهای حساب خود را بررسی کنید.",
   "playlist.entryExpired": "این حساب منقضی شده یا غیرفعال است. با ارائه‌دهنده خود تماس بگیرید.",
   "playlist.entryContent": "این آدرس فهرست M3U گسترش‌یافته برنگرداند.",

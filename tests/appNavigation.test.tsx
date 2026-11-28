@@ -949,9 +949,64 @@ test.each([KEY.BACK, KEY.ESC])(
     expect(document.querySelector(".app-navigation.expanded")).toBeNull();
     expect(document.querySelector(".settings-host:not(.hidden) .sheet")).toBeNull();
     expect(document.querySelector(".vod-host:not(.hidden) .vod-screen")).toBeNull();
-    expect(screen.getByRole("button", { name: "Live" }).getAttribute("aria-current")).toBe(
-      "page",
-    );
+    expect(
+      document.querySelector('[data-navigation-action="live"]')?.getAttribute("aria-current"),
+    ).toBe("page");
+  },
+);
+
+test.each([
+  { code: KEY.BACK, search: false },
+  { code: KEY.ESC, search: false },
+  { code: KEY.BACK, search: true },
+  { code: KEY.ESC, search: true },
+])(
+  "Live menu key $code closes the browser with Search set to $search",
+  async ({ code, search }) => {
+    await mountApp(PLAYLIST);
+    if (search) {
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      const field = screen.getByRole("textbox", {
+        name: /Search channels/,
+      }) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "First" } });
+      field.setSelectionRange(0, 0);
+      fireEvent.keyDown(field, { keyCode: KEY.LEFT });
+    } else {
+      press(KEY.LEFT);
+      press(KEY.LEFT);
+    }
+    await settle(0);
+    expect(document.querySelector(".app-navigation.expanded")).toBeTruthy();
+    press(code);
+    await settle(300);
+    expect(panelOpen()).toBe(false);
+    expect(document.querySelector(".app-navigation.visible")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /Search channels/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Exit OpenIPTV?" })).toBeNull();
+    expect(played).toEqual(["http://example.invalid/1.m3u8"]);
+  },
+);
+
+test.each(["Movies", "Series"])(
+  "Back from the %s side menu opens a dismissible exit confirmation.",
+  async (mode) => {
+    await mountXtream();
+    fireEvent.click(screen.getByRole("button", { name: mode }));
+    await finishPageTransition();
+    press(KEY.LEFT);
+    await settle(0);
+    expect(document.querySelector(".app-navigation.expanded")).toBeTruthy();
+    const before = [...played];
+    press(KEY.BACK);
+    await settle(0);
+    expect(screen.getByRole("heading", { name: "Exit OpenIPTV?" })).toBeTruthy();
+    expect(document.querySelector(".vod-host:not(.hidden) .vod-screen")).toBeTruthy();
+    expect(played).toEqual(before);
+    press(KEY.BACK);
+    await settle(0);
+    expect(screen.queryByRole("heading", { name: "Exit OpenIPTV?" })).toBeNull();
+    expect(document.querySelector(".vod-host:not(.hidden) .vod-screen")).toBeTruthy();
   },
 );
 
@@ -1474,6 +1529,34 @@ test("Settings rail keeps remote focus and accepts pointer entry", async () => {
   await settle(0);
 
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /Language, System/ }));
+});
+
+test("returning from the side menu after leaving the Search row restores the playing category", async () => {
+  const playlist = `#EXTM3U
+#EXTINF:-1 tvg-id="a" group-title="News",Alpha
+http://example.invalid/a.m3u8
+#EXTINF:-1 tvg-id="c" group-title="Sport",Gamma
+http://example.invalid/c.m3u8`;
+  await mountApp(playlist, { resume: "c" });
+  press(KEY.LEFT);
+  press(KEY.LEFT);
+  press(KEY.UP);
+  press(KEY.UP);
+  await settle(0);
+  expect(document.querySelector(".section-search.cursor")).toBeTruthy();
+  press(KEY.LEFT);
+  await settle(0);
+  expect(document.querySelector(".app-navigation.expanded")).toBeTruthy();
+  press(KEY.RIGHT);
+  await settle(0);
+  expect(document.querySelector(".app-navigation.expanded")).toBeNull();
+  expect(
+    document.querySelector(".panel .rail.focused .row.cursor .row-label")?.textContent,
+  ).toBe("Sport");
+  expect(document.querySelector(".panel .rail .row.showing .row-label")?.textContent).toBe(
+    "Sport",
+  );
+  expect(played).toEqual(["http://example.invalid/c.m3u8"]);
 });
 
 test("returning from application navigation restores the existing Live Search field", async () => {

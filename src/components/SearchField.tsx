@@ -1,17 +1,15 @@
 import { useEffect, useRef } from "react";
 import { KEY } from "../hooks/useRemote";
 import { useLocale } from "../hooks/useLocale";
+import { onTizen } from "../services/player";
 import { Icon } from "./Icon";
 import { TextInput } from "./TextInput";
 
 /**
  * The query, in the channel column's header, where that column's heading otherwise goes.
  *
- * A real input rather than anything built here, because on a television focusing one is what
- * raises the set's own on-screen keyboard. That is the same thing the playlist address field in
- * Settings relies on, and it is worth having for two reasons beyond the work it saves: it is the
- * keyboard the viewer already knows how to drive, and it is the one their remote's voice and
- * pointer input already talk to.
+ * The shared input keeps remote focus separate from editing on the television. Selecting the
+ * focused field opens Samsung's keyboard, including its voice and pointer support.
  *
  * It takes the place of the heading rather than sitting above it, so the results start on the
  * same line as the categories beside them. A field that pushed the rows down would leave the two
@@ -33,6 +31,7 @@ export function SearchField({
   onExitStart,
   onExitEnd,
   onDismissKeyboard,
+  onKeyboardChange,
   showCount = true,
 }: {
   value: string;
@@ -53,25 +52,25 @@ export function SearchField({
   onExitStart?: () => void;
   onExitEnd?: () => void;
   onDismissKeyboard?: () => void;
+  onKeyboardChange?: (open: boolean) => void;
   showCount?: boolean;
 }) {
   const { t, number } = useLocale();
   const field = useRef<HTMLInputElement>(null);
+  const nativeKeyboard = onTizen();
 
   /*
    * Focus follows the cursor, in both directions.
    *
-   * Arriving on the field has to focus it or the keyboard never appears, and leaving it has to
-   * blur it or the keyboard stays up over the results the viewer has just gone down to read. The
-   * effect runs on the flag rather than on mount for exactly that: the field is not remounted
-   * when the cursor moves into the list and back.
+   * Samsung keeps the field focused after its keyboard closes so the next arrow can leave it.
+   * Moving the cursor into the results blurs the field and ends any active editing.
    */
   useEffect(() => {
     const el = field.current;
     if (!el) return;
-    if (focused && keyboardOpen) el.focus();
+    if (focused && (nativeKeyboard || keyboardOpen)) el.focus();
     else if (document.activeElement === el) el.blur();
-  }, [focused, keyboardOpen]);
+  }, [focused, keyboardOpen, nativeKeyboard]);
 
   return (
     <div className={`search ${focused ? "focused" : ""}`}>
@@ -85,6 +84,7 @@ export function SearchField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
+        onEditingChange={onKeyboardChange}
         onExitStart={onExitStart}
         onExitEnd={onExitEnd}
         onExitUp={onExitUp}

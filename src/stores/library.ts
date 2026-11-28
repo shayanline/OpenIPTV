@@ -100,6 +100,7 @@ interface LibraryState {
   playlistId: string;
   sourceVersion: number;
   categories: Record<LibraryKind, LibraryList<XtreamCategory>>;
+  categoriesReady: boolean;
   categoryItems: Record<string, LibraryList<LibraryItem>>;
   searchItems: Record<LibraryKind, LibraryList<LibraryItem>>;
   searchItemsByCategory: Record<LibraryKind, Record<string, LibraryItem[]>>;
@@ -108,6 +109,7 @@ interface LibraryState {
   guides: Record<string, ChannelGuide>;
   selectPlaylist: (playlist: Playlist | undefined) => void;
   adoptSession: (playlist: Playlist, session: XtreamSession) => void;
+  adoptCategories: (playlist: Playlist, categories: readonly XtreamCategory[]) => void;
   loadCategories: (kind: LibraryKind) => Promise<void>;
   loadCategory: {
     (categoryKey: string): Promise<void>;
@@ -716,6 +718,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   playlistId: "",
   sourceVersion: 0,
   categories: initialCategories(),
+  categoriesReady: false,
   categoryItems: {},
   searchItems: initialSearch(),
   searchItemsByCategory: emptySearchItemsByCategory(),
@@ -733,6 +736,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       playlistId: selected?.id ?? "",
       sourceVersion: selected?.sourceVersion ?? 0,
       categories: initialCategories(),
+      categoriesReady: false,
       categoryItems: {},
       searchItems: initialSearch(),
       searchItemsByCategory: emptySearchItemsByCategory(),
@@ -748,9 +752,18 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     }
   },
 
+  adoptCategories(playlist, categories) {
+    if (!selected || selectionKey(selected) !== selectionKey(playlist)) return;
+    const previous = get();
+    const next = categoryListsFor(categories, previous.categories);
+    if (next !== previous.categories || !previous.categoriesReady) {
+      set({ categories: next, categoriesReady: true });
+    }
+  },
+
   async loadCategories(kind) {
     const playlist = selected;
-    if (!playlist || get().categories[kind].state === "loaded") return;
+    if (!playlist || get().categoriesReady) return;
     const frameKey = `categories:${kind}`;
     if (get().categories[kind].state === "loading") return requests.get(frameKey);
     return deduplicate(frameKey, async () => {
@@ -772,9 +785,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
               .map((category) => ({ ...category, channels: [] })),
           );
           if (owned !== generation || controller.signal.aborted) return;
-          const previous = get().categories;
-          const next = categoryListsFor(all, previous);
-          if (next !== previous) set({ categories: next });
+          get().adoptCategories(playlist, all);
           void writeDisk(key, JSON.stringify(all), "catalogue");
           write(stampKey(key), String(Date.now()));
         } catch (error) {
@@ -801,9 +812,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
             .map((category) => ({ ...category, channels: [] })),
         );
         if (owned !== generation) return;
-        const previous = get().categories;
-        const next = categoryListsFor(fromCache, previous);
-        if (next !== previous) set({ categories: next });
+        get().adoptCategories(playlist, fromCache);
         if (!fresh(key)) refreshWhenIdle(key, owned, refresh);
         return;
       }
@@ -1403,7 +1412,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   async retry(frameKey) {
     if (frameKey === "categories:movie" || frameKey === "categories:series") {
       const kind = frameKey.slice("categories:".length) as LibraryKind;
-      set({ categories: { ...get().categories, [kind]: emptyList() } });
+      set({ categories: { ...get().categories, [kind]: emptyList() }, categoriesReady: false });
       return get().loadCategories(kind);
     }
     if (frameKey === "search:movie" || frameKey === "search:series") {
@@ -1453,6 +1462,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       playlistId: "",
       sourceVersion: 0,
       categories: initialCategories(),
+      categoriesReady: false,
       categoryItems: {},
       searchItems: initialSearch(),
       searchItemsByCategory: emptySearchItemsByCategory(),

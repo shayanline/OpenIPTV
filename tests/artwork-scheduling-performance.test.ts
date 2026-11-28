@@ -31,6 +31,9 @@ async function artwork() {
     performArtworkOperation: async () =>
       ({ width: 192, height: 288, close: vi.fn() }) as unknown as ImageBitmap,
   }));
+  vi.doMock("../src/services/artwork-worker-client", () => ({
+    artworkOperation: async () => undefined,
+  }));
   const service = await import("../src/services/artwork");
   return { service, workload, notifyCapacity: () => notifyCapacity() };
 }

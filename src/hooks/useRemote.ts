@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { handleTextInputRemote } from "../services/inputEditing";
 
 /**
  * Samsung remote key codes. The arrows and Enter match a desktop keyboard, so the whole
@@ -20,6 +21,8 @@ export const KEY = {
   VOL_UP: 448,
   VOL_DOWN: 449,
   ESC: 27,
+  IME_DONE: 65376,
+  IME_CANCEL: 65385,
 
   // The four colour keys share shortcuts across the content browsers.
   RED: 403,
@@ -166,7 +169,8 @@ export function useRemote(
   // Keep long press listeners ahead of this stable listener when effects are installed.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || handleTextInputRemote(e))
+        return;
       current.current(e.keyCode, e);
     };
     window.addEventListener("keydown", onKey, capture);

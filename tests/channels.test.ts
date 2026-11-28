@@ -690,14 +690,18 @@ test("activation publishes the requested cache then refreshes it once", async ()
     expect(s.useChannels.getState().channels.map((channel) => channel.name)).toEqual(["Gamma"]),
   );
   expect(s.useSettings.getState().activePlaylistId).toBe(second.id);
+  expect(await activation).toMatchObject({ activated: true, count: 1, error: "" });
+  expect(fetchMock).not.toHaveBeenCalled();
+  await afterIdle();
   expect(fetchMock).toHaveBeenCalledTimes(1);
 
   finish?.({ ok: true, text: async () => PLAYLIST });
-  await activation;
-  expect(s.useChannels.getState().channels.map((channel) => channel.name)).toEqual([
-    "Alpha",
-    "Beta",
-  ]);
+  await vi.waitFor(() =>
+    expect(s.useChannels.getState().channels.map((channel) => channel.name)).toEqual([
+      "Alpha",
+      "Beta",
+    ]),
+  );
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 

@@ -40,11 +40,7 @@ import { forgetRepairHosts, forgetRepairSource, stopRepair } from "./repair";
 import { forgetAll } from "./disk";
 import { clearDeviceAccess } from "./deviceAccess";
 import { CUSTOM_CATEGORIES_ENABLED } from "./lineupCapabilities";
-import {
-  PLAYLIST_ENTRY_MESSAGE,
-  PlaylistEntryError,
-  type PlaylistEntryProblem,
-} from "./playlistEntry";
+import { PlaylistEntryError } from "./playlistEntry";
 import type { XtreamAccount } from "./xtream";
 
 type BooleanSetting =
@@ -362,7 +358,7 @@ export function remoteSnapshot(): RemoteSnapshot {
       deviceName: t("remote.deviceName"),
       code: t("remote.codeHint"),
       pair: t("remote.add"),
-      setupTitle: t("playlist.addToStart"),
+      setupTitle: t("common.addPlaylist"),
       playlistName: t("onboarding.playlistName"),
       playlistAddress: t("onboarding.playlistAddress"),
       m3uPlaylist: t("onboarding.m3uPlaylist"),
@@ -769,7 +765,7 @@ async function perform(
     const validation = await channels.validatePlaylist(command.name, source);
     if (validation.cancelled) return "cancelled";
     if (validation.error) {
-      throw new PlaylistEntryError(validation.problem ?? "network");
+      throw new PlaylistEntryError(validation.problem ?? "network", validation.errorKey);
     }
     if (!emptyAtStart || useSettings.getState().playlists.length !== 0) {
       return "conflict";
@@ -793,7 +789,7 @@ async function perform(
     const validation = await channels.validatePlaylist(command.name, source);
     if (validation.cancelled) return "cancelled";
     if (validation.error) {
-      throw new PlaylistEntryError(validation.problem ?? "network");
+      throw new PlaylistEntryError(validation.problem ?? "network", validation.errorKey);
     }
     const first = useSettings.getState().playlists.length === 0;
     settings.addPlaylist(
@@ -816,7 +812,7 @@ async function perform(
     const validation = await channels.validatePlaylist(command.name, source);
     if (validation.cancelled) return "cancelled";
     if (validation.error) {
-      throw new PlaylistEntryError(validation.problem ?? "network");
+      throw new PlaylistEntryError(validation.problem ?? "network", validation.errorKey);
     }
     const current = useSettings.getState();
     const stillThere = current.playlists.find((item) => item.id === command.id);
@@ -906,9 +902,9 @@ interface GuardedOutcome {
   cancelled?: boolean;
 }
 
-function safeEntryMessage(problem: PlaylistEntryProblem): string {
+function safeEntryMessage(key: PlaylistEntryError["messageKey"]): string {
   const locale = resolveLocale(useSettings.getState().locale);
-  return translate(locale, PLAYLIST_ENTRY_MESSAGE[problem]);
+  return translate(locale, key);
 }
 
 function commandSuccessMessage(
@@ -966,7 +962,7 @@ async function performGuarded(command: RemoteCommand): Promise<GuardedOutcome> {
     };
   } catch (error) {
     if (error instanceof PlaylistEntryError) {
-      return { reason: "failed", message: safeEntryMessage(error.problem) };
+      return { reason: "failed", message: safeEntryMessage(error.messageKey) };
     }
     if (error instanceof DOMException && error.name === "AbortError") {
       return { cancelled: true };

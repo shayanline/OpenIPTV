@@ -25,7 +25,10 @@ export const PLAYLIST_ENTRY_MESSAGE: Record<PlaylistEntryProblem, MessageKey> = 
 };
 
 export class PlaylistEntryError extends Error {
-  constructor(readonly problem: PlaylistEntryProblem) {
+  constructor(
+    readonly problem: PlaylistEntryProblem,
+    readonly messageKey: MessageKey = PLAYLIST_ENTRY_MESSAGE[problem],
+  ) {
     super(problem);
     this.name = "PlaylistEntryError";
   }

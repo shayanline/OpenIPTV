@@ -8,6 +8,7 @@ import { usePersonal } from "../stores/personal";
 import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
 import { useSettings } from "../stores/settings";
 import { onTizen } from "../services/player";
+import { isEditingTextInput } from "../services/inputEditing";
 import { type SeekHold, seekStepFromKey } from "../services/playbackRange";
 import { warmChain } from "../services/logos";
 import { cssMs } from "../services/metrics";
@@ -1389,9 +1390,18 @@ export function LiveScreen({
   }, [closeSearch, openSearch, searchRequest]);
 
   const focusApplicationNavigation = useCallback(() => {
+    if (
+      surface === "panel" &&
+      !searchingRef.current &&
+      pane === "rail" &&
+      cursorRef.current === 0
+    ) {
+      revealPanel();
+      setPane("rail");
+    }
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     onAppNavigationFocus();
-  }, [onAppNavigationFocus]);
+  }, [onAppNavigationFocus, pane, revealPanel, surface]);
 
   const focusSearchCategory = useCallback((i: number) => {
     setPane("rail");
@@ -2244,7 +2254,7 @@ export function LiveScreen({
         searching &&
         pane === "list" &&
         index === FIELD &&
-        document.activeElement instanceof HTMLInputElement;
+        isEditingTextInput(document.activeElement);
       if (typing) {
         /*
          * Left is the caret until there is nothing to its left, and then it is a direction again.
@@ -3128,6 +3138,8 @@ export function LiveScreen({
 
       {/* ---- layer 3, the panel ---------------------------------------------------- */}
       {panelHost &&
+        !loadingPlaylist &&
+        !loadFailed &&
         createPortal(
           <div className={`panel ${panelOpen ? "" : "away"}`}>
             {panelSearching ? (

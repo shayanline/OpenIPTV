@@ -128,6 +128,8 @@ export default {
   "common.scroll": "تمرير",
   "common.open": "فتح",
   "common.noAction": "لا يوجد إجراء",
+  "playlist.entryAddressAuthentication":
+    "يتطلب مزود قائمة التشغيل المصادقة. تحقق من عنوان قائمة التشغيل الكامل وبيانات الوصول الخاصة بالمزود.",
   "playlist.entryAuthentication": "تحقق من اسم المستخدم وكلمة المرور، ثم حاول مرة أخرى.",
   "playlist.entryPermission": "رفض المزوّد الوصول. تحقق من أذونات حسابك.",
   "playlist.entryExpired": "انتهت صلاحية هذا الحساب أو أنه معطّل. تواصل مع المزوّد.",

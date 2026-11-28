@@ -133,6 +133,8 @@ export default {
   "common.scroll": "Scrollen",
   "common.open": "Openen",
   "common.noAction": "Geen actie",
+  "playlist.entryAddressAuthentication":
+    "De aanbieder van de afspeellijst vereist authenticatie. Controleer het volledige adres van de afspeellijst en de toegangsgegevens van de aanbieder.",
   "playlist.entryAuthentication":
     "Controleer je gebruikersnaam en wachtwoord en probeer het opnieuw.",
   "playlist.entryPermission":

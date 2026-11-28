@@ -740,10 +740,10 @@ test.each(["movie", "series"] as const)(
 );
 
 test.each([
-  { name: "floor", memoryGB: 1, cores: 4, simultaneous: 1 },
-  { name: "stronger", memoryGB: 8, cores: 8, simultaneous: 4 },
+  { name: "conservative", memoryGB: 1, cores: 4, simultaneous: 6 },
+  { name: "stronger", memoryGB: 8, cores: 8, simultaneous: 12 },
 ])(
-  "$name hardware applies its measured prefetch capacity to the committed grid",
+  "$name resource hints bound concurrent visible downloads for the committed grid",
   async ({ memoryGB, cores, simultaneous }) => {
     const policy = createArtworkWorkload({ memoryGB, cores });
     for (let window = 0; window < 12; window += 1) {
@@ -925,6 +925,41 @@ test("shared artwork stays active until its last displayed owner leaves", async 
   expect(signals[0].aborted).toBe(false);
   act(() => second!(false));
   await vi.waitFor(() => expect(signals[0].aborted).toBe(true));
+});
+
+test("the committed poster window downloads concurrently despite a single prefetch slot", async () => {
+  capacity = { loads: 4, decodes: 2, prefetch: 1 };
+  const service = await import("../src/services/artwork");
+  releaseAll = service.releaseAllArtwork;
+  const { PosterGrid } = await import("../src/components/vod/PosterGrid");
+  render(
+    <PosterGrid
+      items={[0, 1, 2].map((index) => ({
+        key: `movie:concurrent-${index}`,
+        kind: "movie" as const,
+        title: `Movie ${index}`,
+        poster: `https://images.example/concurrent-${index}.jpg`,
+        metadata: "",
+        rating: "",
+        favourite: false,
+      }))}
+      resourceState="loaded"
+      cursor={0}
+      firstRow={0}
+      focused={false}
+      fetchReady={false}
+      artworkActive
+      scale={1}
+      columns={6}
+      onFocus={() => {}}
+      onActivate={() => {}}
+      onRetry={() => {}}
+      onWheel={() => {}}
+    />,
+  );
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
+  expect(observations.size).toBe(0);
+  expect(signals.every((signal) => !signal.aborted)).toBe(true);
 });
 
 test("grid preparation starts before intersection and visible artwork joins the same request", async () => {

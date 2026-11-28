@@ -133,6 +133,8 @@ export default {
   "common.scroll": "Rolar",
   "common.open": "Abrir",
   "common.noAction": "Nenhuma ação",
+  "playlist.entryAddressAuthentication":
+    "O fornecedor da lista de reprodução exige autenticação. Verifique o endereço completo da lista de reprodução e os dados de acesso do fornecedor.",
   "playlist.entryAuthentication":
     "Verifique o nome de utilizador e a palavra-passe e tente novamente.",
   "playlist.entryPermission":

@@ -129,6 +129,8 @@ export default {
   "common.scroll": "Gulir",
   "common.open": "Buka",
   "common.noAction": "Tidak ada tindakan",
+  "playlist.entryAddressAuthentication":
+    "Penyedia playlist memerlukan autentikasi. Periksa alamat playlist lengkap dan detail akses dari penyedia.",
   "playlist.entryAuthentication": "Periksa nama pengguna dan kata sandi Anda, lalu coba lagi.",
   "playlist.entryPermission": "Penyedia menolak akses. Periksa izin akun Anda.",
   "playlist.entryExpired":

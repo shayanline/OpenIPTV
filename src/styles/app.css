@@ -2439,7 +2439,7 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
 }
 
 /* ================================================================= onboarding ==== */
-/* First run. One screen, one field, one button. */
+/* First run shares a header across manual entry and device pairing. */
 .onboard {
   position: absolute;
   top: 0;
@@ -2449,7 +2449,7 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--safe-y) 0;
+  padding: var(--safe-y) var(--safe-x);
   overflow: hidden;
   background: var(--sheet);
   z-index: var(--z-sheet);
@@ -2457,8 +2457,7 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
 .onboard-box {
   display: flex;
   flex-direction: column;
-  width: calc(100% - var(--safe-x) * 2);
-  height: 100%;
+  width: 100%;
   max-height: 100%;
   overflow-y: auto;
   scroll-padding: var(--s2) 0;
@@ -2466,20 +2465,23 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
 .onboard-box > * {
   flex: 0 0 auto;
 }
+.onboard-box-single {
+  max-width: 980px;
+}
 .onboard-single {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  width: 980px;
+  width: 100%;
   max-width: 100%;
   margin: 0 auto;
 }
 .onboard-split {
   display: grid;
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   grid-template-columns: minmax(0, 1.08fr) 1px minmax(0, 0.92fr);
-  grid-template-rows: minmax(min-content, 1fr);
+  align-items: start;
   gap: var(--s5);
   min-height: 0;
   direction: ltr;
@@ -2503,11 +2505,16 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
   margin-top: var(--s3);
 }
 .onboard-form {
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   min-height: 0;
-  gap: var(--s2);
   overflow: visible;
   scroll-padding: var(--s2) 0;
+}
+.onboard-manual > .onboard-form {
+  margin-top: 0;
+}
+.onboard-split > .remote-setup {
+  padding-top: 0;
 }
 .onboard-divider {
   width: 1px;
@@ -2527,6 +2534,9 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
 }
 .onboard-box .btn {
   margin-top: var(--s4);
+}
+.onboard-form > .btn {
+  margin-top: calc(var(--s2) + 4px);
 }
 .remote-setup {
   display: grid;
@@ -2551,6 +2561,54 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
   margin: 0;
   color: var(--text-2);
   font-size: var(--t-label);
+}
+.remote-setup-state {
+  align-content: center;
+  gap: var(--s2);
+}
+.onboard-split > .remote-setup-state {
+  align-self: stretch;
+  min-height: 360px;
+  padding: var(--s3);
+}
+.remote-state-mark {
+  display: grid;
+  width: 72px;
+  height: 72px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.remote-state-mark .icon {
+  width: 40px;
+  height: 40px;
+}
+.remote-setup-state.connected .remote-state-mark {
+  background: rgba(123, 221, 162, 0.12);
+  color: var(--success);
+}
+.remote-setup-state.failed .remote-state-mark {
+  background: rgba(255, 107, 107, 0.12);
+  color: var(--danger);
+}
+.remote-setup-state h2,
+.remote-setup-state p {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.remote-setup-state .remote-state-error {
+  width: 100%;
+  max-width: 640px;
+  padding: var(--s2) var(--s3);
+  border: 1px solid rgba(255, 107, 107, 0.4);
+  border-radius: var(--r-md);
+  background: rgba(255, 107, 107, 0.08);
+  color: var(--danger);
+  line-height: 1.4;
+}
+.remote-setup-state > .btn {
+  margin-top: 0;
 }
 .remote-qr {
   width: 260px;
@@ -2709,19 +2767,35 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
   font-size: var(--t-caption);
 }
 .onboard-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--s3);
   padding-bottom: var(--s2);
-  margin-bottom: var(--s3);
+  margin-bottom: var(--s4);
   border-bottom: 1px solid var(--line);
 }
 .onboard-head h1 {
+  display: flex;
+  align-items: center;
+  /* Keep the Latin wordmark's metrics consistent across UI languages. */
+  font-family: "Google Sans", sans-serif;
   margin-bottom: 0;
+}
+.onboard-brand-icon {
+  width: 1.5em;
+  height: 1.5em;
+  flex: 0 0 1.5em;
+  margin-inline-end: var(--s2);
 }
 .onboard-language {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+}
+.onboard-language .option-picker {
+  width: 320px;
+  min-width: 0;
 }
 .onboard-language-label {
   display: inline-flex;
@@ -2732,6 +2806,16 @@ html[data-input-mode="remote"] .playlist-recovery-actions .btn[data-selected] {
 }
 .onboard-language-label .icon {
   margin-right: var(--s1);
+}
+@media (max-width: 900px) {
+  .onboard-head,
+  .onboard-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .onboard-divider {
+    width: 100%;
+    height: 1px;
+  }
 }
 .option-picker {
   position: relative;
@@ -3706,7 +3790,7 @@ html[data-input-mode="remote"] .management-row-single.hidden:focus {
 }
 .settings-dialog .form {
   margin-top: 0;
-  gap: var(--s3);
+  gap: calc(var(--s3) + 4px);
 }
 .settings-dialog .text-input:not(.embedded) {
   border: 1px solid var(--line);
@@ -3800,7 +3884,7 @@ html[dir="rtl"] .dialog-footer-start {
   font-size: var(--t-section);
 }
 .playlist-dialog .form {
-  gap: var(--s2);
+  gap: calc(var(--s2) + 4px);
 }
 .sheet-body > .remote-setup {
   align-items: flex-start;
@@ -3818,8 +3902,12 @@ html[dir="rtl"] .dialog-footer-start {
 .form {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: calc(var(--s1) * 1.5);
   margin-top: var(--s2);
+}
+.text-input[data-tv-text-input][readonly] {
+  caret-color: transparent;
+  cursor: pointer;
 }
 /*
  * An error under the field that caused it, which is where One UI puts one: a popup would
@@ -3876,7 +3964,7 @@ html[dir="rtl"] .form select {
 }
 .form-field-pair {
   display: grid;
-  gap: var(--s2);
+  gap: calc(var(--s2) + 4px);
   min-width: 0;
 }
 @media (min-width: 900px) {
@@ -5516,18 +5604,21 @@ html[dir="rtl"].no-flex-gap .lineup-layout-tabbed > * + * {
   margin-inline-start: var(--s2);
 }
 .no-flex-gap .form > * + * {
-  margin-top: var(--s1);
+  margin-top: calc(var(--s1) * 1.5);
 }
 .no-flex-gap .form > .xtream-fields > * {
-  margin-top: var(--s1);
+  margin-top: calc(var(--s1) * 1.5);
 }
 .no-flex-gap .settings-dialog .form > * + *,
 .no-flex-gap .settings-dialog .form > .xtream-fields > * {
-  margin-top: var(--s3);
+  margin-top: calc(var(--s3) + 4px);
 }
 .no-flex-gap .playlist-dialog .form > * + *,
 .no-flex-gap .playlist-dialog .form > .xtream-fields > * {
-  margin-top: var(--s2);
+  margin-top: calc(var(--s2) + 4px);
+}
+.no-flex-gap .onboard-form > .btn {
+  margin-top: var(--s4);
 }
 .no-flex-gap .pad > * + * {
   margin-top: var(--s2);
@@ -5685,6 +5776,7 @@ html[dir="rtl"] .sheet-body {
 html[dir="rtl"] .vod-details {
   padding: 0;
 }
+html[dir="rtl"] .onboard-split,
 html[dir="rtl"] .onboard-manual,
 html[dir="rtl"] .remote-setup {
   direction: rtl;
@@ -8765,6 +8857,9 @@ html[data-input-mode="pointer"] .vod-category:hover .count {
   padding-inline-end: var(--safe-x);
   overflow: hidden;
 }
+.vod-host[aria-busy="true"] .vod-screen {
+  visibility: hidden;
+}
 .poster-grid-region.empty,
 .poster-grid-region.failed {
   display: flex;
@@ -8792,6 +8887,8 @@ html[data-input-mode="pointer"] .vod-category:hover .count {
 .poster-grid-row {
   display: grid;
   contain: layout;
+  /* Isolate the bounded row window when a recycled poster changes its canvas. */
+  will-change: transform;
   grid-template-columns: repeat(var(--poster-columns), var(--poster-w));
   grid-auto-rows: var(--poster-row-h);
   justify-content: space-between;
@@ -8844,7 +8941,6 @@ html[data-input-mode="pointer"] .poster-card:hover .poster-title {
   border: 4px solid transparent;
   border-radius: 16px;
   background: var(--tonal);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
   /* The shadow changes once so cursor motion only animates the transform. */
   transition: transform var(--t-fast) var(--ease-enter);
 }
@@ -9474,7 +9570,7 @@ html[dir="rtl"] .poster-rating {
   width: 520px;
   max-width: 100%;
   margin-top: var(--s3);
-  gap: var(--s1);
+  gap: calc(var(--s1) * 1.5);
 }
 .vod-actions[data-columns="1"] {
   grid-template-columns: minmax(0, 1fr);

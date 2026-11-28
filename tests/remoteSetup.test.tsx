@@ -119,11 +119,13 @@ test("a failed pairing waits for an explicit retry", () => {
 
 test("the settings variant never auto starts while onboarding keeps doing so", () => {
   const openPairing = vi.fn(() => createPairingSession(1_800_000_000_000));
+  const cancelPairing = vi.fn();
   const idle = state({ pairing: null, pairingError: false, connectedDevice: "" });
   const view = render(
     <RemoteSetup
       remoteAccess={idle}
       onOpenPairing={openPairing}
+      onCancelPairing={cancelPairing}
       variant="settings"
       autoStart={false}
     />,
@@ -132,8 +134,17 @@ test("the settings variant never auto starts while onboarding keeps doing so", (
   expect(openPairing).not.toHaveBeenCalled();
   expect(document.querySelector(".remote-setup.settings")).toBeTruthy();
 
-  view.rerender(<RemoteSetup remoteAccess={idle} onOpenPairing={openPairing} />);
+  view.rerender(
+    <RemoteSetup
+      remoteAccess={idle}
+      onOpenPairing={openPairing}
+      onCancelPairing={cancelPairing}
+    />,
+  );
   expect(openPairing).toHaveBeenCalledTimes(1);
+  expect(openPairing).toHaveBeenCalledWith(true);
+  view.unmount();
+  expect(cancelPairing).toHaveBeenCalledOnce();
 });
 
 test("device setup reports connected and unavailable states", () => {
@@ -326,6 +337,79 @@ test("device row actions stay inert while body input is suspended", async () => 
   expect(onAsking).not.toHaveBeenCalled();
   expect(listPairedDevices().map((device) => device.name)).toEqual(["Living room device"]);
 });
+
+test.each([false, true])(
+  "the shared Welcome header keeps remote focus connected when pairing is %s",
+  (showRemoteSetup) => {
+    const onExit = vi.fn();
+    render(
+      <Onboarding
+        onAdd={() => undefined}
+        onError={() => undefined}
+        onExit={onExit}
+        remoteAccess={state()}
+        showRemoteSetup={showRemoteSetup}
+      />,
+    );
+    const language = screen.getByRole("button", { name: /^Language,/ });
+    const selectedSource = document.querySelector<HTMLElement>(
+      ".playlist-source-options [aria-pressed='true']",
+    );
+    expect(
+      screen.getByRole("heading", { name: "OpenIPTV" }).closest("header")?.parentElement,
+    ).toBe(document.querySelector(".onboard-box"));
+    act(() => language.focus());
+    act(() => pressRemoteKey(KEY.UP));
+    expect(document.activeElement).toBe(language);
+    act(() => pressRemoteKey(KEY.LEFT));
+    expect(document.activeElement).toBe(selectedSource);
+    act(() => pressRemoteKey(KEY.UP));
+    act(() => pressRemoteKey(KEY.DOWN));
+    expect(document.activeElement).toBe(selectedSource);
+    act(() => pressRemoteKey(KEY.UP));
+    expect(document.activeElement).toBe(language);
+    fireEvent.click(language);
+    act(() => pressRemoteKey(KEY.DOWN));
+    expect(document.activeElement?.closest("[role='listbox']")).toBeTruthy();
+    act(() => pressRemoteKey(KEY.BACK));
+    expect(language.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(language);
+    expect(onExit).not.toHaveBeenCalled();
+    const submit = document.querySelector<HTMLButtonElement>(".onboard-form > .btn")!;
+    act(() => submit.focus());
+    act(() => pressRemoteKey(KEY.DOWN));
+    expect(document.activeElement).toBe(submit);
+  },
+);
+
+test.each(["en", "fa"] as const)(
+  "Welcome pairing recovery is reachable and restores the field in %s",
+  (locale) => {
+    useSettings.getState().set("locale", locale);
+    const failed = state({ pairing: null, pairingError: true });
+    const props = {
+      onAdd: vi.fn(),
+      onError: vi.fn(),
+      onExit: vi.fn(),
+      onOpenPairing: vi.fn(),
+      showRemoteSetup: true,
+    };
+    const view = render(<Onboarding {...props} remoteAccess={failed} />);
+    fireEvent.click(document.querySelector(".playlist-source-options button")!);
+    const input = document.querySelector<HTMLInputElement>("#ob-url")!;
+    const retry = document.querySelector<HTMLButtonElement>(".remote-setup button")!;
+    expect(retry.querySelector("svg")).toBeTruthy();
+    expect(document.querySelector(".remote-setup [role='alert']")).toBeTruthy();
+    act(() => input.focus());
+    act(() => pressRemoteKey(locale === "fa" ? KEY.LEFT : KEY.RIGHT));
+    expect(document.activeElement).toBe(retry);
+    act(() => pressRemoteKey(locale === "fa" ? KEY.RIGHT : KEY.LEFT));
+    expect(document.activeElement).toBe(input);
+    act(() => pressRemoteKey(locale === "fa" ? KEY.LEFT : KEY.RIGHT));
+    view.rerender(<Onboarding {...props} remoteAccess={state()} />);
+    expect(document.activeElement).toBe(input);
+  },
+);
 
 test("constrained onboarding scrolls an Extra large focused control into view", () => {
   const scrollIntoView = vi.fn();
