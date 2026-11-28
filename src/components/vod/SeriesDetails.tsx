@@ -90,7 +90,8 @@ export function SeriesDetails({
   const handleBackdropPalette = useCallback((palette: ArtworkPalette | null) => {
     setBackdropPalette(palette ?? undefined);
   }, []);
-  const titleRow = <VodTitleRow title={detail?.name ?? title ?? ""} />;
+  const detailPoster = detail?.logo || poster;
+  const titleRow = <VodTitleRow title={detail?.name || title || ""} />;
   if (resource.state === "loading" || resource.state === "idle") {
     return (
       <VodDetailSkeleton
@@ -167,7 +168,7 @@ export function SeriesDetails({
     >
       <VodBackdrop
         url={detail.metadata.backdrops[0]}
-        poster={detail.logo}
+        poster={detailPoster}
         posterPalette={posterPalette}
         onPalette={handleBackdropPalette}
       />
@@ -269,7 +270,7 @@ export function SeriesDetails({
         <div className="series-poster-region">
           <div className="series-poster">
             <Artwork
-              src={detail.logo}
+              src={detailPoster}
               alt={t("vod.seriesArtwork")}
               kind="poster"
               width={posterBox.width}

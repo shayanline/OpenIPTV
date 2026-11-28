@@ -311,6 +311,34 @@ async function cached<T>(key: string): Promise<T | null> {
   }
 }
 
+/** Generated IDs alone do not prove that a cached provider detail contained any data. */
+function hasDetailData(
+  value: XtreamMovieDetail | XtreamSeriesDetail | null | undefined,
+): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (
+    [
+      value.name,
+      value.logo,
+      value.plot,
+      value.year,
+      value.rating,
+      value.cast,
+      value.director,
+      value.genre,
+      value.releaseDate,
+    ].some((field) => typeof field === "string" && field.trim().length > 0) ||
+    value.metadata?.backdrops?.length
+  )
+    return true;
+  if ("streamId" in value)
+    return !!(value.extension || value.directSource || value.durationSeconds);
+  return (
+    (Array.isArray(value.seasons) && value.seasons.length > 0) ||
+    (Array.isArray(value.episodes) && value.episodes.length > 0)
+  );
+}
+
 function abortRequests() {
   generation += 1;
   sessionController?.abort();
@@ -1052,7 +1080,11 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     const playlist = selected;
     if (!playlist) return;
     const current = get().movieDetails[movieKey];
-    if (current?.state === "loading" || current?.state === "loaded") return;
+    if (
+      current?.state === "loading" ||
+      (current?.state === "loaded" && hasDetailData(current.value))
+    )
+      return;
     return deduplicate(movieKey, async () => {
       const owned = generation;
       set({ movieDetails: { ...get().movieDetails, [movieKey]: { state: "loading" } } });
@@ -1090,13 +1122,19 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         controllers.add(controller);
         try {
           const session = await sessionFor(playlist);
-          const value = await loadXtreamMovieDetail(
+          const detail = await loadXtreamMovieDetail(
             session,
             playlist.id,
             id,
             controller.signal,
           );
           if (owned !== generation || controller.signal.aborted) return;
+          const summary = libraryItem(movieKey);
+          const value = {
+            ...detail,
+            name: detail.name || summary?.name || "",
+            logo: detail.logo || summary?.logo || "",
+          };
           set({
             movieDetails: { ...get().movieDetails, [movieKey]: { state: "loaded", value } },
           });
@@ -1106,7 +1144,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           if (
             owned === generation &&
             !controller.signal.aborted &&
-            !get().movieDetails[movieKey]?.value
+            !hasDetailData(get().movieDetails[movieKey]?.value)
           ) {
             set({
               movieDetails: {
@@ -1121,7 +1159,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       };
       const fromCache = await cached<XtreamMovieDetail>(key);
       if (owned !== generation) return;
-      if (fromCache) {
+      if (fromCache && hasDetailData(fromCache)) {
         set({
           movieDetails: {
             ...get().movieDetails,
@@ -1139,7 +1177,11 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     const playlist = selected;
     if (!playlist) return;
     const current = get().seriesDetails[seriesKey];
-    if (current?.state === "loading" || current?.state === "loaded") return;
+    if (
+      current?.state === "loading" ||
+      (current?.state === "loaded" && hasDetailData(current.value))
+    )
+      return;
     return deduplicate(seriesKey, async () => {
       const owned = generation;
       set({ seriesDetails: { ...get().seriesDetails, [seriesKey]: { state: "loading" } } });
@@ -1159,13 +1201,19 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         controllers.add(controller);
         try {
           const session = await sessionFor(playlist);
-          const value = await loadXtreamSeriesDetail(
+          const detail = await loadXtreamSeriesDetail(
             session,
             playlist.id,
             id,
             controller.signal,
           );
           if (owned !== generation || controller.signal.aborted) return;
+          const summary = libraryItem(seriesKey);
+          const value = {
+            ...detail,
+            name: detail.name || summary?.name || "",
+            logo: detail.logo || summary?.logo || "",
+          };
           set({
             seriesDetails: { ...get().seriesDetails, [seriesKey]: { state: "loaded", value } },
           });
@@ -1176,7 +1224,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           if (
             owned === generation &&
             !controller.signal.aborted &&
-            !get().seriesDetails[seriesKey]?.value
+            !hasDetailData(get().seriesDetails[seriesKey]?.value)
           ) {
             set({
               seriesDetails: {
@@ -1191,7 +1239,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       };
       const fromCache = await cached<XtreamSeriesDetail>(key);
       if (owned !== generation) return;
-      if (fromCache) {
+      if (fromCache && hasDetailData(fromCache)) {
         const value = {
           ...fromCache,
           seasons: [...fromCache.seasons].sort(compareXtreamSeasonKeys),

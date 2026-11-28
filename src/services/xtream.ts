@@ -1371,6 +1371,9 @@ export async function loadXtreamMovieDetail(
   );
   const info = detailRecord(payload, "info");
   const movie = detailRecord(payload, "movie_data");
+  if (!Object.keys(info).length && !Object.keys(movie).length) {
+    throw new Error("Xtream movie details are unavailable");
+  }
   const duration = normalizeDurationSeconds(info);
   const extension = normalizeExtension(movie.container_extension);
   const metadata = vodMetadata(info, session.streamOrigin);
@@ -1484,6 +1487,9 @@ export async function loadXtreamSeriesDetail(
     if (declared !== undefined) seasonNumbers.add(declared);
   }
   const seasons: XtreamSeasonKey[] = [...seasonNumbers].sort(compareXtreamSeasonKeys);
+  if (!Object.keys(info).length && !episodes.length && !seasons.length) {
+    throw new Error("Xtream series details are unavailable");
+  }
   if (episodes.some((episode) => episode.seasonKey === "unassigned")) {
     seasons.push("unassigned");
   }

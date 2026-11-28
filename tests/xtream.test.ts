@@ -447,6 +447,29 @@ describe("catalogue normalisation", () => {
 });
 
 describe("details and programme data", () => {
+  test.each([
+    {},
+    { error: "Temporarily unavailable" },
+    { info: [], movie_data: [] },
+    { info: {}, movie_data: {}, episodes: {} },
+  ])(
+    "rejects empty or failed detail envelopes instead of returning loaded data: %j",
+    async (body) => {
+      payloadByAction({
+        authenticate: authentication(),
+        get_vod_info: body,
+        get_series_info: body,
+      });
+      const session = await authenticateXtream(source);
+      await expect(loadXtreamMovieDetail(session, "playlist-1", "20")).rejects.toThrow(
+        /details are unavailable/,
+      );
+      await expect(loadXtreamSeriesDetail(session, "playlist-1", "30")).rejects.toThrow(
+        /details are unavailable/,
+      );
+    },
+  );
+
   test("loads movie details through vod_id", async () => {
     const fetch = payloadByAction({
       authenticate: authentication(),
