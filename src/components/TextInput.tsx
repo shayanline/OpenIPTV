@@ -47,6 +47,8 @@ export interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   onExitUp?: () => void;
   onExitDown?: () => void;
   onEditingChange?: (editing: boolean) => void;
+  editingRequested?: boolean;
+  onEditingComplete?: (value: string) => void;
 }
 
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
@@ -60,6 +62,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     onExitUp,
     onExitDown,
     onEditingChange,
+    editingRequested = false,
+    onEditingComplete,
     onKeyDown,
     onFocus,
     onBlur,
@@ -75,8 +79,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
   const switchingFocus = useRef(false);
-  const latest = useRef({ disabled, readOnly, onEditingChange });
-  latest.current = { disabled, readOnly, onEditingChange };
+  const latest = useRef({ disabled, readOnly, onEditingChange, onEditingComplete });
+  latest.current = { disabled, readOnly, onEditingChange, onEditingComplete };
   useImperativeHandle(ref, () => field.current!, []);
 
   const changeEditing = useCallback((next: boolean, refocus = true) => {
@@ -122,11 +126,17 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) {
+        const completed = confirm && editingRef.current;
         changeEditing(confirm && event.keyCode === KEY.ENTER && !editingRef.current);
+        if (completed) latest.current.onEditingComplete?.(input.value);
       }
       return true;
     });
   }, [changeEditing, nativeKeyboard]);
+
+  useLayoutEffect(() => {
+    if (nativeKeyboard && editingRequested) changeEditing(true);
+  }, [changeEditing, editingRequested, nativeKeyboard]);
 
   useLayoutEffect(() => {
     if (!nativeKeyboard || (!disabled && !readOnly)) return;

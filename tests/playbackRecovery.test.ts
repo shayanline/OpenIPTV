@@ -192,11 +192,7 @@ describe("recovery order", () => {
     h.coordinator.select(session());
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
     await flushRecovery();
-    expect(h.calls).toEqual([
-      "warm",
-      "stream-fallback",
-      `reopen:${alternate.url}`,
-    ]);
+    expect(h.calls).toEqual(["warm", "stream-fallback", `reopen:${alternate.url}`]);
 
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
     await flushRecovery();
@@ -542,9 +538,43 @@ describe("hiding and restoring", () => {
     await flushRecovery();
     expect(h.calls).not.toContain("reopen:http://127.0.0.1:9/repaired.m3u8");
   });
+
+  test.each([0, 4000])(
+    "a diagnosis abandoned by hiding cannot reopen over restored recovery after %i ms",
+    async (elapsed) => {
+      const h = makeHarness({ holdDiagnose: true, restore: false });
+      h.coordinator.select(session());
+      h.coordinator.fault("STALLED", null, "frozen-playhead");
+      const abandoned = h.diagnoseDeferred;
+      expect(abandoned).not.toBeNull();
+      h.coordinator.hidden();
+      h.coordinator.visible();
+      await flushRecovery();
+      vi.advanceTimersByTime(elapsed);
+      await flushRecovery();
+      abandoned?.resolve(openRequest("http://127.0.0.1:9/abandoned.m3u8"));
+      await flushRecovery();
+      vi.advanceTimersByTime(4000 - elapsed);
+      await flushRecovery();
+      expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([
+        "reopen:https://stream.invalid/one",
+      ]);
+    },
+  );
 });
 
 describe("cancellation", () => {
+  test("decoded playback cancels an older pending diagnosis", async () => {
+    const h = makeHarness({ holdDiagnose: true });
+    h.coordinator.select(session());
+    h.coordinator.fault("STALLED", null, "frozen-playhead");
+    h.coordinator.playing();
+    h.diagnoseDeferred?.resolve(openRequest("http://127.0.0.1:9/obsolete.m3u8"));
+    await flushRecovery();
+    expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([]);
+    expect(lastState(h).stage).toBe("idle");
+  });
+
   test("stop clears every timer and returns to idle", async () => {
     const h = makeHarness();
     h.coordinator.select(session("one", { compatibility: false }));

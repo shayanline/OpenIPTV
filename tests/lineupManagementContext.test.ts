@@ -305,6 +305,134 @@ test("TV and phone contexts share the engine but keep separate view resources", 
   await phone.release();
 });
 
+test("inspecting a remembered empty category refreshes content without undoing manual visibility", async () => {
+  const { settings, channels, library, management } = await modules();
+  settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+  personal.read.mockResolvedValue({
+    version: 1,
+    revision: 1,
+    personalisation: { categories: { "movie:7": { hidden: true } } },
+  });
+  library.useLibrary.getState().selectPlaylist(vod);
+  await channels.useChannels.getState().load();
+  const emptiness = await import("../src/services/emptyCategories");
+  emptiness.observeCategory(vod, "movie:7").commit(0);
+  await flush();
+  library.useLibrary.getState().adoptCategoryItems(vod, "movie", "movie:7", []);
+
+  const context = await management.acquireManagementContext(vod.id, "tv");
+  await context.library.getState().loadCategory("movie", "movie:7");
+  await flush();
+  assert.equal(xtream.movies.mock.calls.length, 1);
+  assert.equal(emptiness.categoryWasEmpty(vod, "movie:7"), false);
+  assert.equal(library.useLibrary.getState().categoryCountFor("movie", "movie:7"), 2);
+  assert.equal(
+    context.controller.store.getState().categories.find((row) => row.key === "movie:7")?.hidden,
+    true,
+  );
+  await context.release();
+});
+
+test("background playlist reselection preserves empty knowledge while manual refresh clears it and stale frames", async () => {
+  const { settings, channels, library } = await modules();
+  settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+  library.useLibrary.getState().selectPlaylist(vod);
+  await channels.useChannels.getState().load();
+  const emptiness = await import("../src/services/emptyCategories");
+  emptiness.observeCategory(vod, "movie:7").commit(0);
+  await flush();
+  library.useLibrary.getState().adoptCategoryItems(vod, "movie", "movie:7", []);
+
+  await channels.useChannels.getState().activatePlaylist(vod.id);
+  assert.equal(emptiness.categoryWasEmpty(vod, "movie:7"), true);
+  assert.equal(library.useLibrary.getState().categoryCountFor("movie", "movie:7"), 0);
+  cache.read.mockImplementation(async (key) =>
+    key === "xtream:pl-vod:v1:movie-category:7" ? "[]" : null,
+  );
+  await channels.useChannels.getState().load(true);
+  assert.equal(emptiness.categoryWasEmpty(vod, "movie:7"), false);
+  assert.equal(library.useLibrary.getState().categoryItems["movie:7"], undefined);
+  await library.useLibrary.getState().loadCategory("movie", "movie:7");
+  assert.equal(xtream.movies.mock.calls.length, 1);
+  assert.equal(library.useLibrary.getState().categoryCountFor("movie", "movie:7"), 2);
+});
+
+test("cold management reads retain empty results and explicit inactive playlist refresh clears them", async () => {
+  const { settings, channels, management } = await modules();
+  settings.useSettings.setState({ playlists: [vod, active], activePlaylistId: active.id });
+  const emptiness = await import("../src/services/emptyCategories");
+  await emptiness.loadEmptyCategories(vod);
+  emptiness.observeCategory(vod, "movie:7").commit(0);
+  const context = await management.acquireManagementContext(vod.id, "tv");
+  assert.equal(emptiness.categoryWasEmpty(vod, "movie:7"), true);
+  await context.release();
+
+  await channels.useChannels.getState().refreshPlaylist(vod, true);
+  assert.equal(emptiness.categoryWasEmpty(vod, "movie:7"), false);
+});
+
+test("a delayed management cache cannot put removed titles back into a newer complete index", async () => {
+  const { settings, channels, library, management } = await modules();
+  settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+  library.useLibrary.getState().selectPlaylist(vod);
+  await channels.useChannels.getState().load();
+  const context = await management.acquireManagementContext(vod.id, "tv");
+  let releaseCache: (value: unknown) => void = () => {};
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  cache.read.mockImplementation(async (key) => {
+    if (key !== "xtream:pl-vod:v1:movie-category:7") return null;
+    return new Promise((resolve) => {
+      releaseCache = resolve;
+      markStarted();
+    });
+  });
+  const pending = context.library.getState().loadCategory("movie", "movie:7");
+  await started;
+  xtream.movies.mockResolvedValueOnce([]);
+  await library.useLibrary.getState().loadSearch("movie");
+  releaseCache(JSON.stringify([movieZebra, movieApple]));
+  await pending;
+  assert.equal(library.useLibrary.getState().searchItems.movie.items.length, 0);
+  assert.equal(library.useLibrary.getState().itemsFor("movie", "movie:7").value.length, 0);
+  assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 0);
+  assert.equal(xtream.movies.mock.calls.length, 1);
+  await context.release();
+});
+
+test("a superseded management response settles from the newer resident index", async () => {
+  const { settings, channels, library, management } = await modules();
+  settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+  library.useLibrary.getState().selectPlaylist(vod);
+  await channels.useChannels.getState().load();
+  const context = await management.acquireManagementContext(vod.id, "tv");
+  let releaseMovies: (items: XtreamMovie[]) => void = () => {};
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  xtream.movies.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseMovies = resolve;
+        markStarted();
+      }),
+  );
+  const pending = context.library.getState().loadCategory("movie", "movie:7");
+  await started;
+  xtream.movies.mockResolvedValueOnce([]);
+  await library.useLibrary.getState().loadSearch("movie");
+  releaseMovies([movieZebra, movieApple]);
+  await pending;
+  assert.equal(context.library.getState().categoryItems["movie:7"].state, "empty");
+  await context.library.getState().loadCategory("movie", "movie:7");
+  assert.equal(xtream.movies.mock.calls.length, 2);
+  assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 0);
+  await context.release();
+});
+
 test("view ordering projects sorted items while raw provider order stays", async () => {
   const { settings, library, management } = await modules();
   settings.useSettings.setState({ playlists: [vod, active], activePlaylistId: "" });

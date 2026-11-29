@@ -498,6 +498,8 @@ test("the deck identity retains category and tags without programme information"
 test.each(["banner", "deck"] as const)(
   "the %s metadata fields use measured teleprompter overflow",
   async (variant) => {
+    vi.useRealTimers();
+    vi.useFakeTimers();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(260);
     render(

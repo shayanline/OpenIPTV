@@ -587,7 +587,7 @@ export function Playlists({
       const result =
         playlist.id === s.activePlaylistId
           ? await load(true)
-          : await useChannels.getState().refreshPlaylist(playlist);
+          : await useChannels.getState().refreshPlaylist(playlist, true);
       if (refreshRuns.current.get(playlist.id) !== run) return;
       if (result.cancelled) {
         run.clear();

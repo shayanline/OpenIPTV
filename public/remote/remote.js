@@ -39,6 +39,7 @@
   };
   var editingPlaylist = "";
   var editingPlaylistSource = "m3u";
+  var editingPlaylistSavedM3u = null;
   var addPlaylistDismissedXtream = "";
   var editPlaylistDismissedXtream = "";
   var editingPlaylistDraft = {
@@ -706,6 +707,9 @@
     var source = playlist.source;
     editingPlaylist = playlist.id;
     editingPlaylistSource = source.kind;
+    editingPlaylistSavedM3u = source.kind === "m3u"
+      ? { url: source.url, sourceVersion: playlist.sourceVersion }
+      : null;
     editPlaylistDismissedXtream = "";
     editingPlaylistDraft = {
       name: playlist.name,
@@ -8874,6 +8878,7 @@
         current &&
         command.id === current.activePlaylistId &&
         previousPlaylist &&
+        !command.source.preserve &&
         JSON.stringify(previousPlaylist.source) !== JSON.stringify(command.source));
     var response = await requestRemoteCommand(command, "operation");
     if (!response) return false;
@@ -9772,6 +9777,17 @@
           return;
         }
         playlistFormError = "";
+        if (
+          source.kind === "m3u" &&
+          editingPlaylistSavedM3u &&
+          source.url === editingPlaylistSavedM3u.url
+        ) {
+          source = {
+            kind: "m3u",
+            preserve: true,
+            sourceVersion: editingPlaylistSavedM3u.sourceVersion,
+          };
+        }
         var editEpoch = playlistFormEpoch;
         var editFeedback = { message: "", failed: false };
         var updated = await sendCommand(

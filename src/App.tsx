@@ -174,6 +174,17 @@ function Application({
   const playlistShortcutAvailable = playlistShortcut && playlists.length > 1;
   const addPlaylist = useSettings((state) => state.addPlaylist);
   const configured = playlists.length > 0;
+  // Only the first playlist load covers navigation for this application session.
+  const [hasLoadedPlaylist, setHasLoadedPlaylist] = useState(false);
+  useLayoutEffect(() => {
+    if (
+      !hasLoadedPlaylist &&
+      activePlaylist &&
+      !loading &&
+      lineupPlaylistId === activePlaylist.id
+    )
+      setHasLoadedPlaylist(true);
+  }, [activePlaylist, hasLoadedPlaylist, lineupPlaylistId, loading]);
   const { direction, t } = useLocale();
   const appNavigationSourceKind = activePlaylist?.source.kind ?? "m3u";
   const enabledModes = useMemo(
@@ -504,6 +515,7 @@ function Application({
 
   const playlistRecovery =
     configured && !!error && errorKey !== "playlist.refreshFailed" && !loading;
+  const initialPlaylistLoading = configured && !hasLoadedPlaylist && !playlistRecovery;
 
   useEffect(() => {
     if (playlistRecovery || enabledModes.includes(appMode)) return;
@@ -535,6 +547,7 @@ function Application({
 
   const focusAppNavigation = useCallback(() => {
     if (
+      initialPlaylistLoading ||
       showSettings ||
       playlistShortcutOpen ||
       (!playlistRecovery && appMode !== "live" && vodDetailsOpen)
@@ -551,6 +564,7 @@ function Application({
     appMode,
     appNavigationItems,
     enabledModes,
+    initialPlaylistLoading,
     playlistShortcutOpen,
     playlistRecovery,
     searchRequest.mode,
@@ -560,6 +574,7 @@ function Application({
   ]);
 
   const fullScreenPage =
+    initialPlaylistLoading ||
     showSettings ||
     playlistShortcutOpen ||
     (!playlistRecovery && appMode !== "live" && vodDetailsOpen);
@@ -1228,6 +1243,7 @@ function Application({
     !playlistShortcutOpen;
   const clockVisible =
     showClock &&
+    !initialPlaylistLoading &&
     !loadingSplashVisible &&
     ((appMode === "live" && surface === "panel") ||
       (surface === "playback-deck" && !!playback.snapshot.target) ||
@@ -1238,7 +1254,11 @@ function Application({
   // Exit covers the picture without changing the rail's animation coordinates.
   // Loading must not reveal navigation hidden for resume or change its motion owner.
   const livePanelMotion =
-    appMode === "live" && !playlistShortcutOpen && !showSettings && !playlistRecovery;
+    appMode === "live" &&
+    !initialPlaylistLoading &&
+    !playlistShortcutOpen &&
+    !showSettings &&
+    !playlistRecovery;
   const appNavigationVisible =
     configured &&
     !fullScreenPage &&

@@ -1157,6 +1157,63 @@ test("VOD browsing hides only the categories known to be empty", async () => {
   expect(railNames()).toContain("Unknown, exactly");
 });
 
+test.each(["Movies", "Series"] as const)(
+  "%s automatically hides empty categories and preserves the results across setting toggles",
+  async (mode) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    const providerCategories = [
+      { category_id: "10", category_name: "First empty" },
+      { category_id: "20", category_name: "Known empty", count: 0 },
+      { category_id: "30", category_name: "Second empty" },
+      { category_id: "40", category_name: "Available" },
+    ];
+    const baseFetch = libraryFetch({
+      movieCategories: providerCategories,
+      seriesCategories: providerCategories,
+    });
+    const action = mode === "Movies" ? "get_vod_streams" : "get_series";
+    const fetchImplementation = vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("action") === action) {
+        const items =
+          mode === "Movies"
+            ? [{ ...movie(100), category_id: "40" }]
+            : [{ series_id: "200", category_id: "40", name: "Available series" }];
+        return response(url.searchParams.get("category_id") === "40" ? items : []);
+      }
+      return baseFetch(input);
+    });
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation });
+    await chooseMode(mode);
+    await settle(2000);
+    const names = () =>
+      [...document.querySelectorAll(".vod-rail .vod-category-name")].map(
+        (element) => element.textContent,
+      );
+    const requests = () =>
+      fetchImplementation.mock.calls
+        .map(([input]) => new URL(String(input)))
+        .filter((url) => url.searchParams.get("action") === action)
+        .map((url) => url.searchParams.get("category_id"));
+    expect(names()).toEqual(["Available"]);
+    expect(requests()).toEqual(["10", "30", "40"]);
+    expect(
+      document.querySelector('.vod-category[aria-current="true"] .vod-category-name')
+        ?.textContent,
+    ).toBe("Available");
+
+    const { useSettings } = await import("../src/stores/settings");
+    act(() => useSettings.getState().set("hideEmptyCategories", false));
+    await settle(0);
+    expect(names()).toEqual(["First empty", "Known empty", "Second empty", "Available"]);
+
+    act(() => useSettings.getState().set("hideEmptyCategories", true));
+    await settle(0);
+    expect(names()).toEqual(["Available"]);
+    expect(requests()).toEqual(["10", "30", "40"]);
+  },
+);
+
 test("the content pane reports busy while a category commit is pending", async () => {
   await mountLibrary({
     movieCategories: [

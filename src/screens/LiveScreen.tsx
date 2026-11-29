@@ -3153,6 +3153,10 @@ export function LiveScreen({
                   placeholder={t("common.search")}
                   ariaLabel={t("search.ariaLabel")}
                   onChange={setQuery}
+                  onSubmit={(value) => {
+                    window.clearTimeout(queryTimer.current);
+                    setApplied(value);
+                  }}
                   onFocus={() => {
                     setPane("list");
                     setIndex(FIELD);

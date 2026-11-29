@@ -2,6 +2,14 @@ import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { read as readDisk, write as writeDisk } from "./disk";
 import { whenIdle } from "./idle";
 import { read, write } from "./store";
+import {
+  categoryCacheIsCurrent,
+  categoryCacheObservation,
+  categoryCacheTimestamp,
+  categoryWasEmpty,
+  loadEmptyCategories,
+  observeCategory,
+} from "./emptyCategories";
 import { translate, resolveLocale } from "./locale";
 import {
   authenticateXtream,
@@ -271,7 +279,7 @@ function createViewLibrary(
     if (shared.playlistId === playlist.id && shared.sourceVersion === playlist.sourceVersion) {
       return shared.categoryCountFor(kind, key, declared);
     }
-    return declared;
+    return categoryWasEmpty(playlist, key) ? 0 : declared;
   };
 
   const sessionCurrent = (requestController: AbortController) =>
@@ -338,6 +346,9 @@ function createViewLibrary(
 
     const commitItems = (request: KindRequest, items: LibraryItem[]) => {
       if (!requestCurrent(request)) return;
+      useLibrary
+        .getState()
+        .adoptCategoryItems(playlist, request.kind, request.categoryKey, items);
       pruneKind(request.kind, request.categoryKey);
       const count = items.filter((item) => item.categoryKey === request.categoryKey).length;
       loadedCategoryCounts.set(request.categoryKey, count);
@@ -366,7 +377,10 @@ function createViewLibrary(
       if (released) return;
       const owned = generation;
       const current = get().categoryItems[categoryKey];
-      const forced = forcedKeys.delete(categoryKey) || force;
+      const forced =
+        forcedKeys.delete(categoryKey) ||
+        force ||
+        (!current && categoryWasEmpty(playlist, categoryKey));
       /*
        * A loading frame only joins the request that owns it: the kind's live request must
        * be this same category, un-aborted and still current. Anything else is a stale
@@ -411,7 +425,24 @@ function createViewLibrary(
             },
           });
         }
-        const refresh = async () => {
+        const residentItems = (): LibraryItem[] | undefined => {
+          const shared = useLibrary.getState();
+          if (
+            shared.playlistId !== playlist.id ||
+            shared.sourceVersion !== playlist.sourceVersion
+          )
+            return undefined;
+          const index = shared.searchItems[kind];
+          if (index.state === "loaded" || index.state === "empty")
+            return shared.searchItemsByCategory[kind][categoryKey] ?? [];
+          const frame = shared.categoryItems[categoryKey];
+          return frame?.state === "loaded" || frame?.state === "empty"
+            ? frame.items
+            : undefined;
+        };
+        let retriedSuperseded = false;
+        const refresh = async (): Promise<void> => {
+          const observation = observeCategory(playlist, categoryKey);
           try {
             const session = await sessionFor();
             if (!requestCurrent(request)) return;
@@ -420,13 +451,32 @@ function createViewLibrary(
                 ? await loadXtreamMovies(session, playlist.id, id, request.controller.signal)
                 : await loadXtreamSeries(session, playlist.id, id, request.controller.signal);
             if (!requestCurrent(request)) return;
+            if (!observation.isCurrent()) {
+              const resident = residentItems();
+              if (resident) {
+                commitItems(request, resident);
+                staleKeys.delete(categoryKey);
+              } else if (!retriedSuperseded) {
+                retriedSuperseded = true;
+                await refresh();
+              } else {
+                set({
+                  categoryItems: {
+                    ...get().categoryItems,
+                    [categoryKey]: { state: "failed", items: [], error: humanError() },
+                  },
+                });
+              }
+              return;
+            }
+            observation.commit(items.filter((item) => item.categoryKey === categoryKey).length);
             commitItems(request, items);
             staleKeys.delete(categoryKey);
             const stored = await writeDisk(key, JSON.stringify(items), "catalogue").catch(
               () => false,
             );
             if (!requestCurrent(request)) return;
-            if (stored) write(stampKey(key), String(Date.now()));
+            if (stored) write(stampKey(key), String(categoryCacheTimestamp(playlist)));
           } catch (error) {
             if (requestCurrent(request)) {
               set({
@@ -443,20 +493,28 @@ function createViewLibrary(
           }
         };
         if (!forced) {
-          const shared = useLibrary.getState();
-          if (
-            shared.playlistId === playlist.id &&
-            shared.sourceVersion === playlist.sourceVersion
-          ) {
-            const frame = shared.categoryItems[categoryKey];
-            if (frame && (frame.state === "loaded" || frame.state === "empty")) {
-              commitItems(request, frame.items);
-              return;
-            }
+          const resident = residentItems();
+          if (resident?.some((item) => item.categoryKey === categoryKey)) {
+            commitItems(request, resident);
+            return;
           }
+          const cacheCurrent = categoryCacheObservation(playlist, categoryKey);
           const fromCache = await cachedItems<unknown>(key).catch(() => null);
           if (!requestCurrent(request)) return;
-          if (Array.isArray(fromCache)) {
+          if (!cacheCurrent()) {
+            const latest = residentItems();
+            if (latest) {
+              commitItems(request, latest);
+              return;
+            }
+            await refresh();
+            return;
+          }
+          if (
+            Array.isArray(fromCache) &&
+            fromCache.some((item) => item.categoryKey === categoryKey) &&
+            categoryCacheIsCurrent(playlist, Number(read(stampKey(key))) || 0)
+          ) {
             commitItems(request, fromCache);
             if (!fresh(key)) {
               staleKeys.add(categoryKey);
@@ -789,6 +847,10 @@ export async function acquireManagementContext(
     const provider = controller.store.getState().provider;
     if (!provider) throw unavailable();
 
+    if (playlist.source.kind === "xtream")
+      await Promise.race([loadEmptyCategories(playlist), lifetimeCancelled]);
+    if (lifetime.signal.aborted || !heldLease.isCurrent() || !savedMatches(playlist))
+      throw unavailable();
     const view = createViewLibrary(controller, playlist, heldLease);
     let released = false;
     lifetime.signal.removeEventListener("abort", onLifetimeAbort);

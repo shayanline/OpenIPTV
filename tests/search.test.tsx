@@ -80,6 +80,15 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+test("submitting Live Search applies the query without waiting for its debounce", async () => {
+  await mountApp(PLAYLIST);
+  await openSearch();
+  fireEvent.change(field()!, { target: { value: "Gamma" } });
+  fieldKey(KEY.ENTER);
+  await settle(0);
+  expect(rows()).toEqual(["Gamma Sport"]);
+});
+
 afterEach(() => {
   cleanup();
   document.documentElement.dir = "ltr";

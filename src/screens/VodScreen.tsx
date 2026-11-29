@@ -430,6 +430,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     (visible ? library.itemsFor(kind, hintedDisplayed) : EMPTY_LIBRARY_RESOURCE);
   const loadCategory = useCallback(
     (categoryKey: string) => {
+      if (!categoryKey) return;
       if (categoryKey === `${kind}:all`) void library.loadIndex(kind, "all");
       else if (!categoryKey.endsWith(":continue") && !categoryKey.endsWith(":favourites")) {
         void library.loadCategory(kind, categoryKey);

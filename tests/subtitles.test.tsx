@@ -57,7 +57,9 @@ afterEach(() => {
 test("subtitles render line breaks, formatting and entities without provider attributes", () => {
   render(
     <SubtitleLayer
-      cue={'<b class="provider" onclick="alert(1)">First &amp; second</b><br><i>Next</i><BR /><u>Last</u>\nPlain'}
+      cue={
+        '<b class="provider" onclick="alert(1)">First &amp; second</b><br><i>Next</i><BR /><u>Last</u>\nPlain'
+      }
       hidden={false}
     />,
   );
@@ -72,7 +74,9 @@ test("subtitles render line breaks, formatting and entities without provider att
 test("subtitle content cannot introduce scripts, resources, links or direction overrides", () => {
   render(
     <SubtitleLayer
-      cue={'<script>alert(1)</script><style>body{display:none}</style><img src="/unwanted"><svg onload="alert(1)"><text>Hidden</text></svg><a href="javascript:alert(1)"><span dir="rtl">Caption</span></a>'}
+      cue={
+        '<script>alert(1)</script><style>body{display:none}</style><img src="/unwanted"><svg onload="alert(1)"><text>Hidden</text></svg><a href="javascript:alert(1)"><span dir="rtl">Caption</span></a>'
+      }
       hidden={false}
     />,
   );
@@ -277,18 +281,30 @@ test("track buttons follow tracks that become available during playback", async 
   await mountApp(PLAYLIST, { playerTracks: tracks });
   press(KEY.ENTER);
   press(KEY.RIGHT);
-  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(true);
-  expect(document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
+    true,
+  );
+  expect(
+    document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled,
+  ).toBe(true);
 
   tracks.push(track("audio", 0, "en", "English", true), track("subtitle", 1, "de", "Deutsch"));
   emitPlayback({ type: "tracks" });
-  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(false);
-  expect(document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
+    false,
+  );
+  expect(
+    document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled,
+  ).toBe(false);
 
   tracks.length = 0;
   emitPlayback({ type: "tracks" });
-  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(true);
-  expect(document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
+    true,
+  );
+  expect(
+    document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled,
+  ).toBe(true);
 });
 
 test.each([

@@ -7,6 +7,7 @@ import { usePersonal } from "./personal";
 import { keys, read, remove, write } from "../services/store";
 import * as disk from "../services/disk";
 import { whenIdle } from "../services/idle";
+import { clearEmptyCategories, loadEmptyCategories } from "../services/emptyCategories";
 import { cancelArtworkWork } from "../services/artwork";
 import { translate, resolveLocale, type MessageKey } from "../services/locale";
 import {
@@ -118,7 +119,10 @@ interface State {
     source: PlaylistSource,
     signal?: AbortSignal,
   ) => Promise<LoadResult>;
-  refreshPlaylist: (playlist: Playlist) => Promise<ProviderLoadResult>;
+  refreshPlaylist: (
+    playlist: Playlist,
+    explicitRefresh?: boolean,
+  ) => Promise<ProviderLoadResult>;
   sweep: () => Promise<void>;
 }
 
@@ -568,6 +572,7 @@ export const useChannels = create<State>((set, get) => {
       const [categories, live] = await Promise.all([
         loadXtreamCategories(session, attempt.signal),
         loadXtreamLive(session, playlist.id, attempt.signal),
+        loadEmptyCategories(playlist),
       ]);
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
       const hasLibrary = categories.some(
@@ -695,8 +700,14 @@ export const useChannels = create<State>((set, get) => {
       }
     },
 
-    async refreshPlaylist(playlist): Promise<LoadResult> {
+    async refreshPlaylist(playlist, explicitRefresh = false): Promise<LoadResult> {
       const key = `${playlist.id}:v${playlist.sourceVersion}`;
+      if (explicitRefresh) {
+        await playlistRefreshes.get(key);
+        if (!savedCurrent(playlist)) return staleRefresh();
+        if (playlist.source.kind === "xtream") await clearEmptyCategories(playlist);
+        if (!savedCurrent(playlist)) return staleRefresh();
+      }
       const held = playlistRefreshes.get(key);
       if (held) return held;
       const request = refreshStoredPlaylist(playlist).finally(() => {
@@ -811,11 +822,20 @@ export const useChannels = create<State>((set, get) => {
         );
       }
 
-      const cached = force
-        ? [null, null, null]
-        : await Promise.all(
-            XTREAM_SCOPES.map((scope) => disk.read(xtreamCacheKey(playlist, scope))),
-          );
+      if (force) {
+        useLibrary.getState().selectPlaylist(undefined);
+        useLibrary.getState().selectPlaylist(playlist);
+        await clearEmptyCategories(playlist);
+        if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
+      }
+      const [cached] = force
+        ? [[null, null, null]]
+        : await Promise.all([
+            Promise.all(
+              XTREAM_SCOPES.map((scope) => disk.read(xtreamCacheKey(playlist, scope))),
+            ),
+            loadEmptyCategories(playlist),
+          ]);
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
       const account = accountSummary(parseJSON(cached[0]));
       const categories = parseJSON<XtreamCategory[]>(cached[1]);

@@ -41,6 +41,16 @@ import {
 } from "./personal";
 import { adoptCategorySummaries, orderedCategoryItems, useLineup } from "./lineup";
 import { knownCategoryCount } from "../services/categoryCounts";
+import {
+  categoryCacheIsCurrent,
+  categoryCacheObservation,
+  categoryCacheTimestamp,
+  categoryHasObservation,
+  categoryWasEmpty,
+  loadEmptyCategories,
+  observeCategory,
+  rememberCachedEmptyCategory,
+} from "../services/emptyCategories";
 
 export type LibraryKind = Exclude<XtreamContentKind, "live">;
 export type LibraryItem = XtreamMovie | XtreamSeries;
@@ -110,6 +120,12 @@ interface LibraryState {
   selectPlaylist: (playlist: Playlist | undefined) => void;
   adoptSession: (playlist: Playlist, session: XtreamSession) => void;
   adoptCategories: (playlist: Playlist, categories: readonly XtreamCategory[]) => void;
+  adoptCategoryItems: (
+    playlist: Playlist,
+    kind: LibraryKind,
+    categoryKey: string,
+    items: LibraryItem[],
+  ) => void;
   loadCategories: (kind: LibraryKind) => Promise<void>;
   loadCategory: {
     (categoryKey: string): Promise<void>;
@@ -234,6 +250,26 @@ const searchCacheKey = (playlist: Playlist, kind: LibraryKind) =>
   `${cachePrefix(playlist)}:${kind}-search`;
 const stampKey = (key: string) => `openiptv.at.${key}`;
 const fresh = (key: string) => Date.now() - (Number(read(stampKey(key))) || 0) < CACHE_TTL_MS;
+
+function framesForIndex(
+  kind: LibraryKind,
+  current: Record<string, LibraryList<LibraryItem>>,
+  grouped: Record<string, LibraryItem[]>,
+): Record<string, LibraryList<LibraryItem>> {
+  let next = current;
+  for (const [key, frame] of Object.entries(current)) {
+    if (!key.startsWith(`${kind}:`)) continue;
+    const items = grouped[key] ?? [];
+    if (
+      (frame.state === "loaded" || frame.state === "empty") &&
+      sameLibraryItems(frame.items, items)
+    )
+      continue;
+    if (next === current) next = { ...current };
+    next[key] = { state: items.length ? "loaded" : "empty", items };
+  }
+  return next;
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "The provider request failed";
@@ -782,11 +818,45 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   adoptCategories(playlist, categories) {
     if (!selected || selectionKey(selected) !== selectionKey(playlist)) return;
+    for (const category of categories) {
+      if (category.kind !== "live" && category.count === 0)
+        rememberCachedEmptyCategory(playlist, category.key);
+    }
     const previous = get();
     const next = categoryListsFor(categories, previous.categories);
     if (next !== previous.categories || !previous.categoriesReady) {
       set({ categories: next, categoriesReady: true });
     }
+  },
+
+  adoptCategoryItems(playlist, kind, categoryKey, items) {
+    if (!selected || selectionKey(selected) !== selectionKey(playlist)) return;
+    if (get().categoryItems[categoryKey]?.items === items) return;
+    const indexed = loadedSearches.has(`${selectionKey(playlist)}:${kind}`);
+    const index = indexed
+      ? [
+          ...get().searchItems[kind].items.filter((item) => item.categoryKey !== categoryKey),
+          ...items.filter((item) => item.categoryKey === categoryKey),
+        ]
+      : null;
+    set({
+      categoryItems: {
+        ...get().categoryItems,
+        [categoryKey]: { state: items.length ? "loaded" : "empty", items },
+      },
+      ...(index
+        ? {
+            searchItems: {
+              ...get().searchItems,
+              [kind]: { state: index.length ? "loaded" : "empty", items: index },
+            },
+            searchItemsByCategory: {
+              ...get().searchItemsByCategory,
+              [kind]: indexItemsByCategory(index),
+            },
+          }
+        : {}),
+    });
   },
 
   async loadCategories(kind) {
@@ -796,6 +866,8 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     if (get().categories[kind].state === "loading") return requests.get(frameKey);
     return deduplicate(frameKey, async () => {
       const owned = generation;
+      await loadEmptyCategories(playlist);
+      if (owned !== generation) return;
       const key = `${cachePrefix(playlist)}:categories`;
       let showingCache = false;
       set({ categories: { ...get().categories, [kind]: { state: "loading", items: [] } } });
@@ -879,16 +951,22 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const refresh = async () => {
         const controller = new AbortController();
         controllers.add(controller);
+        const observation = observeCategory(playlist, categoryKey);
         try {
           const session = await sessionFor(playlist);
           const items =
             kind === "movie"
               ? await loadXtreamMovies(session, playlist.id, id, controller.signal)
               : await loadXtreamSeries(session, playlist.id, id, controller.signal);
-          if (owned !== generation || controller.signal.aborted) return;
+          if (owned !== generation || controller.signal.aborted || !observation.isCurrent())
+            return;
+          const observationChanged = observation.commit(
+            items.filter((item) => item.categoryKey === categoryKey).length,
+          );
           const previous = get().categoryItems[categoryKey];
           if (
             !previous ||
+            observationChanged ||
             (previous.state !== "loaded" && previous.state !== "empty") ||
             !sameLibraryItems(previous.items, items)
           ) {
@@ -905,7 +983,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
             );
           }
           staleResources.delete(categoryKey);
-          write(stampKey(key), String(Date.now()));
+          write(stampKey(key), String(categoryCacheTimestamp(playlist)));
         } catch (error) {
           if (owned === generation && !controller.signal.aborted && !showingCache) {
             set({
@@ -919,10 +997,24 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           controllers.delete(controller);
         }
       };
+      const cacheCurrent = categoryCacheObservation(playlist, categoryKey);
       const fromCache = await cached<LibraryItem[]>(key);
       if (owned !== generation) return;
-      if (fromCache) {
+      if (!cacheCurrent()) {
+        const latest = get().categoryItems[categoryKey];
+        if (latest?.state === "loaded" || latest?.state === "empty") return;
+        await refresh();
+        return;
+      }
+      if (
+        fromCache &&
+        categoryCacheIsCurrent(playlist, Number(read(stampKey(key))) || 0) &&
+        (!categoryWasEmpty(playlist, categoryKey) ||
+          !fromCache.some((item) => item.categoryKey === categoryKey))
+      ) {
         showingCache = true;
+        if (!fromCache.some((item) => item.categoryKey === categoryKey))
+          rememberCachedEmptyCategory(playlist, categoryKey);
         set({
           categoryItems: {
             ...get().categoryItems,
@@ -1002,33 +1094,67 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const refresh = async () => {
         const controller = new AbortController();
         controllers.add(controller);
+        const observations = get().categories[kind].items.map((category) => ({
+          key: category.key,
+          observation: observeCategory(playlist, category.key),
+        }));
         try {
           const session = await sessionFor(playlist);
-          const items =
+          let items: LibraryItem[] =
             kind === "movie"
               ? await loadXtreamMovies(session, playlist.id, "", controller.signal)
               : await loadXtreamSeries(session, playlist.id, "", controller.signal);
           if (owned !== generation || controller.signal.aborted) return;
+          const superseded = new Set(
+            observations
+              .filter(({ observation }) => !observation.isCurrent())
+              .map(({ key }) => key),
+          );
+          if (superseded.size) {
+            items = [
+              ...items.filter((item) => !superseded.has(item.categoryKey)),
+              ...[...superseded].flatMap((key) =>
+                (get().categoryItems[key]?.items ?? []).filter(
+                  (item) => item.categoryKey === key,
+                ),
+              ),
+            ];
+          }
+          const grouped = indexItemsByCategory(items);
+          let observationsChanged = false;
+          for (const { key, observation } of observations)
+            observationsChanged =
+              observation.commit(grouped[key]?.length ?? 0) || observationsChanged;
+          let categoryItems = framesForIndex(kind, get().categoryItems, grouped);
+          if (observationsChanged) categoryItems = { ...categoryItems };
           loadedSearches.add(owner);
           const previous = get().searchItems[kind];
-          if (
+          const indexChanged =
             !previous ||
             (previous.state !== "loaded" && previous.state !== "empty") ||
-            !sameLibraryItems(previous.items, items)
-          ) {
+            !sameLibraryItems(previous.items, items);
+          if (indexChanged || categoryItems !== get().categoryItems) {
             set({
+              categoryItems,
               searchItems: {
                 ...get().searchItems,
                 [kind]: { state: items.length ? "loaded" : "empty", items },
               },
               searchItemsByCategory: {
                 ...get().searchItemsByCategory,
-                [kind]: indexItemsByCategory(items),
+                [kind]: grouped,
               },
             });
-            if (kind === "movie" && !controller.signal.aborted && owned === generation) {
+            if (
+              indexChanged &&
+              kind === "movie" &&
+              !controller.signal.aborted &&
+              owned === generation
+            ) {
               resolveMovieProgress(playlist, items as XtreamMovie[]);
             }
+          }
+          if (indexChanged) {
             void writeDisk(
               key,
               new Blob([JSON.stringify(items)], { type: "application/json" }),
@@ -1036,7 +1162,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
             );
           }
           staleResources.delete(`${kind}:all`);
-          write(stampKey(key), String(Date.now()));
+          write(stampKey(key), String(categoryCacheTimestamp(playlist)));
         } catch (error) {
           if (owned === generation && !controller.signal.aborted && !showingCache) {
             set({
@@ -1050,19 +1176,42 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           controllers.delete(controller);
         }
       };
-      const fromCache = await cached<LibraryItem[]>(key);
+      let fromCache = await cached<LibraryItem[]>(key);
       if (owned !== generation) return;
-      if (fromCache) {
+      if (fromCache && categoryCacheIsCurrent(playlist, Number(read(stampKey(key))) || 0)) {
         showingCache = true;
+        const resident = Object.entries(get().categoryItems).filter(
+          ([categoryKey, frame]) =>
+            categoryKey.startsWith(`${kind}:`) &&
+            (frame.state === "loaded" || frame.state === "empty") &&
+            categoryHasObservation(playlist, categoryKey),
+        );
+        const residentKeys = new Set(resident.map(([categoryKey]) => categoryKey));
+        fromCache = [
+          ...fromCache.filter(
+            (item) =>
+              !residentKeys.has(item.categoryKey) &&
+              !categoryWasEmpty(playlist, item.categoryKey),
+          ),
+          ...resident.flatMap(([key, frame]) =>
+            frame.items.filter((item) => item.categoryKey === key),
+          ),
+        ];
+        const grouped = indexItemsByCategory(fromCache);
+        for (const category of get().categories[kind].items) {
+          if (!grouped[category.key]?.length)
+            rememberCachedEmptyCategory(playlist, category.key);
+        }
         loadedSearches.add(owner);
         set({
+          categoryItems: framesForIndex(kind, get().categoryItems, grouped),
           searchItems: {
             ...get().searchItems,
             [kind]: { state: fromCache.length ? "loaded" : "empty", items: fromCache },
           },
           searchItemsByCategory: {
             ...get().searchItemsByCategory,
-            [kind]: indexItemsByCategory(fromCache),
+            [kind]: grouped,
           },
         });
         if (kind === "movie") resolveMovieProgress(playlist, fromCache as XtreamMovie[]);
@@ -1260,6 +1409,13 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   categoryCountFor(kind, categoryKey, declared) {
     const state = get();
+    if (
+      categoryWasEmpty(
+        { id: state.playlistId, sourceVersion: state.sourceVersion },
+        categoryKey,
+      )
+    )
+      return 0;
     const indexed = !!selected && loadedSearches.has(`${selectionKey(selected)}:${kind}`);
     return knownCategoryCount(
       categoryKey,

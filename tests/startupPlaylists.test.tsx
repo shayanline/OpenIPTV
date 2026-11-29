@@ -40,6 +40,55 @@ afterEach(() => {
   vi.doUnmock("../src/services/player");
 });
 
+test.each(["en", "fa"] as const)(
+  "startup loading fills the screen in %s without changing later playlist switches",
+  async (locale) => {
+    let reply!: (response: unknown) => void;
+    const response = () => ({ ok: true, text: async () => PLAYLIST });
+    await mountApp(PLAYLIST, {
+      savedPlaylists: playlists,
+      startupPlaylist: { mode: "last" },
+      awaitPlaylist: false,
+      locale,
+      strict: true,
+      fetchImplementation: () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    });
+    await settle(0);
+    const app = document.querySelector(".app")!;
+    const navigation = document.querySelector(".app-navigation")!;
+    expect(app.classList.contains("full-screen-page")).toBe(true);
+    expect(app.classList.contains("app-navigation-visible")).toBe(false);
+    expect(app.classList.contains("live-panel-motion")).toBe(false);
+    expect(navigation.getAttribute("aria-hidden")).toBe("true");
+    const towardNavigation = locale === "fa" ? KEY.RIGHT : KEY.LEFT;
+    press(towardNavigation);
+    press(towardNavigation);
+    expect(navigation.getAttribute("aria-hidden")).toBe("true");
+    expect(navigation.classList.contains("expanded")).toBe(false);
+
+    await act(async () => reply(response()));
+    await settle(0);
+    expect(app.classList.contains("full-screen-page")).toBe(false);
+    expect(navigation.getAttribute("aria-hidden")).toBe("false");
+
+    const { useChannels } = await import("../src/stores/channels");
+    const state = useChannels.getState();
+    let switched!: ReturnType<typeof state.activatePlaylist>;
+    act(() => {
+      switched = state.activatePlaylist("pl-2");
+    });
+    await settle(0);
+    expect(app.classList.contains("full-screen-page")).toBe(false);
+    expect(navigation.getAttribute("aria-hidden")).toBe("false");
+    await act(async () => reply(response()));
+    await settle(0);
+    await switched;
+  },
+);
+
 test.each(["pl-1", "pl-2"])(
   "startup fades out before loading %s without contacting another provider",
   async (id) => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("../src/services/personalDisk", () => ({
   readLineup: vi.fn().mockResolvedValue(null),
@@ -19,8 +19,11 @@ const serviceOrder: string[] = [];
 let cleared = 0;
 let repairStops = 0;
 let forgottenRepairHosts = 0;
+let cleanupStore: (() => Promise<unknown>) | undefined;
 
 async function load() {
+  await cleanupStore?.();
+  cleanupStore = undefined;
   vi.resetModules();
   vi.doMock("../src/services/disk", () => ({
     BUDGET_BYTES: 5 * 1024 * 1024,
@@ -62,8 +65,17 @@ async function load() {
   const settings = await import("../src/stores/settings");
   const channels = await import("../src/stores/channels");
   const setup = await import("../src/stores/setup");
+  cleanupStore = () => {
+    settings.useSettings.setState({ playlists: [], activePlaylistId: "" });
+    return channels.useChannels.getState().load();
+  };
   return { ...protocol, ...settings, ...channels, ...setup };
 }
+
+afterEach(async () => {
+  await cleanupStore?.();
+  cleanupStore = undefined;
+});
 
 beforeEach(() => {
   localStorage.clear();
@@ -92,6 +104,32 @@ beforeEach(() => {
 });
 
 describe("remote command parsing", () => {
+  test("accepts saved M3U preservation only on strictly version bound playlist updates", async () => {
+    const { parseRemoteCommand } = await load();
+    const source = { kind: "m3u", preserve: true, sourceVersion: 3 };
+    const command = { type: "playlist.update", id: "pl-1", name: "Renamed", source };
+    expect(parseRemoteCommand(command)).toEqual(command);
+    for (const invalid of [
+      { kind: "m3u", preserve: true },
+      { ...source, sourceVersion: 0 },
+      { ...source, sourceVersion: -1 },
+      { ...source, sourceVersion: 1.5 },
+      { ...source, sourceVersion: Number.MAX_SAFE_INTEGER + 1 },
+      { ...source, sourceVersion: "3" },
+      { ...source, preserve: false },
+      { ...source, preserve: "true" },
+      { ...source, kind: "xtream" },
+      { ...source, url: "http://example.invalid/list.m3u" },
+      { ...source, extra: true },
+    ]) {
+      expect(parseRemoteCommand({ ...command, source: invalid })).toBeNull();
+    }
+    expect(parseRemoteCommand({ ...command, extra: true })).toBeNull();
+    expect(parseRemoteCommand({ type: "playlist.add", name: "New", source })).toBeNull();
+    expect(parseRemoteCommand({ type: "setup.preview", name: "New", source })).toBeNull();
+    expect(parseRemoteCommand({ type: "setup", locale: "en", name: "New", source })).toBeNull();
+  });
+
   test("accepts every ordinary setting with the correct value type", async () => {
     const { parseRemoteCommand } = await load();
     const commands = [
@@ -634,6 +672,164 @@ describe("remote command application", () => {
     expect(serialised).not.toContain("server-user");
     expect(serialised).not.toContain("server-pass");
     expect(serialised).not.toContain("account-secret");
+  });
+
+  test("a phone rename preserves the saved authenticated M3U source and its version", async () => {
+    const s = await load();
+    const original = m3u("https://example.invalid/list.m3u?token=saved-m3u-token&format=m3u8");
+    s.useSettings.getState().addPlaylist("Private", original);
+    const snapshot = s.remoteSnapshot();
+    const playlist = snapshot.playlists[0];
+    expect(playlist.source).toEqual(m3u("https://example.invalid/list.m3u?format=m3u8"));
+    const validate = vi.spyOn(s.useChannels.getState(), "validatePlaylist");
+    const result = await s.applyRemoteCommand({
+      id: "preserve-private-m3u",
+      epoch: snapshot.epoch,
+      revision: snapshot.revision,
+      command: {
+        type: "playlist.update",
+        id: playlist.id,
+        name: "Renamed private",
+        source: { kind: "m3u", preserve: true, sourceVersion: playlist.sourceVersion },
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(validate).toHaveBeenCalledWith("Renamed private", original);
+    expect(fetch).toHaveBeenCalledWith(original.url, expect.anything());
+    expect(s.useSettings.getState().playlists[0]).toMatchObject({
+      name: "Renamed private",
+      source: original,
+      sourceVersion: playlist.sourceVersion,
+    });
+    expect(JSON.stringify(result.snapshot)).not.toContain("saved-m3u-token");
+  });
+
+  test("preserving a saved M3U source still rejects provider validation failures", async () => {
+    const s = await load();
+    const source = m3u("https://example.invalid/list.m3u?token=saved-m3u-token");
+    s.useSettings.getState().addPlaylist("Private", source);
+    const playlist = s.useSettings.getState().playlists[0];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 401 })));
+    const result = await s.applyRemoteCommand({
+      id: "preserve-rejected-m3u",
+      revision: 0,
+      command: {
+        type: "playlist.update",
+        id: playlist.id,
+        name: "Renamed private",
+        source: { kind: "m3u", preserve: true, sourceVersion: playlist.sourceVersion },
+      },
+    });
+    expect(result.reason).toBe("failed");
+    expect(fetch).toHaveBeenCalledWith(source.url, expect.anything());
+    expect(s.useSettings.getState().playlists[0]).toEqual(playlist);
+    expect(JSON.stringify(result.snapshot)).not.toContain("saved-m3u-token");
+  });
+
+  test("an explicit M3U URL replacement does not restore the previous credentials", async () => {
+    const s = await load();
+    s.useSettings
+      .getState()
+      .addPlaylist("Private", m3u("https://example.invalid/list.m3u?token=old-m3u-token"));
+    const playlist = s.useSettings.getState().playlists[0];
+    const replacement = m3u("https://example.invalid/list.m3u?token=new-m3u-token");
+    const result = await s.applyRemoteCommand({
+      id: "replace-private-m3u",
+      revision: 0,
+      command: {
+        type: "playlist.update",
+        id: playlist.id,
+        name: "Replaced private",
+        source: replacement,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(fetch).toHaveBeenCalledWith(replacement.url, expect.anything());
+    expect(s.useSettings.getState().playlists[0]).toMatchObject({
+      source: replacement,
+      sourceVersion: playlist.sourceVersion + 1,
+    });
+    expect(JSON.stringify(result.snapshot)).not.toContain("m3u-token");
+  });
+
+  test.each(["m3u", "xtream"] as const)(
+    "saved M3U preservation rejects a source replaced by %s before submission",
+    async (kind) => {
+      const s = await load();
+      s.useSettings
+        .getState()
+        .addPlaylist("Private", m3u("https://example.invalid/list.m3u?token=old-m3u-token"));
+      const playlist = s.useSettings.getState().playlists[0];
+      const replacement =
+        kind === "m3u"
+          ? m3u("https://example.invalid/list.m3u?token=new-m3u-token")
+          : {
+              kind: "xtream" as const,
+              server: "https://example.invalid",
+              username: "viewer",
+              password: "replacement-password",
+              output: "ts" as const,
+            };
+      await s.useSettings.getState().updatePlaylist(playlist.id, "Replaced", replacement);
+      vi.stubGlobal("fetch", vi.fn());
+      const result = await s.applyRemoteCommand({
+        id: "preserve-stale-m3u",
+        revision: 0,
+        command: {
+          type: "playlist.update",
+          id: playlist.id,
+          name: "Obsolete edit",
+          source: { kind: "m3u", preserve: true, sourceVersion: playlist.sourceVersion },
+        },
+      });
+      expect(result.reason).toBe("conflict");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(s.useSettings.getState().playlists[0]).toMatchObject({
+        name: "Replaced",
+        source: replacement,
+        sourceVersion: playlist.sourceVersion + 1,
+      });
+    },
+  );
+
+  test("saved M3U preservation cannot overwrite a source changed during validation", async () => {
+    const s = await load();
+    s.useSettings
+      .getState()
+      .addPlaylist("Private", m3u("https://example.invalid/list.m3u?token=old-m3u-token"));
+    const playlist = s.useSettings.getState().playlists[0];
+    let complete!: (result: { count: number; error: string }) => void;
+    let markStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    vi.spyOn(s.useChannels.getState(), "validatePlaylist").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+          markStarted();
+        }),
+    );
+    const pending = s.applyRemoteCommand({
+      id: "preserve-racing-m3u",
+      revision: 0,
+      command: {
+        type: "playlist.update",
+        id: playlist.id,
+        name: "Obsolete edit",
+        source: { kind: "m3u", preserve: true, sourceVersion: playlist.sourceVersion },
+      },
+    });
+    await started;
+    const replacement = m3u("https://example.invalid/list.m3u?token=new-m3u-token");
+    await s.useSettings.getState().updatePlaylist(playlist.id, "Replaced", replacement);
+    complete({ count: 1, error: "" });
+    expect((await pending).reason).toBe("conflict");
+    expect(s.useSettings.getState().playlists[0]).toMatchObject({
+      name: "Replaced",
+      source: replacement,
+      sourceVersion: playlist.sourceVersion + 1,
+    });
   });
 
   test("strips M3U URL credentials from snapshots and conflicts", async () => {

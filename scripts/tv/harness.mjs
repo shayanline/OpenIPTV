@@ -889,7 +889,9 @@ export async function walk(cdp, port, selectors, { before } = {}) {
       && favouriteBox.right <= actionBox.right + 1;
   })()`);
   if (!detailActionsValid)
-    throw new Error("Details must place the final Favourite below the full width primary action.");
+    throw new Error(
+      "Details must place the final Favourite below the full width primary action.",
+    );
   await capture(XTREAM_JOURNEYS.movieDetailsFavourite);
   await click(
     "Add to Favourites",

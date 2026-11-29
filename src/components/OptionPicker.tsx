@@ -311,9 +311,7 @@ export function OptionPicker<T extends string>({
                 <span className="option-picker-text">
                   <span>{option.label}</span>
                   {option.secondary && (
-                    <span className="option-picker-secondary">
-                      {option.secondary}
-                    </span>
+                    <span className="option-picker-secondary">{option.secondary}</span>
                   )}
                 </span>
                 <span className="option-picker-check" aria-hidden="true">

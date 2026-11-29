@@ -932,12 +932,17 @@ test("the slower of two overlapping loads does not overwrite the newer one", asy
 test("an aborted Xtream authentication cannot change state owned by a newer load", async () => {
   const s = await load();
   configureXtream(s);
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
   let releaseNewer: (value: unknown) => void = () => {};
   const fetchMock = vi
     .fn()
     .mockImplementationOnce(
       (_input: string, init: { signal: AbortSignal }) =>
         new Promise((_resolve, reject) => {
+          markStarted();
           init.signal.addEventListener("abort", () => reject(new Error("old authentication")));
         }),
     )
@@ -950,6 +955,7 @@ test("an aborted Xtream authentication cannot change state owned by a newer load
   vi.stubGlobal("fetch", fetchMock);
 
   const abandoned = s.useChannels.getState().load(true);
+  await started;
   s.useSettings.getState().addPlaylist("New", { kind: "m3u", url: "http://new.invalid/list" });
   s.useSettings.getState().set("activePlaylistId", s.useSettings.getState().playlists[1].id);
   const newer = s.useChannels.getState().load(true);

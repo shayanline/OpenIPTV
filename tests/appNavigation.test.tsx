@@ -1903,7 +1903,7 @@ test("playlist recovery routes Settings to the failed playlist without entering 
   expect(document.querySelector("[data-settings-action-menu]")).toBeNull();
 });
 
-test("the rail shows the configured actions on Live while the first playlist is loading", async () => {
+test("the rail retains configured actions but stays hidden while the first playlist is loading", async () => {
   await mountApp("", {
     source: XTREAM_SOURCE,
     fetchImplementation: () => new Promise(() => undefined),
@@ -1911,7 +1911,7 @@ test("the rail shows the configured actions on Live while the first playlist is 
 
   expect(document.querySelector(".splash")).toBeTruthy();
   const navigation = document.querySelector(".app-navigation");
-  expect(navigation?.classList.contains("visible")).toBe(true);
+  expect(navigation?.classList.contains("visible")).toBe(false);
   const live = navigation?.querySelector<HTMLElement>(
     '.app-navigation-action[data-navigation-action="live"]',
   );

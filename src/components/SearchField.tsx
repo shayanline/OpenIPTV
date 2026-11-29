@@ -8,8 +8,8 @@ import { TextInput } from "./TextInput";
 /**
  * The query, in the channel column's header, where that column's heading otherwise goes.
  *
- * The shared input keeps remote focus separate from editing on the television. Selecting the
- * focused field opens Samsung's keyboard, including its voice and pointer support.
+ * Search requests Samsung's keyboard as soon as its query field receives focus.
+ * Other text fields keep remote focus separate from editing.
  *
  * It takes the place of the heading rather than sitting above it, so the results start on the
  * same line as the categories beside them. A field that pushed the rows down would leave the two
@@ -46,7 +46,7 @@ export function SearchField({
   ariaLabel?: string;
   onChange: (value: string) => void;
   onFocus?: () => void;
-  onSubmit?: () => void;
+  onSubmit?: (value: string) => void;
   onExitUp?: () => void;
   onExitDown?: () => void;
   onExitStart?: () => void;
@@ -85,6 +85,11 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
         onEditingChange={onKeyboardChange}
+        editingRequested={focused && keyboardOpen}
+        onEditingComplete={(value) => {
+          onChange(value);
+          onSubmit?.(value);
+        }}
         onExitStart={onExitStart}
         onExitEnd={onExitEnd}
         onExitUp={onExitUp}
@@ -95,7 +100,7 @@ export function SearchField({
             if (event.nativeEvent.isComposing) return;
             event.preventDefault();
             event.stopPropagation();
-            onSubmit?.();
+            onSubmit?.(event.currentTarget.value);
             return;
           }
           if ((event.keyCode === 10009 || event.keyCode === 27) && onDismissKeyboard) {
