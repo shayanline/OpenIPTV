@@ -7,9 +7,9 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 - Movies and Series offer redesigned catalogue browsing and search, with Favourites and Continue watching.
 - Navigation, Settings and Welcome setup have been redesigned for TV remotes and right to left layouts.
 - Playlist management on the TV and paired device dashboard supports adding, editing and organising M3U playlists and Xtream accounts.
-- Playlist Shortcut provides switching from the main menu, while startup can restore the last playlist, open a specific playlist or ask which one to use.
-- Channels and categories can be renamed, hidden and reordered. Provider channel numbers are supported alongside personal numbering.
-- Playback has redesigned controls for audio tracks, subtitles, seeking and the programme guide, with automatic connection recovery.
+- [Playlist Shortcut](https://github.com/shayanline/OpenIPTV/issues/47) provides switching from the main menu, while startup can restore the last playlist, open a specific playlist or ask which one to use.
+- Channels and categories can be renamed, hidden and reordered. [Provider channel numbers](https://github.com/shayanline/OpenIPTV/issues/46) are supported alongside [personal numbering](https://github.com/shayanline/OpenIPTV/issues/42).
+- Playback has redesigned controls for [audio tracks and subtitles](https://github.com/shayanline/OpenIPTV/issues/43), [seeking](https://github.com/shayanline/OpenIPTV/issues/40) and the programme guide, with [automatic connection recovery](https://github.com/shayanline/OpenIPTV/issues/41).
 - Catalogue and artwork loading adapt to large playlists and available device resources, with cached browsing during playlist refresh.
 - Browsing includes country flags and artwork previews.
 - Xtream setup recognises more provider address formats, and playback respects the configured server address.
