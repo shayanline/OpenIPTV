@@ -904,6 +904,120 @@ test("artwork loads only while displayed and resumes after leaving and returning
   );
 });
 
+test.each(["poster", "logo"] as const)(
+  "a mounted %s reacquires cleared artwork after foreground restoration without leaving the viewport",
+  async (kind) => {
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const Artwork = await component();
+    const service = await import("../src/services/artwork");
+    const first = { width: 192, height: 288, close: vi.fn() };
+    const second = { width: 192, height: 288, close: vi.fn() };
+    vi.mocked(createImageBitmap)
+      .mockResolvedValueOnce(first as unknown as ImageBitmap)
+      .mockResolvedValueOnce(second as unknown as ImageBitmap);
+    render(<Artwork {...props} kind={kind} alt="Retained artwork" />);
+    act(() => observations.get(screen.getByRole("img", { name: "Retained artwork" }))!(true));
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    await act(async () => finish[0]());
+    await vi.waitFor(() =>
+      expect(screen.getByRole("img", { name: "Retained artwork" }).tagName).toBe("CANVAS"),
+    );
+
+    act(() => {
+      visibility.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      service.releaseAllArtwork();
+    });
+    expect(first.close).toHaveBeenCalledOnce();
+    const placeholder = screen.getByRole("img", { name: "Retained artwork" });
+    expect(placeholder.tagName).toBe("SPAN");
+    act(() => observations.get(placeholder)!(true));
+    await act(async () => Promise.resolve());
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      visibility.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await act(async () => finish[1]());
+    await vi.waitFor(() =>
+      expect(screen.getByRole("img", { name: "Retained artwork" }).tagName).toBe("CANVAS"),
+    );
+    expect(second.close).not.toHaveBeenCalled();
+    act(() => service.releaseAllArtwork());
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).toHaveBeenCalledOnce();
+  },
+);
+
+test("an artwork reset is retained when hidden and visible events share a render", async () => {
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const Artwork = await component();
+  const service = await import("../src/services/artwork");
+  render(<Artwork {...props} alt="Batched restoration" />);
+  act(() => observations.get(screen.getByRole("img", { name: "Batched restoration" }))!(true));
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  await act(async () => finish[0]());
+  await vi.waitFor(() =>
+    expect(screen.getByRole("img", { name: "Batched restoration" }).tagName).toBe("CANVAS"),
+  );
+  act(() => {
+    visibility.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    service.releaseAllArtwork();
+    visibility.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  await act(async () => finish[1]());
+  await vi.waitFor(() =>
+    expect(screen.getByRole("img", { name: "Batched restoration" }).tagName).toBe("CANVAS"),
+  );
+});
+
+test("hidden artwork work is aborted and cannot install a stale bitmap after restoration", async () => {
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const Artwork = await component();
+  const service = await import("../src/services/artwork");
+  const stale = { width: 192, height: 288, close: vi.fn() };
+  let completeDecode = (_bitmap: ImageBitmap) => {};
+  vi.mocked(createImageBitmap).mockImplementationOnce(
+    () =>
+      new Promise<ImageBitmap>((resolve) => {
+        completeDecode = resolve;
+      }),
+  );
+  render(<Artwork {...props} alt="Pending restoration" />);
+  act(() => observations.get(screen.getByRole("img", { name: "Pending restoration" }))!(true));
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  await act(async () => finish[0]());
+  await vi.waitFor(() => expect(createImageBitmap).toHaveBeenCalledTimes(1));
+  act(() => {
+    visibility.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    service.releaseAllArtwork();
+  });
+  // The completed fetch has released its abort listener. Cancellation now owns the decode.
+  await act(async () => completeDecode(stale as unknown as ImageBitmap));
+  expect(stale.close).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(createImageBitmap).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("img", { name: "Pending restoration" }).tagName).toBe("SPAN");
+  act(() => {
+    visibility.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  expect(createImageBitmap).toHaveBeenCalledTimes(1);
+  await act(async () => finish[1]());
+  await vi.waitFor(() =>
+    expect(screen.getByRole("img", { name: "Pending restoration" }).tagName).toBe("CANVAS"),
+  );
+  expect(createImageBitmap).toHaveBeenCalledTimes(2);
+  expect(stale.close).toHaveBeenCalledOnce();
+});
+
 test("shared artwork stays active until its last displayed owner leaves", async () => {
   const Artwork = await component();
   render(

@@ -2067,6 +2067,45 @@ test.each([
   },
 );
 
+test.each(["Movies", "Series"] as const)(
+  "%s renders safely after upgrading released detail caches",
+  async (mode) => {
+    const { fetch } = await mountLibrary();
+    const kind = mode === "Movies" ? "movie" : "series";
+    const id = kind === "movie" ? "100" : "200";
+    const cacheKey = `xtream:pl-1:v1:${kind}:${id}`;
+    const disk = await import("../src/services/disk");
+    const read = disk.read;
+    const cached = JSON.stringify({
+      key: `xtream:pl-1:${kind}:${id}`,
+      name: "Released cached title",
+      plot: "Released cached plot",
+      ...(kind === "movie"
+        ? { streamId: id, extension: "mp4" }
+        : { seriesId: id, episodes: [] }),
+    });
+    localStorage.setItem(`openiptv.at.${cacheKey}`, String(Date.now()));
+    const spy = vi
+      .spyOn(disk, "read")
+      .mockImplementation(async (key) => (key === cacheKey ? cached : read(key)));
+    try {
+      await chooseMode(mode);
+      await chooseButton(kind === "movie" ? /Film, exactly/ : /Series, exactly/);
+      expect(document.querySelector(".vod-details.loaded")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(screen.queryByText("Released cached title")).toBeNull();
+      const action = kind === "movie" ? "get_vod_info" : "get_series_info";
+      expect(
+        fetch.mock.calls.filter(
+          ([input]) => new URL(String(input)).searchParams.get("action") === action,
+        ),
+      ).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
 test("Series Play requires OK and ignores Right", async () => {
   await mountLibrary();
   await chooseMode("Series");

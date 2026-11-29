@@ -451,6 +451,24 @@ describe("retry policy", () => {
 });
 
 describe("terminal faults", () => {
+  test.each([false, true])(
+    "a terminal refusal fences an older diagnosis with a repaired result: %s",
+    async (repaired) => {
+      const h = makeHarness({ holdDiagnose: true });
+      h.coordinator.select(session());
+      vi.advanceTimersByTime(30_000);
+      expect(lastState(h).stage).toBe("compatibility");
+      const pending = h.diagnoseDeferred;
+      h.coordinator.fault("HTTP 403", null, "engine-network");
+      pending?.resolve(repaired ? openRequest("http://127.0.0.1:9/obsolete.m3u8") : null);
+      await flushRecovery();
+      vi.advanceTimersByTime(60_000);
+      expect(lastState(h)).toMatchObject({ stage: "terminal", fault: "HTTP 403" });
+      expect(h.calls).toEqual(["warm", "compatibility"]);
+      h.coordinator.dispose();
+    },
+  );
+
   for (const code of [
     "PLAYER_ERROR_CONNECTION_FAILED (http 401)",
     "PLAYER_ERROR_CONNECTION_FAILED (http 403)",

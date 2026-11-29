@@ -870,6 +870,7 @@ async function perform(
       command.id,
       command.name.trim() || nameFromUrl(source.kind === "m3u" ? source.url : source.server),
       source,
+      playlist.sourceVersion,
     );
     if (!updated) return "failed";
     if (replacesSourceAccount(playlist.source, source)) {

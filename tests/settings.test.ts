@@ -44,6 +44,23 @@ const load = () => {
   return import("../src/stores/settings");
 };
 
+function holdPlaylistCleanup() {
+  let started = () => {};
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  personalDisk.remove.mockImplementationOnce(async (id) => {
+    personalDisk.lineups.delete(id);
+    started();
+    await pending;
+  });
+  return { entered, finish };
+}
+
 beforeEach(() => {
   localStorage.clear();
   personalDisk.lineups.clear();
@@ -735,4 +752,233 @@ test("account replacement clears hidden categories after the source version chan
   const replaced = useSettings.getState().playlists[0];
   expect(replaced.sourceVersion).toBe(2);
   expect(replaced.hiddenCategories).toBeUndefined();
+});
+
+test("a stale expected playlist owner cannot delete the current account's personal data", async () => {
+  const current = {
+    ...xtreamPlaylist,
+    source: { ...xtreamPlaylist.source, username: "replacement" },
+    sourceVersion: 2,
+  };
+  localStorage.setItem(
+    KEY,
+    JSON.stringify({ playlists: [current], activePlaylistId: current.id }),
+  );
+  const { useSettings } = await load();
+  const { usePersonal } = await import("../src/stores/personal");
+  usePersonal.getState().toggleFavourite({
+    playlistId: current.id,
+    itemKey: `xtream:${current.id}:movie:7`,
+    kind: "movie",
+    providerId: "7",
+    categoryKey: "movie:3",
+    name: "Current account movie",
+    logo: "",
+  });
+  const personal = localStorage.getItem("openiptv.personal");
+  const lineup = { version: 1, revision: 9 };
+  personalDisk.lineups.set(current.id, lineup);
+
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        current.id,
+        "Stale edit",
+        xtreamPlaylist.source,
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+
+  expect(useSettings.getState().playlists).toEqual([current]);
+  expect(personalDisk.remove).not.toHaveBeenCalled();
+  expect(personalDisk.lineups.get(current.id)).toBe(lineup);
+  expect(localStorage.getItem("openiptv.personal")).toBe(personal);
+});
+
+test("an expected playlist owner allows a rename without changing its source version", async () => {
+  const current = { ...xtreamPlaylist, categoryCount: 3, channelCount: 12 };
+  localStorage.setItem(KEY, JSON.stringify({ playlists: [current] }));
+  const { useSettings } = await load();
+
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(current.id, "  Renamed  ", { ...current.source }, current.sourceVersion),
+  ).toBe(true);
+  expect(useSettings.getState().playlists[0]).toEqual({ ...current, name: "Renamed" });
+  expect(personalDisk.remove).not.toHaveBeenCalled();
+});
+
+test("updating a deleted playlist reports failure without creating or clearing data", async () => {
+  const { useSettings } = await load();
+  const { usePersonal } = await import("../src/stores/personal");
+  const clear = vi.spyOn(usePersonal.getState(), "clearPlaylistPersonal");
+
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        xtreamPlaylist.id,
+        "Missing",
+        xtreamPlaylist.source,
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+  expect(useSettings.getState().playlists).toEqual([]);
+  expect(personalDisk.remove).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+});
+
+test("account cleanup excludes competing updates, removal and reset until it commits", async () => {
+  localStorage.setItem(KEY, JSON.stringify({ playlists: [xtreamPlaylist] }));
+  const { useSettings } = await load();
+  const { usePersonal } = await import("../src/stores/personal");
+  const clear = vi.spyOn(usePersonal.getState(), "clearPlaylistPersonal");
+  const cleanup = holdPlaylistCleanup();
+  const replacement = { ...xtreamPlaylist.source, username: "replacement" };
+  const updating = useSettings
+    .getState()
+    .updatePlaylist(
+      xtreamPlaylist.id,
+      "Replacement",
+      replacement,
+      xtreamPlaylist.sourceVersion,
+    );
+  await cleanup.entered;
+
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        xtreamPlaylist.id,
+        "Competing",
+        { ...xtreamPlaylist.source, password: "other" },
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+  expect(await useSettings.getState().removePlaylist(xtreamPlaylist.id)).toBe(false);
+  expect(await useSettings.getState().reset()).toBe(false);
+  expect(clear).not.toHaveBeenCalled();
+  expect(personalDisk.remove).toHaveBeenCalledTimes(1);
+
+  cleanup.finish();
+  expect(await updating).toBe(true);
+  expect(useSettings.getState().playlists[0]).toMatchObject({
+    source: replacement,
+    sourceVersion: 2,
+  });
+  expect(clear).toHaveBeenCalledTimes(1);
+  expect(
+    await useSettings.getState().updatePlaylist(xtreamPlaylist.id, "Renamed", replacement, 2),
+  ).toBe(true);
+});
+
+test.each(["update", "remove"] as const)(
+  "a pending %s rechecks its source owner after durable cleanup",
+  async (operation) => {
+    localStorage.setItem(KEY, JSON.stringify({ playlists: [xtreamPlaylist] }));
+    const { useSettings } = await load();
+    const { usePersonal } = await import("../src/stores/personal");
+    const clear = vi.spyOn(usePersonal.getState(), "clearPlaylistPersonal");
+    const cleanup = holdPlaylistCleanup();
+    const pending =
+      operation === "update"
+        ? useSettings
+            .getState()
+            .updatePlaylist(
+              xtreamPlaylist.id,
+              "Pending",
+              { ...xtreamPlaylist.source, username: "pending" },
+              xtreamPlaylist.sourceVersion,
+            )
+        : useSettings.getState().removePlaylist(xtreamPlaylist.id);
+    await cleanup.entered;
+    const newer = {
+      ...xtreamPlaylist,
+      source: { ...xtreamPlaylist.source, username: "newer" },
+      sourceVersion: 2,
+    };
+    useSettings.setState({ playlists: [newer] });
+    const personal = localStorage.getItem("openiptv.personal");
+
+    cleanup.finish();
+    expect(await pending).toBe(false);
+    expect(useSettings.getState().playlists).toEqual([newer]);
+    expect(clear).not.toHaveBeenCalled();
+    expect(localStorage.getItem("openiptv.personal")).toBe(personal);
+  },
+);
+
+test("removal excludes replacement updates while its durable deletion is pending", async () => {
+  localStorage.setItem(KEY, JSON.stringify({ playlists: [xtreamPlaylist] }));
+  const { useSettings } = await load();
+  const cleanup = holdPlaylistCleanup();
+  const removing = useSettings.getState().removePlaylist(xtreamPlaylist.id);
+  await cleanup.entered;
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        xtreamPlaylist.id,
+        "Replacement",
+        { ...xtreamPlaylist.source, username: "replacement" },
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+  expect(await useSettings.getState().reset()).toBe(false);
+
+  cleanup.finish();
+  expect(await removing).toBe(true);
+  expect(useSettings.getState().playlists).toEqual([]);
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        xtreamPlaylist.id,
+        "Deleted",
+        xtreamPlaylist.source,
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+});
+
+test("reset excludes source edits and deletion while its durable clear is pending", async () => {
+  localStorage.setItem(KEY, JSON.stringify({ playlists: [xtreamPlaylist] }));
+  const { useSettings } = await load();
+  let finish = () => {};
+  let started = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  personalDisk.clear.mockImplementationOnce(async () => {
+    started();
+    await pending;
+  });
+  const resetting = useSettings.getState().reset();
+  await entered;
+  expect(
+    await useSettings
+      .getState()
+      .updatePlaylist(
+        xtreamPlaylist.id,
+        "Replacement",
+        { ...xtreamPlaylist.source, username: "replacement" },
+        xtreamPlaylist.sourceVersion,
+      ),
+  ).toBe(false);
+  expect(await useSettings.getState().removePlaylist(xtreamPlaylist.id)).toBe(false);
+  expect(personalDisk.remove).not.toHaveBeenCalled();
+
+  finish();
+  expect(await resetting).toBe(true);
+  expect(useSettings.getState().playlists).toEqual([]);
+  useSettings.getState().addPlaylist("After reset", m3u("http://example.invalid/after.m3u"));
+  const added = useSettings.getState().playlists[0];
+  expect(
+    await useSettings.getState().updatePlaylist(added.id, "Renamed", added.source, 1),
+  ).toBe(true);
 });

@@ -13,6 +13,7 @@ import {
   type ProviderLineup,
 } from "../src/services/lineup";
 import type { Channel } from "../src/types";
+import { groupByCategory, parseM3U } from "../src/services/m3u";
 
 const channel = (id: string, name: string, number: number, group = "News"): Channel => ({
   id,
@@ -41,6 +42,80 @@ const provider = (): ProviderLineup => ({
 const personalised = (change: Partial<LineupPersonalisation>): LineupPersonalisation => ({
   ...emptyPersonalisation(),
   ...change,
+});
+
+test("M3U groups named after object properties retain their exact initial labels", () => {
+  const groups = ["constructor", "__proto__", "toString", "hasOwnProperty"];
+  const channels = parseM3U(
+    `#EXTM3U\n${groups
+      .map(
+        (group, index) =>
+          `#EXTINF:-1 tvg-id="c${index}" group-title="${group}",Channel ${index}\nhttp://example.invalid/${index}.m3u8`,
+      )
+      .join("\n")}`,
+  );
+  const catalogue: ProviderLineup = {
+    channels,
+    categories: groupByCategory(channels).map((category) => ({
+      ...category,
+      key: category.name,
+      kind: "live",
+    })),
+  };
+  const result = materialiseLineup(catalogue, emptyPersonalisation(), "en");
+
+  assert.deepEqual(
+    result.categories.map((category) => category.name),
+    groups,
+  );
+  assert.deepEqual(
+    result.managedCategories.map((category) => category.name),
+    groups,
+  );
+  assert.equal(
+    result.categories.every((category) => !category.hidden),
+    true,
+  );
+});
+
+test("prototype category keys remain enumerable through parsing and reconciliation", () => {
+  const groups = ["constructor", "__proto__", "toString"];
+  const channels = groups.map((group, index) => channel(`c${index}`, group, index + 1, group));
+  const catalogue: ProviderLineup = {
+    channels,
+    categories: channels.map((item) => ({
+      key: item.group,
+      name: item.group,
+      kind: "live",
+      channels: [item],
+    })),
+  };
+  const stored = JSON.parse(
+    JSON.stringify({
+      version: 1,
+      revision: 3,
+      personalisation: {
+        categories: Object.fromEntries(
+          groups.map((key) => [key, { name: `Mine ${key}`, hidden: true }]),
+        ),
+      },
+    }),
+  );
+  const parsed = parseStoredLineup(stored);
+  const reconciled = reconcilePersonalisation(parsed.personalisation, catalogue);
+  const serialized = JSON.stringify({
+    ...parsed,
+    personalisation: reconciled.personalisation,
+  });
+  const savedAgain = parseStoredLineup(JSON.parse(serialized));
+  const result = materialiseLineup(catalogue, savedAgain.personalisation, "en");
+
+  assert.deepEqual(Object.keys(savedAgain.personalisation.categories), groups);
+  assert.equal(Object.getPrototypeOf(savedAgain.personalisation.categories), Object.prototype);
+  assert.deepEqual(
+    result.categories.map((category) => [category.name, category.hidden]),
+    groups.map((key) => [`Mine ${key}`, true]),
+  );
 });
 
 test("managed VOD category counts preserve provider totals and distinguish unknown from zero", () => {

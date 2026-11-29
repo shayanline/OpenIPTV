@@ -267,6 +267,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
    */
   const seekSession = useRef<SeekSession | null>(null);
   const seekInFlight = useRef<SeekSession | null>(null);
+  const seekCompletion = useRef<(() => void) | null>(null);
+  const offscreen = useRef(document.hidden);
+  const reopenOnVisible = useRef<PlaybackTarget | null>(null);
+  const openingStartSeconds = useRef(0);
+  const preparingCompatibility = useRef(false);
   /** Choices belong to the current item and match tracks by normalized identity. */
   const chosenTracks = useRef<{
     audio: TrackSelection | null;
@@ -427,13 +432,21 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   const open = useCallback((request: PlayerOpenRequest) => {
     trackPlaybackReady.current = false;
+    openingStartSeconds.current = request.startSeconds;
     player.current?.play(request);
   }, []);
 
   const diagnose = useCallback(async (session: RecoverySession) => {
+    if (!compatRef.current || offscreen.current) return null;
     const prepared = await prepare(session.originalUrl, session.target.playlistId, true);
-    if (!prepared?.repaired) return null;
-    return { ...session.request, url: prepared.url, browserRepair: prepared.browser };
+    if (!compatRef.current || offscreen.current || !prepared?.repaired) return null;
+    return {
+      ...session.request,
+      url: prepared.url,
+      browserRepair: prepared.browser,
+      bufferSeconds: prepared.bufferSeconds,
+      segmentSeconds: prepared.segmentSeconds,
+    };
   }, []);
 
   const fallback = useCallback((session: RecoverySession) => {
@@ -594,6 +607,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           pendingDelta.current = 0;
           seekSession.current = null;
           seekInFlight.current = null;
+          seekCompletion.current = null;
+          reopenOnVisible.current = null;
           setSeeking(false);
           player.current?.stop();
           stopRepair();
@@ -648,6 +663,14 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       chosenTracks.current = playbackTrackChoices(target);
       tuneToken.current += 1;
       const token = tuneToken.current;
+      preparingCompatibility.current = false;
+      seekCompletion.current = null;
+      if (offscreen.current) {
+        openingStartSeconds.current = target.resumeAt ?? 0;
+        reopenOnVisible.current = target;
+        return;
+      }
+      reopenOnVisible.current = null;
       eventToken.current = token;
       window.clearTimeout(quickSeekTimer.current);
       setQuickSeek(null);
@@ -668,13 +691,18 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
       const begin = (request: PlayerOpenRequest) => {
         if (tuneToken.current !== token || holdingPreparation.current) return;
+        preparingCompatibility.current = false;
+        if (offscreen.current) {
+          reopenOnVisible.current = target;
+          return;
+        }
         coordinator.current.select({
           key: keyOf(target),
           target,
           originalUrl: target.url,
           request,
           segmentSeconds: request.segmentSeconds,
-          compatibility: compatRef.current,
+          compatibility: target.mode === "live" && compatRef.current,
           continuousReconnect: continuousRef.current,
         });
         coordinator.current.paused(!playingIntent.current);
@@ -735,6 +763,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         }
       };
       if (preparing && "then" in preparing) {
+        preparingCompatibility.current = true;
         coordinator.current.stop();
         // Stop the old picture only while a network preflight is pending.
         player.current?.stop(false);
@@ -745,6 +774,17 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     },
     [open, publish],
   );
+
+  const previousCompatibility = useRef(compatibility);
+  useLayoutEffect(() => {
+    if (previousCompatibility.current === compatibility) return;
+    previousCompatibility.current = compatibility;
+    const rebuild = coordinator.current.setCompatibility(compatibility);
+    if (compatibility) return;
+    stopRepair();
+    const target = currentRef.current;
+    if (target?.mode === "live" && (rebuild || preparingCompatibility.current)) tuneTo(target);
+  }, [compatibility, tuneTo]);
 
   const start = useCallback(
     (item: TuneItem, opts?: { restart?: boolean }) => {
@@ -806,6 +846,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     pendingDelta.current = 0;
     seekSession.current = null;
     seekInFlight.current = null;
+    seekCompletion.current = null;
+    reopenOnVisible.current = null;
+    preparingCompatibility.current = false;
     setSeeking(false);
     window.clearTimeout(zapTimer.current);
     cancelAnimationFrame(zapFrame.current);
@@ -889,7 +932,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       playingIntent.current = play;
       coordinator.current.paused(!play);
       // Loading and serialized seeks finish before the latest choice reaches the engine.
-      if (isLoading(phase) || seekSession.current || seekInFlight.current) {
+      if (
+        offscreen.current ||
+        isLoading(phase) ||
+        seekSession.current ||
+        seekInFlight.current
+      ) {
         publish();
         return true;
       }
@@ -943,6 +991,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       const target = currentRef.current;
       const engine = player.current;
       if (!target || !engine) return;
+      if (offscreen.current) {
+        seekSession.current ??= session;
+        return;
+      }
       const range = parts.current.seekRange;
       if (!range) {
         /*
@@ -981,9 +1033,14 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       const token = tuneToken.current;
       coordinator.current.seeking(true);
       publish();
-      void engine.seekTo(clamped).then((moved) => {
+      const complete = (moved: boolean) => {
         if (tuneToken.current !== token || currentRef.current !== target) return;
         if (seekInFlight.current !== session) return;
+        if (offscreen.current) {
+          seekCompletion.current = () => complete(moved);
+          return;
+        }
+        seekCompletion.current = null;
         seekInFlight.current = null;
         /*
          * A newer request that arrived while the engine was moving wins. It is already the
@@ -1032,7 +1089,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           parts.current.phase = "paused";
         }
         publish();
-      });
+      };
+      void engine.seekTo(clamped).then(complete);
     },
     [publish, refreshClock, tuneTo],
   );
@@ -1051,7 +1109,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     const pending = seekSession.current;
     if (!pending) return;
     pending.ready = true;
-    if (!seekInFlight.current) {
+    if (!offscreen.current && !seekInFlight.current) {
       seekSession.current = null;
       commitSeek(pending);
     }
@@ -1081,10 +1139,13 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         setQuickSeek({ deltaSeconds: pendingDelta.current, targetSeconds: next });
       }
       window.clearTimeout(quickSeekTimer.current);
-      quickSeekTimer.current = window.setTimeout(
-        flushSeek,
-        waitForRelease ? SEEK_HOLD_FALLBACK_MS : SEEK_SETTLE_MS,
-      );
+      if (offscreen.current) session.ready = true;
+      else {
+        quickSeekTimer.current = window.setTimeout(
+          flushSeek,
+          waitForRelease ? SEEK_HOLD_FALLBACK_MS : SEEK_SETTLE_MS,
+        );
+      }
       publish();
     },
     [flushSeek, publish],
@@ -1118,6 +1179,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const settleSeek = useCallback(() => {
     if (!seekSession.current || seekSession.current.ready) return;
     window.clearTimeout(quickSeekTimer.current);
+    if (offscreen.current) {
+      seekSession.current.ready = true;
+      return;
+    }
     quickSeekTimer.current = window.setTimeout(flushSeek, SEEK_SETTLE_MS);
   }, [flushSeek]);
 
@@ -1217,7 +1282,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     if (!targetId) return;
     const live = targetMode === "live";
     const tick = () => {
-      if (live && document.hidden) return;
+      if (document.hidden) return;
       refreshClock();
     };
     refreshClock();
@@ -1233,14 +1298,48 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   /* Hiding the page suspends whatever is playing; returning coordinates one restore. */
   useEffect(() => {
     const onVisibility = () => {
+      if (document.hidden === offscreen.current) return;
       if (document.hidden) {
+        offscreen.current = true;
+        window.clearTimeout(quickSeekTimer.current);
+        if (seekSession.current) seekSession.current.ready = true;
         flushPlaybackTrackChoices();
         coordinator.current.hidden();
-      } else coordinator.current.visible();
+        const target = currentRef.current;
+        if (target && !seenPicture.current) {
+          // A preparing decoder cannot be suspended until READY. Cancel it now so its
+          // completion cannot start a first picture or a native resume seek off screen.
+          reopenOnVisible.current = target;
+          tuneToken.current += 1;
+          preparingCompatibility.current = false;
+          seekCompletion.current = null;
+          player.current.stop();
+          idleRepair();
+        }
+      } else {
+        offscreen.current = false;
+        const target = reopenOnVisible.current;
+        reopenOnVisible.current = null;
+        if (target && currentRef.current === target && !holdingPreparation.current) {
+          const restored =
+            target.mode === "finite"
+              ? { ...target, resumeAt: openingStartSeconds.current }
+              : target;
+          currentRef.current = restored;
+          coordinator.current.stop();
+          tuneTo(restored);
+        } else {
+          coordinator.current.visible();
+          const complete = seekCompletion.current;
+          seekCompletion.current = null;
+          complete?.();
+          if (!seekInFlight.current) flushSeek();
+        }
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
+  }, [flushSeek, tuneTo]);
 
   useEffect(
     () => () => {
@@ -1257,6 +1356,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       currentRef.current = null;
       seekSession.current = null;
       seekInFlight.current = null;
+      seekCompletion.current = null;
+      reopenOnVisible.current = null;
       quickSeekTarget.current = null;
       pendingDelta.current = 0;
       window.clearTimeout(zapTimer.current);

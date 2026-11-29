@@ -419,12 +419,24 @@ export function Playlists({
       phase = "persistence";
       setOperation("saving");
       if (editing?.id) {
-        const updated = await s.updatePlaylist(editing.id, label, playlistSource);
+        const updated = await s.updatePlaylist(
+          editing.id,
+          label,
+          playlistSource,
+          editing.sourceVersion,
+        );
         if (operationRef.current.token !== token) return;
         if (!updated) {
           operationRef.current.busy = false;
           setOperation("failure");
-          onError(operationMessage(label, t("lineup.persistenceFailed")));
+          const current = useSettings
+            .getState()
+            .playlists.find((item) => item.id === editing.id);
+          const key =
+            !current || current.sourceVersion !== editing.sourceVersion
+              ? "remote.changeFailed"
+              : "lineup.persistenceFailed";
+          onError(operationMessage(label, t(key)));
           return;
         }
         if (replacesSourceAccount(editing.source, playlistSource)) {

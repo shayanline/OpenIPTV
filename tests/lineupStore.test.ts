@@ -9,6 +9,7 @@ import {
 } from "../src/services/lineup";
 import type { Playlist } from "../src/stores/settings";
 import type { LineupQuery, LineupState } from "../src/stores/lineup";
+import { groupByCategory, parseM3U } from "../src/services/m3u";
 
 const disk = vi.hoisted(() => ({
   read: vi.fn<() => Promise<unknown | null>>(),
@@ -142,6 +143,156 @@ test("adoption validates partial saved migrations and publishes one effective sn
   assert.equal(store.useLineup.getState().revision, 4);
   assert.equal(store.useLineup.getState().channels[0].name, "Mine");
   assert.equal(store.useLineup.getState().orderMode, "provider");
+});
+
+test("M3U prototype groups support durable names, visibility and custom item order", async () => {
+  const channels = parseM3U(`#EXTM3U
+#EXTINF:-1 tvg-id="a" group-title="constructor",Alpha
+http://example.invalid/a.m3u8
+#EXTINF:-1 tvg-id="b" group-title="constructor",Beta
+http://example.invalid/b.m3u8
+#EXTINF:-1 tvg-id="c" group-title="__proto__",Gamma
+http://example.invalid/c.m3u8
+#EXTINF:-1 tvg-id="d" group-title="__proto__",Delta
+http://example.invalid/d.m3u8`);
+  const provider: ProviderLineup = {
+    channels,
+    categories: groupByCategory(channels).map((category) => ({
+      ...category,
+      key: category.name,
+      kind: "live",
+    })),
+  };
+  const store = await import("../src/stores/lineup");
+  disk.read.mockResolvedValueOnce(null);
+  const controller = store.createLineupController();
+  await controller.adoptCatalogue(playlist, provider, controller.prepareLineup(playlist));
+  const groups = ["constructor", "__proto__"];
+  assert.deepEqual(
+    controller.store.getState().categories.map((category) => category.name),
+    groups,
+  );
+  for (const key of groups) {
+    assert.equal(controller.store.getState().itemOrderModes[key], undefined);
+    const page = controller.queryLineup({
+      playlistId: playlist.id,
+      revision: controller.store.getState().revision,
+      scope: "channels",
+      categoryKey: key,
+    });
+    assert.equal(page.ok && page.page.orderMode, "provider");
+    const rename = controller.applyLineupMutation(controller.store.getState().revision, {
+      type: "category.rename",
+      categoryKey: key,
+      name: `Mine ${key}`,
+    });
+    const hide = controller.applyLineupMutation(controller.store.getState().revision, {
+      type: "category.visibility",
+      categoryKey: key,
+      hidden: true,
+    });
+    const members = provider.categories.find((category) => category.key === key)!.channels;
+    const move = controller.applyLineupMutation(controller.store.getState().revision, {
+      type: "channel.place",
+      categoryKey: key,
+      placement: {
+        itemId: channelRef(members[1]).id,
+        beforeId: channelRef(members[0]).id,
+      },
+    });
+    await controller.flushWrites();
+    assert.equal((await rename).ok, true);
+    assert.equal((await hide).ok, true);
+    assert.equal((await move).ok, true);
+  }
+  const saved = JSON.parse(JSON.stringify(disk.write.mock.calls.at(-1)?.[1]));
+  assert.deepEqual(Object.keys(saved.personalisation.categories), groups);
+  await controller.dispose(false);
+
+  disk.read.mockResolvedValueOnce(saved);
+  const restored = store.createLineupController();
+  await restored.adoptCatalogue(playlist, provider, restored.prepareLineup(playlist));
+  for (const key of groups) {
+    const category = restored.store.getState().categories.find((item) => item.key === key)!;
+    assert.equal(category.name, `Mine ${key}`);
+    assert.equal(category.hidden, true);
+    assert.equal(restored.store.getState().itemOrderModes[key], "custom");
+    assert.deepEqual(
+      category.channels.map((item) => item.id),
+      provider.categories
+        .find((item) => item.key === key)!
+        .channels.map((item) => item.id)
+        .reverse(),
+    );
+    const rename = restored.applyLineupMutation(restored.store.getState().revision, {
+      type: "category.rename",
+      categoryKey: key,
+      name: null,
+    });
+    const show = restored.applyLineupMutation(restored.store.getState().revision, {
+      type: "category.visibility",
+      categoryKey: key,
+      hidden: false,
+    });
+    const resetOrder = restored.applyLineupMutation(restored.store.getState().revision, {
+      type: "item-order.reset",
+      categoryKey: key,
+    });
+    await restored.flushWrites();
+    assert.equal((await rename).ok, true);
+    assert.equal((await show).ok, true);
+    assert.equal((await resetOrder).ok, true);
+    const reset = restored.store.getState().categories.find((item) => item.key === key)!;
+    assert.equal(reset.name, key);
+    assert.equal(reset.hidden, false);
+    assert.equal(restored.store.getState().itemOrderModes[key], "provider");
+  }
+  await restored.dispose(false);
+});
+
+test("legacy hidden M3U prototype groups migrate into durable category overrides", async () => {
+  const channels = parseM3U(`#EXTM3U
+#EXTINF:-1 tvg-id="a" group-title="constructor",Alpha
+http://example.invalid/a.m3u8
+#EXTINF:-1 tvg-id="b" group-title="__proto__",Beta
+http://example.invalid/b.m3u8`);
+  const provider: ProviderLineup = {
+    channels,
+    categories: groupByCategory(channels).map((category) => ({
+      ...category,
+      key: category.name,
+      kind: "live",
+    })),
+  };
+  const { createLineupController } = await import("../src/stores/lineup");
+  disk.read.mockResolvedValueOnce(null);
+  const controller = createLineupController();
+  const legacy = { ...playlist, hiddenCategories: ["constructor", "__proto__"] };
+  await controller.adoptCatalogue(legacy, provider, controller.prepareLineup(legacy));
+  await controller.flushWrites();
+  assert.equal(
+    controller.store.getState().categories.every((category) => category.hidden),
+    true,
+  );
+  const saved = JSON.parse(JSON.stringify(disk.write.mock.calls.at(-1)?.[1]));
+  assert.deepEqual(saved.personalisation.categories, {
+    constructor: { hidden: true },
+    ["__proto__"]: { hidden: true },
+  });
+  await controller.dispose(false);
+});
+
+test("inherited object properties cannot create an unavailable category", async () => {
+  const store = await loaded();
+  assert.deepEqual(
+    await store.applyLineupMutation(0, {
+      type: "category.rename",
+      categoryKey: "constructor",
+      name: "Invented",
+    }),
+    { ok: false, reason: "unavailable", revision: 0 },
+  );
+  assert.equal(disk.write.mock.calls.length, 0);
 });
 
 test("stale revisions and invalid mutations leave state unchanged", async () => {
@@ -1480,7 +1631,7 @@ test("playlist reset clears every customisation family in one durable write", as
     movie: "provider",
     series: "provider",
   });
-  assert.deepEqual(after.itemOrderModes, {});
+  assert.deepEqual(after.itemOrderModes, Object.create(null));
   assert.deepEqual(
     after.categories
       .filter((category) => category.kind === "live" && !category.personal)

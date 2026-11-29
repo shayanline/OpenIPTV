@@ -98,11 +98,12 @@ const fresh = (key: string) => Date.now() - (Number(read(stampKey(key))) || 0) <
 
 async function cachedItems<T>(key: string): Promise<T | null> {
   const value = await readDisk(key);
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" && !(value instanceof Blob)) return null;
   return new Promise((resolve) => {
-    whenIdle(() => {
+    whenIdle(async () => {
       try {
-        resolve(JSON.parse(value) as T);
+        const json = typeof value === "string" ? value : await new Response(value).text();
+        resolve(JSON.parse(json) as T);
       } catch {
         resolve(null);
       }
@@ -250,6 +251,7 @@ function createViewLibrary(
   const staleKeys = new Set<string>();
   const forcedKeys = new Set<string>();
   const loadedCategoryCounts = new Map<string, number>();
+  const completedObservations = new Map<string, () => boolean>();
   let session: XtreamSession | null = null;
   let sessionRequest: Promise<XtreamSession> | null = null;
   let sessionController: AbortController | null = null;
@@ -274,12 +276,24 @@ function createViewLibrary(
    */
   const sharedCount = (kind: LibraryKind, key: string, declared: number | undefined) => {
     const learned = loadedCategoryCounts.get(key);
-    if (learned !== undefined) return learned;
+    if (learned !== undefined && completedObservations.get(key)?.() !== false) return learned;
     const shared = useLibrary.getState();
     if (shared.playlistId === playlist.id && shared.sourceVersion === playlist.sourceVersion) {
       return shared.categoryCountFor(kind, key, declared);
     }
     return categoryWasEmpty(playlist, key) ? 0 : declared;
+  };
+
+  const residentItemsFor = (kind: LibraryKind, categoryKey: string) => {
+    const shared = useLibrary.getState();
+    if (shared.playlistId !== playlist.id || shared.sourceVersion !== playlist.sourceVersion)
+      return undefined;
+    const frame = shared.categoryItems[categoryKey];
+    if (frame?.state === "loaded" || frame?.state === "empty") return frame.items;
+    const index = shared.searchItems[kind];
+    return index.state === "loaded" || index.state === "empty"
+      ? (shared.searchItemsByCategory[kind][categoryKey] ?? [])
+      : undefined;
   };
 
   const sessionCurrent = (requestController: AbortController) =>
@@ -352,6 +366,10 @@ function createViewLibrary(
       pruneKind(request.kind, request.categoryKey);
       const count = items.filter((item) => item.categoryKey === request.categoryKey).length;
       loadedCategoryCounts.set(request.categoryKey, count);
+      completedObservations.set(
+        request.categoryKey,
+        categoryCacheObservation(playlist, request.categoryKey),
+      );
       const categories = get().categories[request.kind];
       set({
         categories: {
@@ -380,6 +398,8 @@ function createViewLibrary(
       const forced =
         forcedKeys.delete(categoryKey) ||
         force ||
+        ((current?.state === "loaded" || current?.state === "empty") &&
+          completedObservations.get(categoryKey)?.() === false) ||
         (!current && categoryWasEmpty(playlist, categoryKey));
       /*
        * A loading frame only joins the request that owns it: the kind's live request must
@@ -425,21 +445,7 @@ function createViewLibrary(
             },
           });
         }
-        const residentItems = (): LibraryItem[] | undefined => {
-          const shared = useLibrary.getState();
-          if (
-            shared.playlistId !== playlist.id ||
-            shared.sourceVersion !== playlist.sourceVersion
-          )
-            return undefined;
-          const index = shared.searchItems[kind];
-          if (index.state === "loaded" || index.state === "empty")
-            return shared.searchItemsByCategory[kind][categoryKey] ?? [];
-          const frame = shared.categoryItems[categoryKey];
-          return frame?.state === "loaded" || frame?.state === "empty"
-            ? frame.items
-            : undefined;
-        };
+        const residentItems = () => residentItemsFor(kind, categoryKey);
         let retriedSuperseded = false;
         const refresh = async (): Promise<void> => {
           const observation = observeCategory(playlist, categoryKey);
@@ -479,6 +485,14 @@ function createViewLibrary(
             if (stored) write(stampKey(key), String(categoryCacheTimestamp(playlist)));
           } catch (error) {
             if (requestCurrent(request)) {
+              if (!observation.isCurrent()) {
+                const resident = residentItems();
+                if (resident) {
+                  commitItems(request, resident);
+                  staleKeys.delete(categoryKey);
+                  return;
+                }
+              }
               set({
                 categoryItems: {
                   ...get().categoryItems,
@@ -591,6 +605,7 @@ function createViewLibrary(
     staleKeys.clear();
     forcedKeys.clear();
     loadedCategoryCounts.clear();
+    completedObservations.clear();
   };
 
   let unsubscribeSource = () => {};
@@ -662,6 +677,20 @@ function createViewLibrary(
     const provider = controller.store.getState().provider;
     const state = useViewLibrary.getState();
     let changed = false;
+    let categoryItems = state.categoryItems;
+    for (const [key, frame] of Object.entries(state.categoryItems)) {
+      if (frame.state !== "loaded" && frame.state !== "empty") continue;
+      if (completedObservations.get(key)?.() !== false) continue;
+      const kind: LibraryKind = key.startsWith("movie:") ? "movie" : "series";
+      const items = residentItemsFor(kind, key);
+      if (!items) continue;
+      if (categoryItems === state.categoryItems) categoryItems = { ...categoryItems };
+      categoryItems[key] = { state: items.length ? "loaded" : "empty", items };
+      loadedCategoryCounts.set(key, items.filter((item) => item.categoryKey === key).length);
+      completedObservations.set(key, categoryCacheObservation(playlist, key));
+      staleKeys.delete(key);
+      changed = true;
+    }
     const categories = { ...state.categories };
     for (const kind of LIBRARY_KINDS) {
       const frame = categories[kind];
@@ -687,7 +716,7 @@ function createViewLibrary(
         changed = true;
       }
     }
-    if (changed) useViewLibrary.setState({ categories });
+    if (changed) useViewLibrary.setState({ categories, categoryItems });
   });
 
   return {

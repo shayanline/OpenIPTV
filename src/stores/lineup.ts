@@ -13,6 +13,7 @@ import { recordFromEntries } from "../services/record";
 import {
   MAX_PERSONAL_CATEGORIES,
   applyPlacements,
+  categoryOverrideFor,
   channelRef,
   emptyPersonalisation,
   materialiseLineup,
@@ -20,6 +21,7 @@ import {
   parseStoredLineup,
   personalCategoryKey,
   reconcilePersonalisation,
+  setCategoryOverride,
   type ChannelRef,
   type LineupMaterialisation,
   type LineupOrderMode,
@@ -413,7 +415,7 @@ export function createLineupController(options?: {
     durableRevision: 0,
     orderMode: "provider",
     categoryOrderModes: { live: "provider", movie: "provider", series: "provider" },
-    itemOrderModes: {},
+    itemOrderModes: Object.create(null) as Record<string, LineupOrderMode>,
     saving: false,
     saveError: "",
     provider: EMPTY_PROVIDER,
@@ -681,15 +683,19 @@ export function createLineupController(options?: {
       durableRevision,
       orderMode:
         personalisation.orderMode ??
-        personalisation.categories[
-          catalogue.categories.find((category) => category.kind === "live")?.key ?? ""
-        ]?.itemOrderMode ??
+        categoryOverrideFor(
+          personalisation.categories,
+          catalogue.categories.find((category) => category.kind === "live")?.key ?? "",
+        )?.itemOrderMode ??
         personalisation.categoryOrderModes.live ??
         "provider",
       categoryOrderModes: { ...personalisation.categoryOrderModes },
-      itemOrderModes: recordFromEntries(
-        Object.entries(personalisation.categories).map(
-          ([key, value]) => [key, value.itemOrderMode ?? "provider"] as const,
+      itemOrderModes: Object.assign(
+        Object.create(null) as Record<string, LineupOrderMode>,
+        recordFromEntries(
+          Object.entries(personalisation.categories).map(
+            ([key, value]) => [key, value.itemOrderMode ?? "provider"] as const,
+          ),
         ),
       ),
       saving,
@@ -909,8 +915,9 @@ export function createLineupController(options?: {
           if (matches.length === 1) key = matches[0].key;
         }
         const target = key || saved;
-        if (!migrated.categories[target]?.hidden) {
-          migrated.categories[target] = { ...migrated.categories[target], hidden: true };
+        const override = categoryOverrideFor(migrated.categories, target);
+        if (!override?.hidden) {
+          setCategoryOverride(migrated.categories, target, { ...override, hidden: true });
           hiddenMigration = true;
         }
       }
@@ -1007,7 +1014,7 @@ export function createLineupController(options?: {
       personalisation.personalCategories.some(
         (category) => personalCategoryKey(category.id) === key,
       ) ||
-      Boolean(personalisation.categories[key])
+      Boolean(categoryOverrideFor(personalisation.categories, key))
     );
   }
 
@@ -1061,7 +1068,7 @@ export function createLineupController(options?: {
   ): boolean {
     return isDefaultPlacementOrder(
       providerOrder,
-      personalisation.categories[categoryKey]?.itemOrder ?? [],
+      categoryOverrideFor(personalisation.categories, categoryKey)?.itemOrder ?? [],
     );
   }
 
@@ -1074,7 +1081,7 @@ export function createLineupController(options?: {
     providerOrder: readonly string[],
     placement: OrderPlacement,
   ) {
-    const current = { ...personalisation.categories[categoryKey] };
+    const current = { ...categoryOverrideFor(personalisation.categories, categoryKey) };
     const placements = replacePlacement(current.itemOrder ?? [], placement);
     if (isDefaultPlacementOrder(providerOrder, placements)) {
       delete current.itemOrder;
@@ -1082,7 +1089,7 @@ export function createLineupController(options?: {
       current.itemOrder = placements;
     }
     current.itemOrderMode = "custom";
-    personalisation.categories[categoryKey] = current;
+    setCategoryOverride(personalisation.categories, categoryKey, current);
     clearEmptyCategory(categoryKey);
   }
 
@@ -1092,7 +1099,7 @@ export function createLineupController(options?: {
     idOf: (item: T) => string,
     nameOf: (item: T) => string,
   ): T[] {
-    const override = personalisation.categories[categoryKey];
+    const override = categoryOverrideFor(personalisation.categories, categoryKey);
     return orderedItems(
       items,
       override?.itemOrderMode ?? "provider",
@@ -1111,7 +1118,7 @@ export function createLineupController(options?: {
   }
 
   function clearEmptyCategory(key: string) {
-    const override = personalisation.categories[key];
+    const override = categoryOverrideFor(personalisation.categories, key);
     if (override && Object.keys(override).length === 0) delete personalisation.categories[key];
   }
 
@@ -1149,11 +1156,13 @@ export function createLineupController(options?: {
       affectedIds.push(`categoryOrderMode:${mutation.section}`);
     } else if (mutation.type === "item-order.reset") {
       if (!hasCategory(mutation.categoryKey)) return invalid(state.revision, "unavailable");
-      const current = { ...personalisation.categories[mutation.categoryKey] };
+      const current = {
+        ...categoryOverrideFor(personalisation.categories, mutation.categoryKey),
+      };
       delete current.itemOrder;
       delete current.channelOrder;
       current.itemOrderMode = "provider";
-      personalisation.categories[mutation.categoryKey] = current;
+      setCategoryOverride(personalisation.categories, mutation.categoryKey, current);
       affectedIds.push(mutation.categoryKey);
     } else if (
       mutation.type === "order.mode" ||
@@ -1168,18 +1177,18 @@ export function createLineupController(options?: {
         affectedIds.push(`categoryOrderMode:${mutation.section}`);
       } else if (mutation.type === "item-order.mode") {
         if (!hasCategory(mutation.categoryKey)) return invalid(state.revision, "unavailable");
-        personalisation.categories[mutation.categoryKey] = {
-          ...personalisation.categories[mutation.categoryKey],
+        setCategoryOverride(personalisation.categories, mutation.categoryKey, {
+          ...categoryOverrideFor(personalisation.categories, mutation.categoryKey),
           itemOrderMode: mutation.mode,
-        };
+        });
         affectedIds.push(mutation.categoryKey);
       } else {
         personalisation.orderMode = mutation.mode;
         for (const category of catalogue.categories.filter((item) => item.kind === "live")) {
-          personalisation.categories[category.key] = {
-            ...personalisation.categories[category.key],
+          setCategoryOverride(personalisation.categories, category.key, {
+            ...categoryOverrideFor(personalisation.categories, category.key),
             itemOrderMode: mutation.mode,
-          };
+          });
         }
         affectedIds.push("orderMode");
       }
@@ -1226,7 +1235,9 @@ export function createLineupController(options?: {
       if (mutation.categoryKey === "favourites" || !hasCategory(mutation.categoryKey)) {
         return invalid(state.revision, "unavailable");
       }
-      const current = { ...personalisation.categories[mutation.categoryKey] };
+      const current = {
+        ...categoryOverrideFor(personalisation.categories, mutation.categoryKey),
+      };
       if (mutation.type === "category.rename") {
         if (mutation.name !== null && !mutation.name.trim())
           return invalid(state.revision, "invalid");
@@ -1234,7 +1245,7 @@ export function createLineupController(options?: {
         else current.name = mutation.name.trim();
       } else if (mutation.hidden) current.hidden = true;
       else delete current.hidden;
-      personalisation.categories[mutation.categoryKey] = current;
+      setCategoryOverride(personalisation.categories, mutation.categoryKey, current);
       clearEmptyCategory(mutation.categoryKey);
       affectedIds.push(mutation.categoryKey);
     } else if (mutation.type === "categories.visibility") {
@@ -1245,10 +1256,10 @@ export function createLineupController(options?: {
         return invalid(state.revision, "unavailable");
       }
       for (const key of mutation.categoryKeys) {
-        const current = { ...personalisation.categories[key] };
+        const current = { ...categoryOverrideFor(personalisation.categories, key) };
         if (mutation.hidden) current.hidden = true;
         else delete current.hidden;
-        personalisation.categories[key] = current;
+        setCategoryOverride(personalisation.categories, key, current);
         clearEmptyCategory(key);
         affectedIds.push(key);
       }
