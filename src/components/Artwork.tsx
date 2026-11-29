@@ -9,12 +9,14 @@ import {
 } from "react";
 import {
   artworkOf,
+  artworkLifecycle,
   claimArtwork,
   loadArtwork,
   loadArtworkPalette,
   peekArtworkPalette,
   releaseArtwork,
   subscribeArtwork,
+  subscribeArtworkLifecycle,
   paletteCss,
   type ArtworkKind,
 } from "../services/artwork";
@@ -74,6 +76,7 @@ export const Artwork = memo(function Artwork({
   );
   const getSnapshot = useCallback(() => (request ? artworkOf(request) : null), [request]);
   const entry = useSyncExternalStore(subscribe, getSnapshot);
+  const lifecycle = useSyncExternalStore(subscribeArtworkLifecycle, artworkLifecycle);
 
   const observe = useCallback(
     (element: HTMLCanvasElement | HTMLSpanElement | null) => {
@@ -91,13 +94,13 @@ export const Artwork = memo(function Artwork({
   );
 
   useEffect(() => {
-    if (!request || !fetchable || !inView) return;
+    if (!request || !fetchable || !inView || lifecycle < 0) return;
     claimArtwork(request);
     void loadArtwork(request);
     return () => {
       releaseArtwork(request);
     };
-  }, [request, fetchable, inView]);
+  }, [request, fetchable, inView, lifecycle]);
 
   useEffect(() => {
     if (!entry || !onPalette) return;

@@ -165,6 +165,8 @@ export class PlaybackRecoveryCoordinator {
   private warmTried = false;
   /** The request the next reopen uses, rewritten by diagnosis or fallback. */
   private currentRequest: PlayerOpenRequest | null = null;
+  private usingRepair = false;
+  private diagnosisToken: number | null = null;
   /** Corrective steps already spent, keyed by the original target identity. */
   private compatibilityTried = new Set<string>();
   private fallbackTried = new Set<string>();
@@ -336,6 +338,7 @@ export class PlaybackRecoveryCoordinator {
         // Keep the target identity, but repair and retry the newly selected upstream.
         this.session = { ...session, originalUrl: request.url, request };
         this.currentRequest = request;
+        this.usingRepair = false;
         this.stage = "stream-fallback";
         this.statusVisible = true;
         this.emit();
@@ -354,12 +357,19 @@ export class PlaybackRecoveryCoordinator {
       this.stage = "compatibility";
       this.statusVisible = true;
       this.emit();
-      const diagnosed = await this.actions.diagnose(session);
+      let diagnosed: PlayerOpenRequest | null;
+      this.diagnosisToken = token;
+      try {
+        diagnosed = await this.actions.diagnose(session);
+      } finally {
+        if (this.diagnosisToken === token) this.diagnosisToken = null;
+      }
       // A stale diagnosis belongs to a target nobody is watching. Opening it would be a
       // provider connection for the abandoned channel, so it goes nowhere.
       if (token !== this.token || !this.session || this.offscreen || this.disposed) return;
       if (diagnosed) {
         this.currentRequest = diagnosed;
+        this.usingRepair = true;
         this.stage = "reopen";
         this.emit();
         this.reopen(diagnosed);
@@ -377,6 +387,7 @@ export class PlaybackRecoveryCoordinator {
         this.statusVisible = true;
         this.emit();
         this.currentRequest = request;
+        this.usingRepair = false;
         this.stage = "reopen";
         this.emit();
         this.reopen(request);
@@ -394,9 +405,12 @@ export class PlaybackRecoveryCoordinator {
     const opened = this.actions.reopen(request);
     if (token !== this.token || !this.session) return;
     this.currentRequest = opened;
+    this.session.segmentSeconds = opened.segmentSeconds;
     this.session.request = {
       ...this.session.request,
       startSeconds: opened.startSeconds,
+      bufferSeconds: opened.bufferSeconds,
+      segmentSeconds: opened.segmentSeconds,
     };
   }
 
@@ -471,10 +485,25 @@ export class PlaybackRecoveryCoordinator {
     this.seekingActive = false;
     this.pausedActive = false;
     this.currentRequest = session.request;
+    this.usingRepair =
+      session.request.browserRepair || session.request.url !== session.originalUrl;
     this.streamFallbackTried = false;
     this.armStartup();
     if (!hasPlayed) this.armStatusDelay();
     this.emit();
+  }
+
+  /** Return true when opting out requires a new upstream request rather than a restore. */
+  setCompatibility(enabled: boolean): boolean {
+    const session = this.session;
+    if (!session || session.request.mode !== "live") return false;
+    session.compatibility = enabled;
+    if (enabled) return false;
+    const diagnosing = this.diagnosisToken === this.token;
+    this.token += 1;
+    if (!this.usingRepair && !diagnosing && this.stage !== "compatibility") return false;
+    this.clearAll();
+    return true;
   }
 
   /**
@@ -541,6 +570,7 @@ export class PlaybackRecoveryCoordinator {
    */
   fault(code: string, warmKind: "network" | "media" | null, cause: RecoveryCause): void {
     if (!this.session || this.disposed) return;
+    this.token += 1;
     this.clearAll();
     this.faultCode = code;
     this.cause = cause;
@@ -648,6 +678,8 @@ export class PlaybackRecoveryCoordinator {
     this.seekingActive = false;
     this.pausedActive = false;
     this.currentRequest = null;
+    this.usingRepair = false;
+    this.diagnosisToken = null;
     if (notify) this.emit();
   }
 

@@ -39,6 +39,7 @@ const repairMock = vi.hoisted(() => ({
   idleRepair: vi.fn(),
   prepare: vi.fn(),
   revalidate: vi.fn(),
+  stopRepair: vi.fn(),
 }));
 
 vi.mock("../src/services/player", () => ({
@@ -98,7 +99,7 @@ vi.mock("../src/services/repair", () => ({
   rememberNeedsRepair: vi.fn(),
   revalidate: repairMock.revalidate,
   resumeRepair: vi.fn(),
-  stopRepair: vi.fn(),
+  stopRepair: repairMock.stopRepair,
 }));
 
 import { httpFallback, usePlaybackController } from "../src/hooks/usePlaybackController";
@@ -166,6 +167,16 @@ function mount(compatibility = false, continuousReconnect = false) {
   };
 }
 
+function mockPageVisibility() {
+  const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  return (hidden: boolean) => {
+    act(() => {
+      visibility.mockReturnValue(hidden);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  };
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   clearPlaybackTrackChoices();
@@ -174,10 +185,12 @@ beforeEach(() => {
   repairMock.idleRepair.mockReset();
   repairMock.prepare.mockReset().mockResolvedValue(null);
   repairMock.revalidate.mockReset().mockResolvedValue(false);
+  repairMock.stopRepair.mockReset();
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -1162,6 +1175,182 @@ test("a fault compatibility mode can explain reopens through the repaired addres
   );
 });
 
+test("recovery applies diagnosed buffer measurements to the reopen and its deadline", async () => {
+  playerMock.tizen = true;
+  repairMock.prepare.mockReturnValueOnce(null).mockResolvedValueOnce({
+    ...cachedPreparation,
+    url: "http://127.0.0.1:8123/live.m3u8",
+    repaired: true,
+    bufferSeconds: 31,
+    segmentSeconds: 30,
+  });
+  const { result } = mount(true);
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenLastCalledWith(
+    expect.objectContaining({ bufferSeconds: 6, segmentSeconds: 3 }),
+  );
+  await act(async () => {
+    engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+  });
+  expect(engine.play).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      url: "http://127.0.0.1:8123/live.m3u8",
+      bufferSeconds: 31,
+      segmentSeconds: 30,
+    }),
+  );
+  act(() => engine.emit({ type: "playing" }));
+  act(() => engine.emit({ type: "buffering-start" }));
+  await act(async () => vi.advanceTimersByTimeAsync(44_999));
+  expect(result.current.recovery.stage).toBe("buffering");
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(result.current.recovery).toMatchObject({
+    stage: "waiting",
+    cause: "reported-buffer",
+  });
+});
+
+test.each([false, true])(
+  "disabling compatibility rebuilds a repaired request and preserves paused intent: %s",
+  async (paused) => {
+    playerMock.tizen = true;
+    repairMock.prepare.mockReturnValueOnce({
+      ...cachedPreparation,
+      url: "http://127.0.0.1:8123/live.m3u8",
+      repaired: true,
+    });
+    const { result, rerender, options } = mount(true);
+    act(() => result.current.start(live));
+    const engine = playerMock.instances[0];
+    act(() => engine.emit({ type: "playing" }));
+    if (paused) act(() => result.current.setPlaying(false));
+
+    rerender({ ...options, compatibility: false });
+    expect(repairMock.stopRepair).toHaveBeenCalledOnce();
+    expect(engine.play).toHaveBeenCalledTimes(2);
+    expect(engine.play).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: live.url, browserRepair: false }),
+    );
+    act(() => engine.emit({ type: "playing" }));
+    expect(result.current.snapshot.paused).toBe(paused);
+    await act(async () => {
+      engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(repairMock.prepare).toHaveBeenCalledTimes(1);
+    expect(engine.play.mock.calls.slice(1).every(([request]) => request.url === live.url)).toBe(
+      true,
+    );
+  },
+);
+
+test("disabling browser compatibility removes the repairing loader from the current request", () => {
+  repairMock.prepare.mockReturnValueOnce({
+    ...cachedPreparation,
+    repaired: true,
+    browser: true,
+  });
+  const { result, rerender, options } = mount(true);
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: live.url, browserRepair: true }),
+  );
+  act(() => engine.emit({ type: "playing" }));
+  rerender({ ...options, compatibility: false });
+  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.play).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: live.url, browserRepair: false }),
+  );
+  expect(repairMock.prepare).toHaveBeenCalledTimes(1);
+});
+
+test("compatibility changes update a healthy session without retuning it", async () => {
+  playerMock.tizen = true;
+  const { result, rerender, options } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  rerender({ ...options, compatibility: true });
+  expect(engine.play).toHaveBeenCalledTimes(1);
+  expect(repairMock.prepare).not.toHaveBeenCalled();
+  rerender({ ...options, compatibility: false });
+  await act(async () => {
+    engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+  });
+  expect(repairMock.prepare).not.toHaveBeenCalled();
+  expect(engine.play).toHaveBeenCalledTimes(1);
+  act(() => engine.emit({ type: "playing" }));
+  rerender({ ...options, compatibility: true });
+  await act(async () => {
+    engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+  });
+  expect(repairMock.prepare).toHaveBeenCalledWith(live.url, live.playlistId, true);
+});
+
+test.each([false, true])(
+  "disabling compatibility fences an outstanding diagnosis with a repaired result: %s",
+  async (repaired) => {
+    let finish = (_value: typeof cachedPreparation | null) => {};
+    repairMock.prepare.mockReturnValueOnce(null).mockReturnValueOnce(
+      new Promise<typeof cachedPreparation | null>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { result, rerender, options } = mount(true);
+    act(() => result.current.start(live));
+    const engine = playerMock.instances[0];
+    act(() => engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null }));
+    expect(result.current.recovery.stage).toBe("compatibility");
+    act(() => engine.emit({ type: "buffering-start" }));
+    expect(result.current.recovery.stage).toBe("buffering");
+    rerender({ ...options, compatibility: false });
+    expect(engine.play).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finish(
+        repaired
+          ? {
+              ...cachedPreparation,
+              url: "http://127.0.0.1:8123/obsolete.m3u8",
+              repaired: true,
+            }
+          : null,
+      );
+    });
+    expect(engine.play).toHaveBeenCalledTimes(2);
+    expect(engine.play).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: live.url, browserRepair: false }),
+    );
+    expect(result.current.recovery.stage).toBe("buffering");
+  },
+);
+
+test("disabling compatibility fences initial preparation and opens the upstream immediately", async () => {
+  let finish = (_value: typeof cachedPreparation) => {};
+  repairMock.prepare.mockReturnValueOnce(
+    new Promise<typeof cachedPreparation>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const { result, rerender, options } = mount(true);
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  expect(engine.play).not.toHaveBeenCalled();
+  rerender({ ...options, compatibility: false });
+  expect(engine.play).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ url: live.url, browserRepair: false }),
+  );
+  await act(async () => {
+    finish({
+      ...cachedPreparation,
+      url: "http://127.0.0.1:8123/obsolete.m3u8",
+      repaired: true,
+    });
+  });
+  expect(engine.play).toHaveBeenCalledTimes(1);
+});
+
 test("HTTP pages retry failed HTTPS media once over HTTP, and only once per session", async () => {
   const secureMovie = { ...movie, url: "https://example.invalid/movie.mp4" };
   const { result } = mount();
@@ -1534,6 +1723,7 @@ test("going off screen suspends the engine and returning coordinates one restore
   const { result } = mount();
   act(() => result.current.start(live));
   const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
 
   const hidden = Object.getOwnPropertyDescriptor(document, "hidden");
   Object.defineProperty(document, "hidden", { configurable: true, value: true });
@@ -1562,6 +1752,7 @@ test("returning visible before the first picture rearms the startup watchdog", a
     expect(engine.play).toHaveBeenCalledTimes(1);
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
     act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(engine.play).toHaveBeenCalledTimes(2);
     expect(result.current.snapshot.phase).toBe("connecting");
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(result.current.recovery.cause).toBe("startup-timeout");
@@ -1703,6 +1894,147 @@ const mountSeekable = () => {
   engine.resumePlayback.mockClear();
   return { ...mounted, engine };
 };
+
+test.each([
+  { tizen: false, paused: false },
+  { tizen: false, paused: true },
+  { tizen: true, paused: false },
+  { tizen: true, paused: true },
+])(
+  "a queued seek waits for restoration and retains pause intent with Tizen $tizen and paused $paused",
+  async ({ tizen, paused }) => {
+    const setHidden = mockPageVisibility();
+    playerMock.tizen = tizen;
+    const { result, engine } = mountSeekable();
+    engine.play.mockClear();
+    engine.stop.mockClear();
+    act(() => result.current.seekBy(10));
+    act(() => result.current.seekBy(20));
+    setHidden(true);
+    if (paused) act(() => result.current.setPlaying(false));
+    const clock = engine.clock;
+    engine.clock = {
+      ...clock,
+      position: null,
+      duration: null,
+      seekableStart: null,
+      seekableEnd: null,
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    act(() => result.current.flushSeek());
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(engine.seekTo).not.toHaveBeenCalled();
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(engine.stop).not.toHaveBeenCalled();
+
+    engine.clock = clock;
+    setHidden(false);
+    await act(async () => Promise.resolve());
+    if (tizen) {
+      expect(engine.play).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ startSeconds: 90 }),
+      );
+      expect(engine.seekTo).not.toHaveBeenCalled();
+      act(() => engine.emit({ type: "playing" }));
+    } else {
+      expect(engine.play).not.toHaveBeenCalled();
+      expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(90);
+      expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
+    }
+    expect(result.current.snapshot.paused).toBe(paused);
+    setHidden(false);
+    expect(engine.play).toHaveBeenCalledTimes(tizen ? 1 : 0);
+    expect(engine.seekTo).toHaveBeenCalledTimes(tizen ? 0 : 1);
+  },
+);
+
+test.each([
+  { newer: false, paused: false },
+  { newer: false, paused: true },
+  { newer: true, paused: false },
+  { newer: true, paused: true },
+])(
+  "an inflight browser seek defers completion with a newer intent $newer and paused $paused",
+  async ({ newer, paused }) => {
+    const setHidden = mockPageVisibility();
+    const { result, engine } = mountSeekable();
+    let finish = (_moved: boolean) => {};
+    engine.seekTo.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => result.current.seekBy(10));
+    act(() => result.current.flushSeek());
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
+    setHidden(true);
+    if (newer) act(() => result.current.seekBy(20));
+    if (paused) act(() => result.current.setPlaying(false));
+    await act(async () => finish(true));
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(engine.seekTo).toHaveBeenCalledTimes(1);
+
+    setHidden(false);
+    await act(async () => Promise.resolve());
+    expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual(
+      newer ? [70, 90] : [70],
+    );
+    expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
+    expect(result.current.snapshot.paused).toBe(paused);
+    expect(result.current.seeking).toBe(false);
+  },
+);
+
+test.each([false, true])(
+  "a native finite seek cancels pending decoder preparation when hidden and preserves paused intent: %s",
+  (paused) => {
+    const setHidden = mockPageVisibility();
+    playerMock.tizen = true;
+    const { result, engine } = mountSeekable();
+    if (paused) act(() => result.current.setPlaying(false));
+    engine.play.mockClear();
+    engine.pause.mockClear();
+    engine.stop.mockClear();
+    act(() => result.current.seekTo(125));
+    act(() => result.current.flushSeek());
+    expect(engine.play).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ startSeconds: 125 }),
+    );
+    setHidden(true);
+    expect(engine.stop).toHaveBeenCalledTimes(2);
+    act(() => engine.emit({ type: "playing" }));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(engine.play).toHaveBeenCalledTimes(1);
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(engine.pause).not.toHaveBeenCalled();
+    setHidden(false);
+    expect(engine.show).not.toHaveBeenCalled();
+    expect(engine.play).toHaveBeenCalledTimes(2);
+    expect(engine.play).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startSeconds: 125 }),
+    );
+    act(() => engine.emit({ type: "playing" }));
+    expect(result.current.snapshot.paused).toBe(paused);
+    expect(engine.pause).toHaveBeenCalledTimes(paused ? 1 : 0);
+  },
+);
+
+test("hiding a finite recovery attempt retains its adjusted resume position", async () => {
+  const setHidden = mockPageVisibility();
+  playerMock.tizen = true;
+  const { result, engine } = mountSeekable();
+  engine.clock.position = 85;
+  await act(async () => {
+    engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 85 }));
+  setHidden(true);
+  setHidden(false);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 85 }));
+  expect(result.current.snapshot.target?.resumeAt).toBe(85);
+});
 
 test.each([false, true])(
   "native finite seeking reopens a released decoder and preserves paused intent: %s",

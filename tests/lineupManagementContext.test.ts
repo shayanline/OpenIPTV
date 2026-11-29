@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Blob as NodeBlob } from "node:buffer";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import type { ProviderLineup } from "../src/services/lineup";
 import type { Playlist } from "../src/stores/settings";
@@ -219,6 +220,7 @@ beforeEach(() => {
   cache.read.mockReset();
   cache.write.mockReset();
   cache.read.mockResolvedValue(null);
+  vi.stubGlobal("Blob", NodeBlob);
   cache.write.mockResolvedValue(true);
   xtream.authenticate.mockReset();
   xtream.categories.mockReset();
@@ -430,6 +432,66 @@ test("a superseded management response settles from the newer resident index", a
   await context.library.getState().loadCategory("movie", "movie:7");
   assert.equal(xtream.movies.mock.calls.length, 2);
   assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 0);
+  await context.release();
+});
+
+test.each(["category", "index"] as const)(
+  "completed management content follows a newer native %s response",
+  async (scope) => {
+    const { settings, channels, library, management } = await modules();
+    settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+    library.useLibrary.getState().selectPlaylist(vod);
+    await channels.useChannels.getState().load();
+    cache.read.mockImplementation(async (key) =>
+      key === "xtream:pl-vod:v1:movie-category:7"
+        ? JSON.stringify([movieZebra, movieApple])
+        : null,
+    );
+    const context = await management.acquireManagementContext(vod.id, "remote");
+    await context.library.getState().loadCategories("movie");
+    idle.hold = true;
+    await library.useLibrary.getState().loadCategory("movie", "movie:7");
+    await context.library.getState().loadCategory("movie", "movie:7");
+    assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 2);
+    xtream.movies.mockResolvedValue([]);
+    idle.hold = false;
+    if (scope === "category") {
+      for (const work of idle.deferred.splice(0)) work();
+      await vi.waitFor(() =>
+        assert.equal(library.useLibrary.getState().categoryItems["movie:7"].state, "empty"),
+      );
+    } else {
+      await library.useLibrary.getState().loadSearch("movie");
+    }
+    await context.library.getState().loadCategory("movie", "movie:7");
+    assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 0);
+    assert.equal(
+      context.library.getState().categories.movie.items.find((row) => row.key === "movie:7")
+        ?.count,
+      0,
+    );
+    assert.equal(xtream.movies.mock.calls.length, 1);
+    await context.release();
+  },
+);
+
+test("management reuses category Blobs produced by native loading without a network request", async () => {
+  const { settings, channels, library, management } = await modules();
+  settings.useSettings.setState({ playlists: [vod], activePlaylistId: vod.id });
+  library.useLibrary.getState().selectPlaylist(vod);
+  await channels.useChannels.getState().load();
+  await library.useLibrary.getState().loadCategory("movie", "movie:7");
+  const key = "xtream:pl-vod:v1:movie-category:7";
+  const blob = cache.write.mock.calls.find(([storedKey]) => storedKey === key)?.[1];
+  assert.equal(blob instanceof Blob, true);
+  library.useLibrary.getState().selectPlaylist(undefined);
+  cache.read.mockImplementation(async (storedKey) => (storedKey === key ? blob : null));
+  xtream.movies.mockClear();
+  xtream.movies.mockRejectedValue(new Error("Provider unavailable"));
+  const context = await management.acquireManagementContext(vod.id, "remote");
+  await context.library.getState().loadCategory("movie", "movie:7");
+  assert.equal(context.library.getState().itemsFor("movie", "movie:7").value.length, 2);
+  assert.equal(xtream.movies.mock.calls.length, 0);
   await context.release();
 });
 

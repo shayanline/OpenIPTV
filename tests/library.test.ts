@@ -27,6 +27,17 @@ const response = (body: unknown) =>
     headers: { "Content-Type": "application/json" },
   });
 
+const emptyMetadata = () => ({
+  backdrops: [],
+  cast: [],
+  rating: "",
+  director: "",
+  genre: "",
+  releaseDate: "",
+  country: "",
+  ageRating: "",
+});
+
 const provider = (overrides: Record<string, unknown> = {}) =>
   vi.fn(async (input: string | URL) => {
     const url = new URL(String(input));
@@ -268,6 +279,37 @@ test.each(["empty", "outdated positive"] as const)(
     expect(useLibrary.getState().itemsFor("movie", "movie:10").value[0]?.name).toBe(
       "Provider Movie Name",
     );
+  },
+);
+
+test.each(["movie", "series"] as const)(
+  "a newer full %s index disproves an older declared zero without a category frame",
+  async (kind) => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      provider({
+        get_vod_categories: [{ category_id: "10", category_name: "Movies", count: 0 }],
+        get_series_categories: [{ category_id: "20", category_name: "Series", count: 0 }],
+      }),
+    );
+    const { useLibrary } = await loadStore();
+    const { useSettings } = await import("../src/stores/settings");
+    useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategories(kind);
+    const key = kind === "movie" ? "movie:10" : "series:20";
+    expect(useLibrary.getState().categoryCountFor(kind, key, 0)).toBe(0);
+
+    await useLibrary.getState().loadSearch(kind);
+    expect(useLibrary.getState().categoryItems[key]).toBeUndefined();
+    expect(useLibrary.getState().categoryCountFor(kind, key, 0)).toBe(1);
+    expect(
+      useLibrary
+        .getState()
+        .categoriesFor(kind)
+        .find((row) => row.key === key)?.count,
+    ).toBe(1);
   },
 );
 
@@ -619,6 +661,7 @@ test("fresh category and detail cache entries avoid network work", async () => {
       year: "",
       rating: "",
       plot: "Cached plot",
+      metadata: emptyMetadata(),
       cast: "",
       director: "",
       genre: "",
@@ -673,6 +716,7 @@ test("stale category and detail cache entries render first and refresh once whil
       year: "",
       rating: "",
       plot: "Stale plot",
+      metadata: emptyMetadata(),
       cast: "",
       director: "",
       genre: "",
@@ -722,6 +766,16 @@ test("cached series details normalise legacy season order before publishing", as
       seriesId: "200",
       episodes: [],
       seasons: [0, 1, 2, "unassigned"],
+      metadata: {
+        backdrops: [],
+        cast: [],
+        rating: "",
+        director: "",
+        genre: "",
+        releaseDate: "",
+        country: "",
+        ageRating: "",
+      },
     }),
   );
   localStorage.setItem(`openiptv.at.${key}`, String(Date.now()));
@@ -740,6 +794,74 @@ test("cached series details normalise legacy season order before publishing", as
   ]);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test.each(["movie", "series"] as const)(
+  "released %s detail caches are refetched before publishing their obsolete schema",
+  async (kind) => {
+    const id = kind === "movie" ? "100" : "200";
+    const cacheKey = `xtream:pl-1:v1:${kind}:${id}`;
+    disk.set(
+      cacheKey,
+      JSON.stringify({
+        key: `xtream:pl-1:${kind}:${id}`,
+        categoryKey: kind === "movie" ? "movie:10" : "series:20",
+        name: "Previously cached title",
+        logo: "",
+        year: "2024",
+        rating: "",
+        plot: "Previously cached plot",
+        cast: "",
+        director: "",
+        genre: "",
+        releaseDate: "",
+        ...(kind === "movie"
+          ? { streamId: id, extension: "mp4" }
+          : {
+              seriesId: id,
+              episodes: [
+                {
+                  key: "xtream:pl-1:episode:201",
+                  episodeId: "201",
+                  seriesKey: "xtream:pl-1:series:200",
+                  season: 1,
+                  number: 1,
+                  name: "Old pilot",
+                  extension: "mp4",
+                },
+              ],
+            }),
+      }),
+    );
+    localStorage.setItem(`openiptv.at.${cacheKey}`, String(Date.now()));
+    const fetch = provider();
+    vi.stubGlobal("fetch", fetch);
+    const { useLibrary } = await loadStore();
+    useLibrary.getState().selectPlaylist(playlist());
+    const key = `xtream:pl-1:${kind}:${id}`;
+    if (kind === "movie") await useLibrary.getState().loadMovie(key);
+    else await useLibrary.getState().loadSeries(key);
+    const frame =
+      kind === "movie"
+        ? useLibrary.getState().movieDetails[key]
+        : useLibrary.getState().seriesDetails[key];
+    expect(frame.state).toBe("loaded");
+    expect(frame.value?.metadata.backdrops).toEqual([]);
+    expect(frame.value?.name).not.toBe("Previously cached title");
+    expect(
+      fetch.mock.calls.filter(
+        ([input]) =>
+          new URL(String(input)).searchParams.get("action") ===
+          (kind === "movie" ? "get_vod_info" : "get_series_info"),
+      ),
+    ).toHaveLength(1);
+    if (kind === "series") {
+      const detail = useLibrary.getState().seriesDetails[key].value;
+      expect(detail?.seasons).toEqual([1, 2]);
+      expect(detail?.episodes[0].metadata).toBeTruthy();
+      expect(detail?.episodes[0].episodeIdentity).toBeTruthy();
+    }
+  },
+);
 
 test("movie details and series seasons and episodes are cached independently", async () => {
   vi.stubGlobal("fetch", provider());

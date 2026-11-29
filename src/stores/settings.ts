@@ -120,7 +120,12 @@ interface Settings extends ContentSectionVisibility {
   set: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   addPlaylist: (name: string, source: PlaylistSource) => void;
   removePlaylist: (id: string) => Promise<boolean>;
-  updatePlaylist: (id: string, name: string, source: PlaylistSource) => Promise<boolean>;
+  updatePlaylist: (
+    id: string,
+    name: string,
+    source: PlaylistSource,
+    expectedSourceVersion?: number,
+  ) => Promise<boolean>;
   setPlaylistCategoryCount: (playlistId: string, count: number) => void;
   setPlaylistChannelCount: (playlistId: string, count: number) => void;
   replacePlaylists: (
@@ -351,6 +356,16 @@ function persist(state: Settings) {
 }
 
 export const useSettings = create<Settings>((update, get) => {
+  const changingPlaylists = new Set<string>();
+  let resetting = false;
+  const ownsPlaylist = (owner: Playlist) => {
+    const current = get().playlists.find((playlist) => playlist.id === owner.id);
+    return (
+      !!current &&
+      current.sourceVersion === owner.sourceVersion &&
+      sameSource(current.source, owner.source)
+    );
+  };
   const set = (patch: Partial<Settings>) => {
     const next = { ...get(), ...patch };
     if ("playlists" in patch || "startupPlaylist" in patch) {
@@ -398,51 +413,70 @@ export const useSettings = create<Settings>((update, get) => {
 
     async removePlaylist(id) {
       const existing = get().playlists.find((playlist) => playlist.id === id);
-      if (!existing) return false;
+      if (!existing || resetting || changingPlaylists.has(id)) return false;
+      changingPlaylists.add(id);
       try {
         await removePlaylistLineup(existing);
+        if (!ownsPlaylist(existing)) return false;
+        const remaining = get().playlists.filter((p) => p.id !== id);
+        set({
+          playlists: remaining,
+          activePlaylistId:
+            get().activePlaylistId === id ? (remaining[0]?.id ?? "") : get().activePlaylistId,
+        });
+        usePersonal.getState().clearPlaylistPersonal(id);
+        persist(get());
+        return true;
       } catch {
         return false;
+      } finally {
+        changingPlaylists.delete(id);
       }
-      const remaining = get().playlists.filter((p) => p.id !== id);
-      set({
-        playlists: remaining,
-        activePlaylistId:
-          get().activePlaylistId === id ? (remaining[0]?.id ?? "") : get().activePlaylistId,
-      });
-      usePersonal.getState().clearPlaylistPersonal(id);
-      persist(get());
-      return true;
     },
 
-    async updatePlaylist(id, name, source) {
+    async updatePlaylist(id, name, source, expectedSourceVersion) {
       const existing = get().playlists.find((playlist) => playlist.id === id);
-      const replaceAccount = existing ? replacesAccount(existing.source, source) : false;
-      if (replaceAccount && existing) {
-        try {
-          await removePlaylistLineup(existing);
-        } catch {
-          return false;
-        }
+      if (
+        !existing ||
+        resetting ||
+        changingPlaylists.has(id) ||
+        (expectedSourceVersion !== undefined &&
+          existing.sourceVersion !== expectedSourceVersion)
+      ) {
+        return false;
       }
-      set({
-        playlists: get().playlists.map((p) => {
-          if (p.id !== id) return p;
-          const changed = !sameSource(p.source, source);
-          const { hiddenCategories: _hiddenCategories, ...withoutLegacyHidden } = p;
-          return {
-            ...(replaceAccount ? withoutLegacyHidden : p),
-            name: name.trim(),
-            source,
-            sourceVersion: changed ? p.sourceVersion + 1 : p.sourceVersion,
-            categoryCount: changed ? undefined : p.categoryCount,
-            channelCount: changed ? undefined : p.channelCount,
-          };
-        }),
-      });
-      if (replaceAccount) usePersonal.getState().clearPlaylistPersonal(id);
-      persist(get());
-      return true;
+      // Cleanup fences the lineup owner until it finishes, so no other settings mutation
+      // may publish a replacement account while that owner's durable record is being deleted.
+      changingPlaylists.add(id);
+      try {
+        const replaceAccount = replacesAccount(existing.source, source);
+        if (replaceAccount) {
+          await removePlaylistLineup(existing);
+        }
+        if (!ownsPlaylist(existing)) return false;
+        set({
+          playlists: get().playlists.map((p) => {
+            if (p.id !== id) return p;
+            const changed = !sameSource(p.source, source);
+            const { hiddenCategories: _hiddenCategories, ...withoutLegacyHidden } = p;
+            return {
+              ...(replaceAccount ? withoutLegacyHidden : p),
+              name: name.trim(),
+              source,
+              sourceVersion: changed ? p.sourceVersion + 1 : p.sourceVersion,
+              categoryCount: changed ? undefined : p.categoryCount,
+              channelCount: changed ? undefined : p.channelCount,
+            };
+          }),
+        });
+        if (replaceAccount) usePersonal.getState().clearPlaylistPersonal(id);
+        persist(get());
+        return true;
+      } catch {
+        return false;
+      } finally {
+        changingPlaylists.delete(id);
+      }
     },
 
     setPlaylistCategoryCount(playlistId, count) {
@@ -475,18 +509,22 @@ export const useSettings = create<Settings>((update, get) => {
     },
 
     async reset() {
+      if (resetting || changingPlaylists.size) return false;
+      resetting = true;
       try {
         await resetLineups(get().playlists);
+        legacyOrderMode = null;
+        legacyOrderPlaylistIds = new Set();
+        migratedOrderPlaylists.clear();
+        set({ ...DEFAULTS });
+        usePersonal.getState().clearPersonal();
+        persist(get());
+        return true;
       } catch {
         return false;
+      } finally {
+        resetting = false;
       }
-      legacyOrderMode = null;
-      legacyOrderPlaylistIds = new Set();
-      migratedOrderPlaylists.clear();
-      set({ ...DEFAULTS });
-      usePersonal.getState().clearPersonal();
-      persist(get());
-      return true;
     },
 
     scale: () => FONT_SIZES.find((s) => s.id === get().fontSizeId)?.scale ?? 1,

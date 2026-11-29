@@ -39,6 +39,27 @@ export interface CategoryOverride {
   channelOrder?: OrderPlacement[];
 }
 
+export function categoryOverrideFor(
+  categories: Readonly<Record<string, CategoryOverride>>,
+  key: string,
+): CategoryOverride | undefined {
+  // Provider groups can use any name, including properties inherited from Object.prototype.
+  return Object.prototype.hasOwnProperty.call(categories, key) ? categories[key] : undefined;
+}
+
+export function setCategoryOverride(
+  categories: Record<string, CategoryOverride>,
+  key: string,
+  value: CategoryOverride,
+): void {
+  Object.defineProperty(categories, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 export interface PersonalCategory {
   id: string;
   name: string;
@@ -402,7 +423,7 @@ export function parseStoredLineup(value: unknown): StoredLineupV1 {
     for (const [key, candidate] of Object.entries(rawCategories)) {
       if (!nonempty(key) || key === "favourites") continue;
       const override = parseCategoryOverride(candidate);
-      if (override) categories[key] = override;
+      if (override) setCategoryOverride(categories, key, override);
     }
   }
   const personalCategories: PersonalCategory[] = [];
@@ -611,7 +632,7 @@ export function reconcilePersonalisation(
       changed = true;
     }
     const { channelOrder: _channelOrder, ...cleanOverride } = override;
-    categories[nextKey] = {
+    setCategoryOverride(categories, nextKey, {
       ...cleanOverride,
       ...(override.itemOrderMode || personalisation.orderMode
         ? { itemOrderMode: override.itemOrderMode ?? personalisation.orderMode }
@@ -641,7 +662,7 @@ export function reconcilePersonalisation(
             }),
           }
         : {}),
-    };
+    });
   }
   const personalCategories = personalisation.personalCategories.map((category) => {
     const references: ChannelRef[] = [];
@@ -812,7 +833,7 @@ export function materialiseLineup(
     if (override?.hidden) hiddenChannels.add(provider.id);
   }
   const providerCategories: EffectiveCategory[] = catalogue.categories.map((provider) => {
-    const override = personalisation.categories[provider.key];
+    const override = categoryOverrideFor(personalisation.categories, provider.key);
     const channels = provider.channels
       .map((channel) => effectiveById.get(channel.id))
       .filter((channel): channel is Channel => channel !== undefined);
@@ -832,7 +853,7 @@ export function materialiseLineup(
   const personalCategories: EffectiveCategory[] = personalisation.personalCategories.map(
     (personal) => {
       const key = personalCategoryKey(personal.id);
-      const override = personalisation.categories[key];
+      const override = categoryOverrideFor(personalisation.categories, key);
       const channels = personal.channels
         .map((reference) => effectiveByRef.get(reference.id))
         .filter((channel): channel is Channel => channel !== undefined);
@@ -961,7 +982,8 @@ export function materialiseLineup(
   }
   for (const category of categories) {
     if (category.kind !== "live") continue;
-    const placements = personalisation.categories[category.key]?.itemOrder ?? [];
+    const placements =
+      categoryOverrideFor(personalisation.categories, category.key)?.itemOrder ?? [];
     const result = applyPlacements(
       category.channels,
       placements,

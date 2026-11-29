@@ -5432,6 +5432,107 @@ test("playlist breadcrumbs stay noninteractive through ordering and drilling", a
   expect(screen.getByRole("heading", { level: 4, name: "Channels" })).toBeTruthy();
 });
 
+test.each(["replaced", "removed", "removed-last"] as const)(
+  "a TV edit cannot save after its playlist is %s during validation",
+  async (change) => {
+    const playlist = {
+      id: "pl-edit",
+      name: "Test",
+      source: { kind: "m3u" as const, url: "http://example.invalid/original.m3u?token=old" },
+      sourceVersion: 1,
+    };
+    const other = {
+      id: "pl-other",
+      name: "Other",
+      source: { kind: "m3u" as const, url: "http://example.invalid/other.m3u" },
+      sourceVersion: 1,
+    };
+    await mountApp(PLAYLIST, {
+      savedPlaylists: change === "removed-last" ? [playlist] : [playlist, other],
+      activePlaylistId: change === "removed-last" ? playlist.id : other.id,
+    });
+    await openSavedPlaylists();
+    await openPlaylistMenu();
+    await chooseMenuItem("edit");
+    const dialog = document.querySelector<HTMLElement>("[data-settings-dialog]")!;
+    const { useChannels } = await import("../src/stores/channels");
+    const { useSettings } = await import("../src/stores/settings");
+    const { usePersonal } = await import("../src/stores/personal");
+    let finishValidation = (_result: { count: number; error: string }) => {};
+    const validation = new Promise<{ count: number; error: string }>((resolve) => {
+      finishValidation = resolve;
+    });
+    const validate = vi.fn(() => validation);
+    const activate = vi.spyOn(useChannels.getState(), "activatePlaylist");
+    act(() => {
+      useChannels.setState({ validatePlaylist: validate });
+    });
+    fireEvent.change(screen.getByLabelText("Playlist name"), {
+      target: { value: "Stale TV edit" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await settle(0);
+    expect(validate).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      const changed =
+        change === "replaced"
+          ? await useSettings
+              .getState()
+              .updatePlaylist(
+                playlist.id,
+                "New account",
+                { kind: "m3u", url: "http://example.invalid/replacement.m3u?token=new" },
+                playlist.sourceVersion,
+              )
+          : await useSettings.getState().removePlaylist(playlist.id);
+      expect(changed).toBe(true);
+      if (change === "replaced") {
+        usePersonal.getState().toggleFavourite({
+          playlistId: playlist.id,
+          itemKey: "current-account-channel",
+          kind: "live",
+          providerId: "current-account-channel",
+          categoryKey: "News",
+          name: "Current account channel",
+          logo: "",
+        });
+      }
+    });
+    const saved = useSettings.getState().playlists;
+    const personal = localStorage.getItem("openiptv.personal");
+    const clear = vi.spyOn(usePersonal.getState(), "clearPlaylistPersonal");
+
+    await act(async () => {
+      finishValidation({ count: 1, error: "" });
+      await Promise.resolve();
+    });
+    await settle(0);
+
+    expect(useSettings.getState().playlists).toEqual(saved);
+    expect(localStorage.getItem("openiptv.personal")).toBe(personal);
+    expect(clear).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+    expect(document.querySelector('.toast[data-toast-kind="success"]')).toBeNull();
+    if (change === "replaced") {
+      expect(document.querySelector("[data-settings-dialog]")).toBe(dialog);
+    } else {
+      expect(document.querySelector("[data-settings-dialog]")).toBeNull();
+      expect(useSettings.getState().playlists.some((item) => item.id === playlist.id)).toBe(
+        false,
+      );
+    }
+    if (change === "removed-last") {
+      expect(document.querySelector(".settings-host")).toBeNull();
+      expect(document.querySelector('.toast[data-toast-kind="error"]')).toBeNull();
+    } else {
+      expect((await playlistToast()).textContent).toContain(
+        translate("en", "remote.changeFailed"),
+      );
+    }
+  },
+);
+
 test("a previous playlist reload cannot release a new form's pending validation", async () => {
   await mountApp(PLAYLIST);
   press(KEY.YELLOW);

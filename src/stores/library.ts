@@ -352,6 +352,42 @@ function hasDetailData(
   value: XtreamMovieDetail | XtreamSeriesDetail | null | undefined,
 ): boolean {
   if (!value || typeof value !== "object") return false;
+  const metadata = value.metadata;
+  if (
+    !metadata ||
+    !Array.isArray(metadata.backdrops) ||
+    !Array.isArray(metadata.cast) ||
+    !metadata.backdrops.every((field) => typeof field === "string") ||
+    !metadata.cast.every((field) => typeof field === "string") ||
+    ![
+      metadata.rating,
+      metadata.director,
+      metadata.genre,
+      metadata.releaseDate,
+      metadata.country,
+      metadata.ageRating,
+    ].every((field) => typeof field === "string")
+  )
+    return false;
+  if (
+    "seriesId" in value &&
+    (!Array.isArray(value.seasons) ||
+      !Array.isArray(value.episodes) ||
+      !value.episodes.every(
+        (episode) =>
+          episode &&
+          typeof episode.episodeIdentity === "string" &&
+          Number.isSafeInteger(episode.providerOrder) &&
+          episode.metadata &&
+          [
+            episode.metadata.rating,
+            episode.metadata.plot,
+            episode.metadata.releaseDate,
+            episode.metadata.image,
+          ].every((field) => typeof field === "string"),
+      ))
+  )
+    return false;
   if (
     [
       value.name,
@@ -1409,20 +1445,20 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   categoryCountFor(kind, categoryKey, declared) {
     const state = get();
-    if (
-      categoryWasEmpty(
-        { id: state.playlistId, sourceVersion: state.sourceVersion },
-        categoryKey,
-      )
-    )
-      return 0;
+    const owner = { id: state.playlistId, sourceVersion: state.sourceVersion };
+    if (categoryWasEmpty(owner, categoryKey)) return 0;
     const indexed = !!selected && loadedSearches.has(`${selectionKey(selected)}:${kind}`);
+    const indexedItems = indexed ? state.searchItemsByCategory[kind][categoryKey] : undefined;
+    const effectiveDeclared =
+      declared === 0 && indexedItems?.length && categoryHasObservation(owner, categoryKey)
+        ? undefined
+        : declared;
     return knownCategoryCount(
       categoryKey,
-      declared,
+      effectiveDeclared,
       state.categoryItems[categoryKey],
       indexed ? state.searchItems[kind].state : undefined,
-      indexed ? state.searchItemsByCategory[kind][categoryKey] : undefined,
+      indexedItems,
     );
   },
 

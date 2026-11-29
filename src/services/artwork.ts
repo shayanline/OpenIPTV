@@ -77,6 +77,8 @@ const FAILURE_RETRY_MS = 30_000;
 
 const cache = new Map<string, ArtworkEntry>();
 const listeners = new Map<string, Set<() => void>>();
+const lifecycleListeners = new Set<() => void>();
+let lifecycleRevision = 0;
 const claims = new Map<string, number>();
 let logoEntries = 0;
 let posterEntries = 0;
@@ -128,6 +130,23 @@ const keyOf = (request: Omit<ArtworkRequest, "eager" | "signal">) =>
 
 function notifyArtwork(key: string): void {
   for (const listener of listeners.get(key) ?? []) listener();
+}
+
+function notifyLifecycle(): void {
+  for (const listener of lifecycleListeners) listener();
+}
+
+/** A reset remains observable even if a hidden page renders only after returning. */
+export const artworkLifecycle = (): number => (document.hidden ? -1 : lifecycleRevision);
+
+export function subscribeArtworkLifecycle(listener: () => void): () => void {
+  if (!lifecycleListeners.size) document.addEventListener("visibilitychange", notifyLifecycle);
+  lifecycleListeners.add(listener);
+  return () => {
+    lifecycleListeners.delete(listener);
+    if (!lifecycleListeners.size)
+      document.removeEventListener("visibilitychange", notifyLifecycle);
+  };
 }
 
 function rememberFailure(key: string): void {
@@ -604,6 +623,7 @@ function retryDelay(work: ArtworkWork, delay: number): Promise<void> {
 }
 
 export function loadArtwork(request: ArtworkRequest): Promise<ArtworkEntry | null> {
+  if (document.hidden) return Promise.resolve(null);
   const key = keyOf(request);
   const ready = recentArtwork(key);
   if (ready) return Promise.resolve(ready);
@@ -647,7 +667,10 @@ export function loadArtwork(request: ArtworkRequest): Promise<ArtworkEntry | nul
     waitingForLoad: false,
   };
   const live = () =>
-    !controller.signal.aborted && owned === generation && inflight.get(key) === work;
+    !document.hidden &&
+    !controller.signal.aborted &&
+    owned === generation &&
+    inflight.get(key) === work;
   const decodeQueued = async (blob: Blob) => {
     const acquired = await takeTurn(decodes, key, work);
     try {
@@ -856,6 +879,7 @@ export function cancelArtworkWork(): void {
 }
 
 export function releaseAllArtwork(): void {
+  lifecycleRevision += 1;
   const cachedKeys = [...cache.keys()];
   cancelArtworkWork();
   persistenceCancel?.();
@@ -869,4 +893,5 @@ export function releaseAllArtwork(): void {
   claims.clear();
   failed.clear();
   for (const key of cachedKeys) notifyArtwork(key);
+  notifyLifecycle();
 }
