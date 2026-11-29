@@ -98,7 +98,9 @@ test.each([false, true])(
     await Promise.resolve();
     await Promise.resolve();
     expect(events.filter((event) => event.type === "error")).toEqual(
-      stopped ? [] : [{ type: "error", code: "HLS_LIBRARY_NETWORK_ERROR", warmKind: "network" }],
+      stopped
+        ? []
+        : [{ type: "error", code: "HLS_LIBRARY_NETWORK_ERROR", warmKind: "network" }],
     );
     player.detach();
   },

@@ -556,6 +556,7 @@ export class PlaybackRecoveryCoordinator {
   /** Decoded picture evidence: connecting becomes playing, and detection starts. */
   playing(): void {
     if (!this.session || this.disposed) return;
+    this.token += 1;
     this.clearDetection();
     this.clearRetry();
     this.stage = "idle";
@@ -588,6 +589,7 @@ export class PlaybackRecoveryCoordinator {
   hidden(): void {
     if (this.offscreen || this.disposed) return;
     this.offscreen = true;
+    this.token += 1;
     this.clearAll();
     this.actions.suspend();
     this.retryIn = 0;

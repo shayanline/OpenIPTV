@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TextInput } from "../src/components/TextInput";
+import { SearchField } from "../src/components/SearchField";
 import { KEY, useRemote } from "../src/hooks/useRemote";
 import { isEditingTextInput } from "../src/services/inputEditing";
 
@@ -105,3 +106,56 @@ test("desktop fields retain normal typing and Enter handlers", () => {
   expect(onKeyDown).toHaveBeenCalledOnce();
   expect(input.readOnly).toBe(false);
 });
+
+test.each([KEY.ENTER, KEY.IME_DONE])(
+  "Samsung search opens editing on entry and submits once with key %s",
+  (keyCode) => {
+    vi.stubGlobal("webapis", { avplay: {} });
+    const onSubmit = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <SearchField
+        value="New query"
+        focused
+        shown={0}
+        total={0}
+        onChange={onChange}
+        onSubmit={onSubmit}
+      />,
+    );
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect(isEditingTextInput(input)).toBe(true);
+    fireEvent.keyDown(window, { keyCode, isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { keyCode });
+    expect(onChange).toHaveBeenCalledWith("New query");
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("New query");
+    expect(input.readOnly).toBe(true);
+    fireEvent.keyDown(window, { keyCode: KEY.IME_DONE });
+    expect(onSubmit).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([KEY.BACK, KEY.IME_CANCEL])(
+  "Samsung search closes without submitting with key %s and edits again on reentry",
+  (keyCode) => {
+    vi.stubGlobal("webapis", { avplay: {} });
+    const props = {
+      value: "Query",
+      shown: 0,
+      total: 0,
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const view = render(<SearchField {...props} focused />);
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    fireEvent.keyDown(window, { keyCode });
+    expect(input.readOnly).toBe(true);
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    view.rerender(<SearchField {...props} focused={false} />);
+    view.rerender(<SearchField {...props} focused />);
+    expect(document.activeElement).toBe(input);
+    expect(isEditingTextInput(input)).toBe(true);
+  },
+);

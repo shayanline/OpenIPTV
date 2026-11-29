@@ -8,7 +8,8 @@ type CountFrame = { state: CountState; items: readonly { categoryKey: string }[]
  * is next because the provider asserts it, and a fully loaded all-titles index is the
  * last resort because it only exists after an explicit load. Anything else stays
  * undefined rather than guessing, so badges never trigger catalogue requests, per
- * category fanout, disk scans, or persisted counts.
+ * category fanout or disk scans. Empty observations are persisted separately after
+ * successful content loads, without gathering counts for badges.
  */
 const countsByItems = new WeakMap<CountFrame["items"], Map<string, number>>();
 

@@ -187,7 +187,13 @@ if (compiledManagement) {
   const section = (id, bytes) => [id, ...leb(bytes.length), ...bytes];
   const count = signatures.length;
   // Typed Wasm exports enforce link signatures. Plain JavaScript mocks cannot do that.
-  const types = signatures.flatMap(([, arity]) => [96, arity, ...Array(arity).fill(127), 1, 127]);
+  const types = signatures.flatMap(([, arity]) => [
+    96,
+    arity,
+    ...Array(arity).fill(127),
+    1,
+    127,
+  ]);
   const exports = signatures.flatMap(([name], index) => [
     ...leb(name.length),
     ...new TextEncoder().encode(name),
@@ -195,7 +201,14 @@ if (compiledManagement) {
     index,
   ]);
   const fixture = new Uint8Array([
-    0, 97, 115, 109, 1, 0, 0, 0,
+    0,
+    97,
+    115,
+    109,
+    1,
+    0,
+    0,
+    0,
     ...section(1, [count, ...types]),
     ...section(3, [count, ...signatures.map((_, index) => index)]),
     ...section(7, [count, ...exports]),
@@ -205,7 +218,9 @@ if (compiledManagement) {
   try {
     new WebAssembly.Instance(compiledManagement, { env });
   } catch (error) {
-    complaints.push(`${MANAGEMENT_MODULE} does not link against Samsung's socket ABI: ${error.message}`);
+    complaints.push(
+      `${MANAGEMENT_MODULE} does not link against Samsung's socket ABI: ${error.message}`,
+    );
   }
 }
 

@@ -46,10 +46,10 @@ test("a launch never claims the playlist is empty before it has looked", async (
   await mountApp(PLAYLIST, { awaitPlaylist: false });
   assert.notEqual(splash(), UNREADABLE, "reported a failure before checking the playlist");
   assert.equal(splash(), LOADING);
-  assert.equal(document.querySelector(".app-navigation")?.classList.contains("visible"), true);
+  assert.equal(document.querySelector(".app-navigation")?.classList.contains("visible"), false);
   assert.equal(
     document.querySelector(".app")?.classList.contains("app-navigation-visible"),
-    true,
+    false,
   );
 });
 

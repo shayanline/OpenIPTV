@@ -273,14 +273,16 @@ test("resume keeps the rail and panel motion hidden while a playlist is loading"
       document.querySelector(".app-navigation")?.getAttribute("aria-hidden"),
       "true",
     );
-    assert.ok(document.querySelector(".app")?.classList.contains("live-panel-motion"));
     assert.ok(!panelOpen());
   };
   assert.ok(document.querySelector(".splash"));
+  assert.ok(document.querySelector(".app")?.classList.contains("full-screen-page"));
+  assert.ok(!document.querySelector(".app")?.classList.contains("live-panel-motion"));
   assertHidden();
 
   await act(async () => finish(new Response(PLAYLIST, { status: 200 })));
   await settle();
+  assert.ok(document.querySelector(".app")?.classList.contains("live-panel-motion"));
   assertHidden();
   assert.deepEqual(played, ["http://example.invalid/a.m3u8"]);
 });

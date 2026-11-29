@@ -1441,6 +1441,96 @@ test("declining playlist removal sends no command", async () => {
   expect(document.querySelector('[data-page="playlists"] .playlist-card')).toBeTruthy();
 });
 
+test("a phone rename submits explicit saved M3U preservation without the redacted URL", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  const initial = snapshot({
+    epoch: "m3u-edit",
+    playlists: [
+      {
+        id: "pl-1",
+        name: "Private",
+        source: { kind: "m3u", url: "https://example.com/list.m3u?format=m3u8" },
+        sourceVersion: 3,
+      },
+    ],
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() => reply(200, { ok: true, snapshot: initial }));
+  vi.stubGlobal("fetch", fetchMock);
+  window.history.replaceState({}, "", "/#playlists/list");
+  await loadApp().start();
+  openPlaylistEdit();
+  (document.querySelector('[data-source="xtream"]') as HTMLButtonElement).click();
+  (document.querySelector('[data-source="m3u"]') as HTMLButtonElement).click();
+  const name = document.querySelector('[name="editName"]') as HTMLInputElement;
+  name.value = "Renamed private";
+  name.dispatchEvent(new Event("input", { bubbles: true }));
+  expect((document.querySelector('[name="editUrl"]') as HTMLInputElement).value).toBe(
+    "https://example.com/list.m3u?format=m3u8",
+  );
+  document
+    .querySelector("[data-edit-playlist]")
+    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+    epoch: "m3u-edit",
+    revision: 0,
+    command: {
+      type: "playlist.update",
+      id: "pl-1",
+      name: "Renamed private",
+      source: { kind: "m3u", preserve: true, sourceVersion: 3 },
+    },
+  });
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body).command.source).not.toHaveProperty("url");
+});
+
+test("a phone edit retains its original M3U source version after a newer snapshot arrives", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  const initial = snapshot();
+  const updated = snapshot({
+    revision: 1,
+    playlists: [
+      {
+        ...initial.playlists[0],
+        source: { kind: "m3u", url: "https://example.com/replaced.m3u" },
+        sourceVersion: 2,
+      },
+    ],
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(() => reply(200, initial))
+    .mockImplementationOnce(() => reply(200, { ok: true, snapshot: updated }))
+    .mockImplementationOnce(() =>
+      reply(409, { ok: false, reason: "conflict", snapshot: updated }),
+    );
+  vi.stubGlobal("fetch", fetchMock);
+  window.history.replaceState({}, "", "/#playlists/list");
+  const app = loadApp();
+  await app.start();
+  openPlaylistEdit();
+  await app.sendCommandForTest(
+    { type: "setting", key: "showClock", value: false },
+    false,
+    null,
+  );
+  document
+    .querySelector("[data-edit-playlist]")
+    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({
+    revision: 1,
+    command: {
+      type: "playlist.update",
+      id: "pl-1",
+      source: { kind: "m3u", preserve: true, sourceVersion: 1 },
+    },
+  });
+});
+
 test("edits and refreshes an existing playlist", async () => {
   localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
   const fetchMock = vi
@@ -1470,7 +1560,7 @@ test("edits and refreshes an existing playlist", async () => {
   expect(document.activeElement).toBe(url);
   name.value = "Renamed news";
   name.dispatchEvent(new Event("input", { bubbles: true }));
-  url.value = "http://example.com/renamed.m3u";
+  url.value = "http://example.com/renamed.m3u?token=new-edit-token";
   url.dispatchEvent(new Event("input", { bubbles: true }));
   document
     .querySelector("[data-edit-playlist]")
@@ -1489,7 +1579,7 @@ test("edits and refreshes an existing playlist", async () => {
     type: "playlist.update",
     id: "pl-1",
     name: "Renamed news",
-    source: { kind: "m3u", url: "http://example.com/renamed.m3u" },
+    source: { kind: "m3u", url: "http://example.com/renamed.m3u?token=new-edit-token" },
   });
   expect(JSON.parse(fetchMock.mock.calls[2][1].body).command).toEqual({
     type: "playlist.refresh",

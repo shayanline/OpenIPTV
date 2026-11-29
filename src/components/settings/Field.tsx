@@ -8,13 +8,7 @@ import { useLocale } from "../../hooks/useLocale";
  * are generic and they are shared, so they live on their own.
  */
 
-export function PageHeader({
-  title,
-  description,
-}: {
-  title: string;
-  description?: string;
-}) {
+export function PageHeader({ title, description }: { title: string; description?: string }) {
   return (
     <header className="settings-page-header">
       <h3>{title}</h3>
@@ -27,11 +21,7 @@ export function PageHeader({
  * Where the viewer is, without spending a focus target on it. Every entry is a
  * static span inside an ordered list, so the remote's D-pad never lands here.
  */
-export function SettingsBreadcrumbs({
-  items,
-}: {
-  items: readonly { label: string }[];
-}) {
+export function SettingsBreadcrumbs({ items }: { items: readonly { label: string }[] }) {
   const { t } = useLocale();
   return (
     <nav className="settings-breadcrumbs" aria-label={t("remote.breadcrumbs")}>

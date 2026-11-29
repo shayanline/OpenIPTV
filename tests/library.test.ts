@@ -65,10 +65,12 @@ const provider = (overrides: Record<string, unknown> = {}) =>
     return response(action in overrides ? overrides[action] : defaults[action]);
   });
 
-async function loadStore() {
+async function loadStore(
+  readOverride?: (key: string) => Promise<string | Blob | null> | undefined,
+) {
   vi.resetModules();
   vi.doMock("../src/services/disk", () => ({
-    read: async (key: string) => disk.get(key) ?? null,
+    read: async (key: string) => readOverride?.(key) ?? disk.get(key) ?? null,
     write: async (key: string, value: string | Blob) => {
       disk.set(key, value);
       return true;
@@ -83,7 +85,11 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(async () => {
+  const { useLibrary } = await import("../src/stores/library");
+  useLibrary.getState().selectPlaylist(undefined);
+  vi.useRealTimers();
+});
 
 test("movie and series categories authenticate lazily and preserve provider names", async () => {
   const fetch = provider();
@@ -108,6 +114,162 @@ test("movie and series categories authenticate lazily and preserve provider name
     fetch.mock.calls.filter(([input]) => !new URL(String(input)).searchParams.get("action")),
   ).toHaveLength(1);
 });
+
+test.each(["movie", "series"] as const)(
+  "learned empty %s categories hydrate before rows are exposed after restart",
+  async (kind) => {
+    vi.useFakeTimers();
+    const fetch = provider({
+      get_vod_categories: [{ category_id: "10", category_name: "Movies", count: 9 }],
+      get_series_categories: [{ category_id: "20", category_name: "Series", count: 9 }],
+      [kind === "movie" ? "get_vod_streams" : "get_series"]: [],
+    });
+    vi.stubGlobal("fetch", fetch);
+    const first = await loadStore();
+    const { useSettings } = await import("../src/stores/settings");
+    useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    first.useLibrary.getState().selectPlaylist(playlist());
+    await first.useLibrary.getState().loadCategories(kind);
+    const key = kind === "movie" ? "movie:10" : "series:20";
+    await first.useLibrary.getState().loadCategory(kind, key);
+    await vi.advanceTimersByTimeAsync(501);
+
+    const restarted = await loadStore();
+    const settings = await import("../src/stores/settings");
+    settings.useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    restarted.useLibrary.getState().selectPlaylist(playlist());
+    await restarted.useLibrary.getState().loadCategories(kind);
+    expect(restarted.useLibrary.getState().categoryItems[key]).toBeUndefined();
+    expect(
+      restarted.useLibrary
+        .getState()
+        .categoriesFor(kind)
+        .find((row) => row.key === key)?.count,
+    ).toBe(0);
+    const categoryFetches = fetch.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .filter((url) => url.searchParams.has("category_id"));
+    expect(categoryFetches).toHaveLength(1);
+  },
+);
+
+test.each(["movie", "series"] as const)(
+  "a newer full %s index replaces an older empty category frame",
+  async (kind) => {
+    vi.useFakeTimers();
+    const base = provider();
+    const action = kind === "movie" ? "get_vod_streams" : "get_series";
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("action") === action && url.searchParams.has("category_id"))
+        return response([]);
+      return base(input);
+    });
+    const { useLibrary } = await loadStore();
+    const { useSettings } = await import("../src/stores/settings");
+    useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategories(kind);
+    const key = kind === "movie" ? "movie:10" : "series:20";
+    await useLibrary.getState().loadCategory(kind, key);
+    expect(useLibrary.getState().categoryCountFor(kind, key)).toBe(0);
+
+    await useLibrary.getState().loadSearch(kind);
+    expect(useLibrary.getState().categoryItems[key].state).toBe("loaded");
+    expect(useLibrary.getState().categoryCountFor(kind, key)).toBe(1);
+    expect(useLibrary.getState().itemsFor(kind, key).value).toHaveLength(1);
+    expect(
+      useLibrary
+        .getState()
+        .categoriesFor(kind)
+        .find((row) => row.key === key)?.count,
+    ).toBe(1);
+  },
+);
+
+test.each(["movie", "series"] as const)(
+  "a cached full %s index cannot replace more recent resident category content",
+  async (kind) => {
+    vi.useFakeTimers();
+    const fetch = provider();
+    vi.stubGlobal("fetch", fetch);
+    const { useLibrary } = await loadStore();
+    const { useSettings } = await import("../src/stores/settings");
+    useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategories(kind);
+    const key = kind === "movie" ? "movie:10" : "series:20";
+    await useLibrary.getState().loadCategory(kind, key);
+    const cacheKey = `xtream:pl-1:v1:${kind}-search`;
+    disk.set(cacheKey, "[]");
+    localStorage.setItem(`openiptv.at.${cacheKey}`, String(Date.now()));
+
+    await useLibrary.getState().loadSearch(kind);
+    expect(useLibrary.getState().itemsFor(kind, key).value).toHaveLength(1);
+    expect(useLibrary.getState().categoryCountFor(kind, key)).toBe(1);
+    expect(
+      fetch.mock.calls.filter(
+        ([input]) =>
+          new URL(String(input)).searchParams.get("action") ===
+          (kind === "movie" ? "get_vod_streams" : "get_series"),
+      ),
+    ).toHaveLength(1);
+  },
+);
+
+test.each(["empty", "outdated positive"] as const)(
+  "a newer full index supersedes a delayed %s category cache",
+  async (cacheState) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", provider());
+    let releaseCache: (value: string) => void = () => {};
+    const pendingCache = new Promise<string>((resolve) => {
+      releaseCache = resolve;
+    });
+    let markStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const { useLibrary } = await loadStore((key) => {
+      if (key !== "xtream:pl-1:v1:movie-category:10") return undefined;
+      markStarted();
+      return pendingCache;
+    });
+    const { useSettings } = await import("../src/stores/settings");
+    useSettings.setState({ playlists: [playlist()], activePlaylistId: "pl-1" });
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategories("movie");
+    const pending = useLibrary.getState().loadCategory("movie", "movie:10");
+    await started;
+    await useLibrary.getState().loadSearch("movie");
+    releaseCache(
+      JSON.stringify(
+        cacheState === "empty"
+          ? []
+          : [
+              {
+                key: "xtream:pl-1:movie:999",
+                streamId: "999",
+                categoryKey: "movie:10",
+                name: "Retired title",
+                logo: "",
+                directSource: "",
+                year: "",
+                rating: "",
+              },
+            ],
+      ),
+    );
+    await pending;
+    expect(useLibrary.getState().categoryCountFor("movie", "movie:10")).toBe(1);
+    expect(useLibrary.getState().categoryItems["movie:10"].items[0]?.name).toBe(
+      "Provider Movie Name",
+    );
+    expect(useLibrary.getState().itemsFor("movie", "movie:10").value[0]?.name).toBe(
+      "Provider Movie Name",
+    );
+  },
+);
 
 test("cached category metadata hydrates Movie and Series together", async () => {
   const key = "xtream:pl-1:v1:categories";
@@ -1190,6 +1352,10 @@ test("an oversized complete index lands in the terminal too large state", async 
 
 test("a second category load joins the in-flight frame instead of settling early", async () => {
   let settleMovies: ((value: Response) => void) | undefined;
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
   const fetch = provider();
   fetch.mockImplementation(async (input: string | URL) => {
     const url = new URL(String(input));
@@ -1197,6 +1363,7 @@ test("a second category load joins the in-flight frame instead of settling early
     if (action === "get_vod_streams" && url.searchParams.has("category_id")) {
       return new Promise<Response>((resolve) => {
         settleMovies = resolve;
+        markStarted();
       });
     }
     return provider()(input);
@@ -1216,7 +1383,7 @@ test("a second category load joins the in-flight frame instead of settling early
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(secondSettled).toBe(false);
 
-  await vi.waitFor(() => expect(typeof settleMovies).toBe("function"));
+  await started;
   settleMovies?.(
     response([
       {

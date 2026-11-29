@@ -70,13 +70,20 @@ type RemotePlaylist = Omit<Playlist, "source"> & {
   source: RemotePlaylistSource;
   account?: XtreamAccount;
 };
+// Snapshots redact M3U credentials, so unchanged edits refer to the saved source version.
+type SavedM3uSource = { kind: "m3u"; preserve: true; sourceVersion: number };
 
 export type RemoteCommand =
   | SettingCommand
   | { type: "setup"; locale: LocalePreference; name: string; source: PlaylistSource }
   | { type: "setup.preview"; name: string; source: PlaylistSource }
   | { type: "playlist.add"; name: string; source: PlaylistSource }
-  | { type: "playlist.update"; id: string; name: string; source: PlaylistSource }
+  | {
+      type: "playlist.update";
+      id: string;
+      name: string;
+      source: PlaylistSource | SavedM3uSource;
+    }
   | { type: "playlist.remove"; id: string }
   | { type: "playlist.activate"; id: string }
   | { type: "playlist.refresh"; id: string }
@@ -202,6 +209,21 @@ function playlistSource(value: unknown): PlaylistSource | null {
   return null;
 }
 
+function savedM3uSource(value: unknown): SavedM3uSource | null {
+  const source = record(value);
+  if (
+    !source ||
+    !exact(source, ["kind", "preserve", "sourceVersion"]) ||
+    source.kind !== "m3u" ||
+    source.preserve !== true ||
+    typeof source.sourceVersion !== "number" ||
+    !Number.isSafeInteger(source.sourceVersion) ||
+    source.sourceVersion < 1
+  )
+    return null;
+  return { kind: "m3u", preserve: true, sourceVersion: source.sourceVersion };
+}
+
 function remoteM3uUrl(value: string) {
   try {
     const url = new URL(value);
@@ -296,11 +318,14 @@ export function parseRemoteCommand(value: unknown): RemoteCommand | null {
     (input.type === "playlist.add" || text(input.id)) &&
     text(input.name)
   ) {
-    const source = playlistSource(input.source);
-    if (!source) return null;
-    return input.type === "playlist.add"
-      ? { type: input.type, name: input.name, source }
-      : { type: input.type, id: input.id as string, name: input.name, source };
+    if (input.type === "playlist.add") {
+      const source = playlistSource(input.source);
+      return source ? { type: input.type, name: input.name, source } : null;
+    }
+    const source = playlistSource(input.source) ?? savedM3uSource(input.source);
+    return source
+      ? { type: input.type, id: input.id as string, name: input.name, source }
+      : null;
   }
   if (
     (input.type === "playlist.remove" ||
@@ -810,8 +835,18 @@ async function perform(
   if (command.type === "playlist.update") {
     const playlist = settings.playlists.find((item) => item.id === command.id);
     if (!playlist) return "notFound";
-    const password = playlist.source.kind === "xtream" ? playlist.source.password : "";
-    const source = validSource(command.source, password);
+    let source: PlaylistSource | null;
+    if ("preserve" in command.source) {
+      if (
+        playlist.source.kind !== "m3u" ||
+        playlist.sourceVersion !== command.source.sourceVersion
+      )
+        return "conflict";
+      source = validSource(playlist.source);
+    } else {
+      const password = playlist.source.kind === "xtream" ? playlist.source.password : "";
+      source = validSource(command.source, password);
+    }
     if (!source) return "invalid";
     const validation = await channels.validatePlaylist(command.name, source);
     if (validation.cancelled) return "cancelled";
@@ -877,7 +912,7 @@ async function perform(
     const loaded =
       settings.activePlaylistId === playlist.id
         ? await channels.load(true)
-        : await channels.refreshPlaylist(playlist);
+        : await channels.refreshPlaylist(playlist, true);
     return loaded.error ? "failed" : undefined;
   }
   if (command.type === "cache.clear") {
