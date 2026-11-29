@@ -17,6 +17,33 @@ export function PageHeader({ title, description }: { title: string; description?
   );
 }
 
+/**
+ * Where the viewer is, without spending a focus target on it. Every entry is a
+ * static span inside an ordered list, so the remote's D-pad never lands here.
+ */
+export function SettingsBreadcrumbs({ items }: { items: readonly { label: string }[] }) {
+  const { t } = useLocale();
+  return (
+    <nav className="settings-breadcrumbs" aria-label={t("remote.breadcrumbs")}>
+      <ol>
+        {items.map((item, index) => (
+          <li
+            // biome-ignore lint/suspicious/noArrayIndexKey: Breadcrumbs are a positional path of stateless labels.
+            key={index}
+          >
+            {index > 0 && (
+              <span className="settings-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+            )}
+            <span>{item.label}</span>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 export function SettingsSection({
   title,
   children,
@@ -36,15 +63,20 @@ export function SettingsListHeader({
   title,
   count,
   children,
+  className = "",
+  headingLevel = 4,
 }: {
   title: string;
   count?: string;
   children?: React.ReactNode;
+  className?: string;
+  headingLevel?: 3 | 4;
 }) {
+  const Heading = headingLevel === 3 ? "h3" : "h4";
   return (
-    <div className="settings-list-header">
+    <div className={`settings-list-header ${className}`.trim()}>
       <div className="settings-list-title">
-        <h4>{title}</h4>
+        <Heading>{title}</Heading>
         {count && <span className="count">{count}</span>}
       </div>
       {children && <div className="settings-list-actions">{children}</div>}
@@ -105,10 +137,12 @@ export function Toggle({
   label,
   value,
   onChange,
+  disabled = false,
 }: {
   label: string;
   value: boolean;
   onChange: (v: boolean) => void;
+  disabled?: boolean;
 }) {
   const { t } = useLocale();
   return (
@@ -117,6 +151,7 @@ export function Toggle({
       className={`switch ${value ? "on" : ""}`}
       aria-label={label}
       aria-pressed={value}
+      disabled={disabled}
       onClick={() => onChange(!value)}
     >
       <span className="switch-track">
