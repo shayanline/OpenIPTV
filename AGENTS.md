@@ -1,8 +1,8 @@
 # Working on OpenIPTV
 
-An IPTV player for Samsung Tizen TVs, and the same build runs in a desktop browser. Additional TV targets share that application source and remain candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
+An IPTV player for Samsung Tizen TVs, and the same build runs in a desktop browser or the experimental Android TV host. Additional TV targets share that application source and remain candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
 
-React 19, TypeScript, zustand, Vite, Biome, Vitest. hls.js is loaded only when the HTML video path needs it. Samsung AVPlay and native HLS on other TVs avoid it. A runtime dependency is a deliberate decision because a television compiles and runs it whenever the app needs it.
+React 19, TypeScript, zustand, Vite, Biome, Vitest. hls.js is loaded only when the HTML video path needs it. Samsung AVPlay, Android Media3 and native HLS on other TVs avoid it. A runtime dependency is a deliberate decision because a television compiles and runs it whenever the app needs it.
 
 Use the Node.js version pinned in `.nvmrc`. Supported versions are declared in `package.json`.
 
@@ -46,6 +46,8 @@ dispatches the same key events the TV sends rather than calling handlers directl
 drops it from a production build, so it cannot be conjured onto a television.
 
 `npm run tv` runs the built app in a desktop browser with Tizen APIs shimmed and the application viewport fixed. It does not emulate TV hardware. `npm run tv:engines` verifies browser compatibility independently.
+
+`npm run android:run` builds and installs the shared app in one running Android TV emulator. It refuses phones and physical devices. The [Android guide](docs/android.md) owns SDK setup, native checks and release signing. `npm run android:release` creates an unsigned release APK, checksum and metadata without publishing or signing it. Keep Android bridge integration in `services/android`, its player adapter in `services/androidPlayer` and recovery policy in the shared playback controller.
 
 `npm run tv:bench` runs desktop diagnostic and functional journeys. `npm run tv:quick` gives a smaller sample of Live navigation, VOD grid and cached startup. Both require final verification approval. Their exit status checks recording integrity and functional coverage, without a TV performance verdict. The estimated performance budget, floor and reference commands have been retired.
 
@@ -149,7 +151,7 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
 - **Cached playlists are keyed by address**, not by playlist id, or editing a URL serves the
   previous playlist from a cache that believes itself current.
 - **One artifact per platform, no branching by model year.** The build targets es2019 and the stylesheet uses nothing newer than Chromium 69, so every later set runs a strict superset. The flex gap probe remains the layout compatibility branch covered by `tv:gap`. Artwork workload limits adapt through one shared scheduler using available hardware hints and observed responsiveness, while retaining the same hard resource ceilings. Additional engine specific behavior needs coverage in the engine matrix.
-- **TV candidates do not imply device support.** `services/tvTargets.ts` owns target identities. The packager adds explicit platform metadata while retaining the shared application bundle. Keep VIDAA and VIZIO private integration requirements and the Vega SDK build as documented gates. The artifact smoke test covers packaging and navigation without Samsung shims. It does not replace real TV playback and installation evidence.
+- **TV candidates do not imply device support.** `services/tvTargets.ts` owns web candidate identities, while the Android bridge identifies the native host. Web packaging adds explicit platform metadata while retaining the shared application bundle. Keep VIDAA and VIZIO private integration requirements and the Vega SDK build as documented gates. The web artifact smoke test covers packaging and navigation without Samsung shims. It does not exercise Android or replace real TV playback and installation evidence.
 - **esbuild lowers syntax and not methods**, so `?.` is safe on an old engine and `Array.at`
   would ship and throw. `tv:engines` is what catches that.
 - **`scripts/tv/platforms.json` is the only place the engine matrix is written down.** Do not

@@ -638,6 +638,9 @@ export default {
   "exit.confirm": "Esci dall’app",
   "exit.stay": "Mantieni l’app aperta",
   "exit.body": "Puoi riaprirlo dalla riga delle app.",
+  "exit.browserBody": "Questa operazione chiude la scheda corrente se il browser lo consente.",
+  "exit.browserBlocked":
+    "Il browser non ha chiuso questa scheda. Chiudila usando i controlli delle schede del browser.",
   "lineup.playlistSettings": "Impostazioni della playlist",
   "lineup.categoryVisibility": "Visibilità delle categorie",
   "lineup.channelVisibility": "Visibilità dei canali",

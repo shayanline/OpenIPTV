@@ -626,6 +626,9 @@ export default {
   "exit.confirm": "アプリを終了",
   "exit.stay": "アプリを開いたままにする",
   "exit.body": "アプリの列からもう一度開けます。",
+  "exit.browserBody": "ブラウザーが許可する場合、現在のタブを閉じます。",
+  "exit.browserBlocked":
+    "ブラウザーはこのタブを閉じませんでした。ブラウザーのタブ操作で閉じてください。",
   "lineup.playlistSettings": "プレイリスト設定",
   "lineup.categoryVisibility": "カテゴリの表示",
   "lineup.channelVisibility": "チャンネルの表示",

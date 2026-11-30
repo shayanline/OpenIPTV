@@ -604,6 +604,9 @@ export default {
   "exit.confirm": "অ্যাপ থেকে বের হন",
   "exit.stay": "অ্যাপ খোলা রাখুন",
   "exit.body": "Apps row থেকে এটি আবার খুলতে পারবেন।",
+  "exit.browserBody": "আপনার ব্রাউজার অনুমতি দিলে এটি বর্তমান ব্রাউজার ট্যাবটি বন্ধ করবে।",
+  "exit.browserBlocked":
+    "আপনার ব্রাউজার এই ট্যাবটি বন্ধ করেনি। ব্রাউজারের ট্যাব নিয়ন্ত্রণ ব্যবহার করে এটি বন্ধ করুন।",
   "lineup.playlistSettings": "প্লেলিস্ট সেটিংস",
   "lineup.categoryVisibility": "ক্যাটাগরির দৃশ্যমানতা",
   "lineup.channelVisibility": "চ্যানেলের দৃশ্যমানতা",

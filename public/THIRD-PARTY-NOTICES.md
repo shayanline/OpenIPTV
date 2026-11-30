@@ -30,15 +30,18 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 **musl libc**, MIT, Copyright 2005 to 2020 Rich Felker and contributors. Linked into both WebAssembly modules by Emscripten, which uses musl for its C library.
 
+## Additional Android libraries
+
+The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, and Guava support libraries. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
+
 ## Development only, not shipped
 
 TypeScript, Vite, Vitest, Biome, React Testing Library and their dependencies are build tools. None
 of them is part of the widget, so none of them is listed here. `package.json` and
 `package-lock.json` record them exactly.
 
+The Android build also uses Gradle, the Android Gradle plugin and its Kotlin support under the Apache License 2.0. The checked in Gradle wrapper bootstrap binary is from Gradle 8.13 and downloads the distribution pinned in `android/gradle/wrapper/gradle-wrapper.properties`. Its SHA-256 is `81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f`, as published on [Gradle's release checksums page](https://gradle.org/release-checksums/). Build tools are not included in the APK.
+
 ## Keeping this honest
 
-Nothing generates this file, so a new runtime dependency has to be added by hand, and
-[AGENTS.md](../AGENTS.md) says so among the invariants. There are five runtime dependencies and
-adding one is a deliberate decision rather than a detail, so the cost of doing it by hand is lower
-than the cost of a generator nobody reads the output of.
+Nothing generates this file, so a new runtime dependency has to be added by hand, as required by [AGENTS.md](../AGENTS.md). Runtime dependencies are a deliberate decision, so this file is maintained alongside their build configuration.

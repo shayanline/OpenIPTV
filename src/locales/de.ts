@@ -654,6 +654,9 @@ export default {
   "exit.confirm": "App beenden",
   "exit.stay": "App geöffnet lassen",
   "exit.body": "Sie können die App erneut aus der App-Leiste öffnen.",
+  "exit.browserBody": "Der aktuelle Tab wird geschlossen, wenn Ihr Browser dies erlaubt.",
+  "exit.browserBlocked":
+    "Ihr Browser hat diesen Tab nicht geschlossen. Schließen Sie ihn über die Tabsteuerung des Browsers.",
   "lineup.playlistSettings": "Playlist-Einstellungen",
   "lineup.categoryVisibility": "Kategorie-Sichtbarkeit",
   "lineup.channelVisibility": "Kanal-Sichtbarkeit",

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MessageKey } from "../services/locale";
+import { ANDROID_VISIBILITY_EVENT, onAndroid } from "../services/android";
 import { releaseAllArtwork } from "../services/artwork";
 import { DEFAULT_INITIAL_BUFFER_SECONDS } from "../services/manifest";
 import {
@@ -133,6 +134,7 @@ export const httpFallback = (url: string, protocol?: string, origin?: string): s
 };
 
 export const canUseHttpFallback = (): boolean =>
+  !onAndroid() &&
   !onTizen() &&
   platform() === "browser" &&
   new Set(["http:", "https:"]).has(window.location.protocol);
@@ -292,7 +294,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const wasAtLiveEdge = useRef(true);
   const hooks = useRef(options);
   const recoveryRef = useRef(recovery);
-  const compatRef = useRef(compatibility);
+  const compatRef = useRef(compatibility && !onAndroid());
   const continuousRef = useRef(continuousReconnect);
   /*
    * The mutable half of the snapshot: the fields the events and the clock fill in, published
@@ -657,7 +659,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }
 
   hooks.current = options;
-  compatRef.current = compatibility;
+  compatRef.current = compatibility && !onAndroid();
   continuousRef.current = continuousReconnect;
 
   const tuneTo = useCallback(
@@ -1285,7 +1287,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     if (!targetId) return;
     const live = targetMode === "live";
     const tick = () => {
-      if (document.hidden) return;
+      if (offscreen.current) return;
       refreshClock();
     };
     refreshClock();
@@ -1300,9 +1302,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   /* Hiding the page suspends whatever is playing; returning coordinates one restore. */
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden === offscreen.current) return;
-      if (document.hidden) {
+    const visibility = (hidden: boolean) => {
+      if (hidden === offscreen.current) return;
+      if (hidden) {
         offscreen.current = true;
         window.clearTimeout(quickSeekTimer.current);
         if (seekSession.current) seekSession.current.ready = true;
@@ -1340,8 +1342,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         }
       }
     };
+    const onVisibility = () => visibility(document.hidden);
+    const onAndroidVisibility = (event: Event) =>
+      visibility((event as CustomEvent<{ hidden: boolean }>).detail.hidden);
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    window.addEventListener(ANDROID_VISIBILITY_EVENT, onAndroidVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(ANDROID_VISIBILITY_EVENT, onAndroidVisibility);
+    };
   }, [flushSeek, tuneTo]);
 
   useEffect(

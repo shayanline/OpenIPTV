@@ -1,10 +1,13 @@
 {
   "name": "open-iptv",
   "version": "2.0.0",
-  "description": "IPTV player for Samsung Tizen TVs with experimental shared web app ports",
+  "description": "IPTV player for Samsung Tizen TVs with experimental Android TV and shared web app ports",
   "scripts": {
     "test": "vitest run",
     "dev": "vite",
+    "android:build": "node scripts/android.mjs build",
+    "android:run": "node scripts/android.mjs run",
+    "android:release": "node scripts/android.mjs release",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
@@ -42,6 +45,7 @@
     "m3u",
     "hls",
     "tizen",
+    "android-tv",
     "samsung-tv",
     "smart-tv",
     "television",

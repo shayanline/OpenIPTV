@@ -1,5 +1,7 @@
 import type HlsType from "hls.js";
 import type { MediaTrack } from "../types";
+import { onAndroid } from "./android";
+import { AndroidPlayer } from "./androidPlayer";
 import { createRepairingPlaylistLoader } from "./browserRepair";
 import { loadHlsLibrary } from "./hlsLoader";
 import {
@@ -24,7 +26,7 @@ import { prefersNativeHls } from "./tvPlatform";
 const loadHls = loadHlsLibrary;
 
 /**
- * One play/stop interface over two very different engines.
+ * One play/stop interface over native TV players and browser video.
  *
  * On the TV, webapis.avplay drives the hardware decoder directly. That matters beyond
  * performance: it is markedly more tolerant of awkward manifests than the browser engine
@@ -33,6 +35,8 @@ const loadHls = loadHlsLibrary;
  *
  * In a desktop browser there is no AVPlay, so hls.js drives a plain <video>. Safari plays
  * HLS natively and needs neither.
+ *
+ * Android TV uses Media3 through the host bridge and does not create a browser video element.
  */
 
 interface AVPlayListener {
@@ -172,7 +176,7 @@ export type PlaybackDynamicRange =
   | "Dolby Vision";
 
 export interface PlaybackStats {
-  engine: "AVPlay" | "hls.js" | "Native HLS" | "Native video";
+  engine: "AVPlay" | "hls.js" | "Native HLS" | "Native video" | "Media3";
   width?: number;
   height?: number;
   dynamicRange?: PlaybackDynamicRange;
@@ -420,6 +424,8 @@ const manifestDynamicRange = (
 };
 
 export class Player {
+  private android: AndroidPlayer | null = null;
+  private androidHidden = false;
   private hls: InstanceType<typeof HlsType> | null = null;
   private video: HTMLVideoElement | null = null;
   private gesture: (() => void) | null = null;
@@ -467,6 +473,12 @@ export class Player {
 
   constructor(emit: (e: PlayerEvent) => void) {
     this.sink = emit;
+    if (onAndroid()) {
+      this.android = new AndroidPlayer((event) => {
+        if (event.type === "error") this.fail(event.code);
+        else this.emit(event);
+      });
+    }
   }
 
   private emit(e: PlayerEvent) {
@@ -475,6 +487,7 @@ export class Player {
 
   /** Where the playhead is, in seconds, or null when neither engine will say. */
   getPosition(): number | null {
+    if (this.android) return this.android.getPosition();
     if (this.nativeSeek) return this.nativeClock?.position ?? null;
     if (onTizen()) {
       try {
@@ -497,6 +510,7 @@ export class Player {
   }
 
   getDuration(): number | null {
+    if (this.android) return this.android.getDuration();
     if (this.nativeSeek) return this.nativeClock?.duration ?? null;
     if (onTizen()) {
       try {
@@ -531,7 +545,10 @@ export class Player {
     const duration = this.getDuration();
     let seekableStart: number | null = null;
     let seekableEnd: number | null = null;
-    if (onTizen()) {
+    if (this.android && this.mode === "finite" && duration !== null) {
+      seekableStart = 0;
+      seekableEnd = duration;
+    } else if (onTizen()) {
       try {
         const av = window.webapis?.avplay;
         const state = av?.getState();
@@ -566,6 +583,7 @@ export class Player {
   }
 
   canPause(): boolean {
+    if (this.android) return this.android.isActive();
     if (!onTizen()) return !!this.video;
     if (this.nativeSeek)
       return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
@@ -660,6 +678,7 @@ export class Player {
     this.teardown(false);
     const generation = this.generation;
     this.failed = false;
+    this.androidHidden = false;
     this.held = false;
     this.mode = mode;
     this.resumeLimitation = "";
@@ -680,7 +699,10 @@ export class Player {
      * thirty seconds on a connection failure. Deciding when silence counts as failure is
      * the coordinator's job, so this method only starts the attempt.
      */
-    if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
+    if (this.android) {
+      this.android.play(url, this.fit, mode, startSeconds);
+      this.android.command("mute", { muted: this.muted });
+    } else if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
     else void this.playBrowser(url, browserRepair, startSeconds, generation);
   }
 
@@ -955,6 +977,10 @@ export class Player {
    */
   setFit(fit: Fit) {
     this.fit = fit;
+    if (this.android) {
+      this.android.command("fit", { fit });
+      return;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("fit", () => this.setFit(fit))) return;
       try {
@@ -970,6 +996,10 @@ export class Player {
   /** Temporarily silence the audio without changing the live playback clock. */
   setMuted(muted: boolean) {
     this.muted = muted;
+    if (this.android) {
+      this.android.command("mute", { muted });
+      return;
+    }
     if (!onTizen()) {
       if (this.video) this.video.muted = muted;
       return;
@@ -992,6 +1022,10 @@ export class Player {
 
   /** Change audio level without touching the live playback pipeline. */
   adjustVolume(delta: number) {
+    if (this.android) {
+      this.android.command("volume", { delta });
+      return;
+    }
     if (onTizen()) {
       const audio = window.tizen?.tvaudiocontrol;
       try {
@@ -1022,6 +1056,14 @@ export class Player {
    * out, the first of which appeared to do nothing.
    */
   hide() {
+    if (this.android) {
+      if (!this.android.isActive() || this.androidHidden) return;
+      this.androidHidden = true;
+      this.pausedByViewer = this.held;
+      this.held = true;
+      this.android.command("suspend");
+      return;
+    }
     if (!onTizen()) {
       this.pausedByViewer = !!this.video?.paused;
       this.video?.pause();
@@ -1038,6 +1080,13 @@ export class Player {
   }
 
   show() {
+    if (this.android) {
+      if (!this.androidHidden) return;
+      this.androidHidden = false;
+      this.held = this.pausedByViewer;
+      this.android.command("restore");
+      return;
+    }
     if (!onTizen()) {
       if (!this.pausedByViewer && this.video) this.tryPlay(this.video);
       return;
@@ -1612,6 +1661,7 @@ export class Player {
   }
 
   getStats(): PlaybackStats {
+    if (this.android) return this.android.getStats();
     if (onTizen()) {
       if (this.nativeSeek)
         return this.nativeStats ?? { engine: "AVPlay", switches: this.switches };
@@ -1779,6 +1829,11 @@ export class Player {
     const generation = this.generation;
     const finish = (success: boolean) => success && generation === this.generation;
 
+    if (this.android) {
+      if (!this.android.isActive()) return false;
+      this.android.seek(target);
+      return true;
+    }
     if (!onTizen()) {
       if (!this.video) return finish(false);
       try {
@@ -1917,6 +1972,7 @@ export class Player {
   holdPreparation(): void {
     this.held = true;
     this.ungate();
+    if (this.android?.isActive()) this.android.command("pause");
     this.video?.pause();
   }
 
@@ -1926,6 +1982,10 @@ export class Player {
     // A viewer who has paused is not waiting for permission to start, so the gesture the
     // browser was holding out for is no longer wanted.
     this.ungate();
+    if (this.android) {
+      this.android.command("pause");
+      return true;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.pause())) return true;
       try {
@@ -1961,6 +2021,11 @@ export class Player {
    */
   resumePlayback(): boolean {
     this.held = false;
+    if (this.android) {
+      if (!this.android.isActive()) return false;
+      this.android.command("resume");
+      return true;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.resumePlayback())) return true;
       try {
@@ -1996,6 +2061,8 @@ export class Player {
    */
   private teardown(release: boolean) {
     this.generation += 1;
+    this.android?.stop();
+    this.androidHidden = false;
     this.nativeClock = null;
     this.nativeStats = null;
     window.clearTimeout(this.nativeTrackTimer);

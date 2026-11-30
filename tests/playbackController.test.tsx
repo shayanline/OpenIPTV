@@ -6,6 +6,7 @@ import {
   safeLiveTarget,
 } from "../src/services/playbackRange";
 import type { PlaybackClock, PlayerEvent } from "../src/services/player";
+import { ANDROID_VISIBILITY_EVENT } from "../src/services/android";
 import {
   clearPlaybackTrackChoices,
   playbackTrackChoices,
@@ -1756,6 +1757,40 @@ test("going off screen suspends the engine and returning coordinates one restore
     else Reflect.deleteProperty(document, "hidden");
   }
   act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(engine.show).toHaveBeenCalledOnce();
+});
+
+test("Android ignores a saved Samsung compatibility preference", () => {
+  window.OpenIPTVAndroid = { postMessage: vi.fn() };
+  try {
+    const { result } = mount(true);
+    act(() => result.current.start(live));
+    expect(repairMock.prepare).not.toHaveBeenCalled();
+    expect(playerMock.instances[0].play).toHaveBeenCalledWith(
+      expect.objectContaining({ url: live.url, browserRepair: false }),
+    );
+  } finally {
+    delete window.OpenIPTVAndroid;
+  }
+});
+
+test("Android lifecycle messages suspend once without relying on DOM visibility", () => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  const visibility = (hidden: boolean) =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ANDROID_VISIBILITY_EVENT, { detail: { hidden } }));
+    });
+  visibility(true);
+  visibility(true);
+  expect(engine.hide).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(engine.play).toHaveBeenCalledOnce();
+  visibility(false);
+  visibility(false);
   expect(engine.show).toHaveBeenCalledOnce();
 });
 

@@ -7,7 +7,7 @@ import { applyLineupMutation, useLineup } from "../stores/lineup";
 import { usePersonal } from "../stores/personal";
 import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
 import { useSettings } from "../stores/settings";
-import { onTizen } from "../services/player";
+import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
 import { type SeekHold, seekStepFromKey } from "../services/playbackRange";
 import { warmChain } from "../services/logos";
@@ -2827,10 +2827,9 @@ export function LiveScreen({
   return (
     <>
       {/* ---- layer 1, the player -------------------------------------------------- */}
-      {/* Only off the TV. AVPlay drives the set's own video plane and never touches this
-          element, so on Tizen it would be an opaque black box sitting on top of the
-          picture for no reason, and one more layer for the compositor to think about. */}
-      {!onTizen() && <video ref={videoRef} className="video" playsInline muted={false} />}
+      {/* Native TV players draw beneath the page, so a browser video element would
+          cover their picture with an opaque black box. */}
+      {!hasNativePlayer() && <video ref={videoRef} className="video" playsInline muted={false} />}
 
       {configured &&
         (loadFailed ||

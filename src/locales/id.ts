@@ -623,6 +623,9 @@ export default {
   "exit.confirm": "Keluar dari aplikasi",
   "exit.stay": "Biarkan aplikasi terbuka",
   "exit.body": "Anda dapat membukanya lagi dari baris Aplikasi.",
+  "exit.browserBody": "Tab browser saat ini akan ditutup jika browser Anda mengizinkannya.",
+  "exit.browserBlocked":
+    "Browser Anda tidak menutup tab ini. Tutup menggunakan kontrol tab browser.",
   "lineup.playlistSettings": "Pengaturan playlist",
   "lineup.categoryVisibility": "Visibilitas kategori",
   "lineup.channelVisibility": "Visibilitas saluran",

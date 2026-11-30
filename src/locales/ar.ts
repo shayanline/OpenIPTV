@@ -607,6 +607,9 @@ export default {
   "exit.confirm": "الخروج من التطبيق",
   "exit.stay": "إبقاء التطبيق مفتوحًا",
   "exit.body": "يمكنك فتحه مرة أخرى من صف التطبيقات.",
+  "exit.browserBody": "سيؤدي هذا إلى إغلاق علامة تبويب المتصفح الحالية إذا سمح المتصفح بذلك.",
+  "exit.browserBlocked":
+    "لم يغلق المتصفح علامة التبويب هذه. أغلقها باستخدام أدوات علامات التبويب في المتصفح.",
   "lineup.playlistSettings": "إعدادات قائمة التشغيل",
   "lineup.categoryVisibility": "ظهور الفئات",
   "lineup.channelVisibility": "ظهور القنوات",

@@ -769,6 +769,9 @@ const ENGLISH = {
   "exit.confirm": "Exit app",
   "exit.stay": "Keep app open",
   "exit.body": "You can open it again from the Apps row.",
+  "exit.browserBody": "This will close the current browser tab if your browser allows it.",
+  "exit.browserBlocked":
+    "Your browser did not close this tab. Close it using the browser's tab controls.",
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof ENGLISH;
@@ -1428,6 +1431,9 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "exit.confirm": "خروج از برنامه",
   "exit.stay": "باز نگه داشتن برنامه",
   "exit.body": "می‌توانید آن را دوباره از ردیف برنامه‌ها باز کنید.",
+  "exit.browserBody": "اگر مرورگر اجازه دهد، زبانهٔ فعلی مرورگر بسته می‌شود.",
+  "exit.browserBlocked":
+    "مرورگر این زبانه را نبست. آن را با کنترل‌های زبانه در مرورگر ببندید.",
 };
 
 const completedCatalog = (

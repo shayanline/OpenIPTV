@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { KEY, remoteKeyCode } from "../src/hooks/useRemote";
 import { useLongPress } from "../src/hooks/useLongPress";
 import { Confirm } from "../src/components/Confirm";
+import { ExitDialog } from "../src/components/ExitDialog";
 import { OptionPicker } from "../src/components/OptionPicker";
 import { PlaybackDrawer } from "../src/components/playback/PlaybackDrawer";
 import {
@@ -131,13 +132,21 @@ test("the option picker's capture listener accepts LG Back", () => {
   expect(document.activeElement === trigger).toBe(true);
 });
 
-test("only a TV profile asks the host to close the application", () => {
+test("browser tabs and TV profiles ask their host to close", () => {
   const close = vi.spyOn(window, "close").mockImplementation(() => {});
   closeTVApp();
-  expect(close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
   selectTarget("webos");
   closeTVApp();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+test("a blocked browser exit explains how to close the tab instead", () => {
+  const close = vi.spyOn(window, "close").mockImplementation(() => {});
+  render(<ExitDialog onCancel={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Exit app" }));
   expect(close).toHaveBeenCalledOnce();
+  expect(Boolean(screen.queryByText(/Close it using the browser's tab controls/))).toBe(true);
 });
 
 test.each([

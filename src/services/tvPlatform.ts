@@ -1,6 +1,7 @@
+import { androidCommand, onAndroid } from "./android";
 import { isTVTarget, TV_TARGETS, type TVTarget } from "./tvTargets";
 
-export type Platform = TVTarget | "tizen" | "browser";
+export type Platform = TVTarget | "tizen" | "android" | "browser";
 
 /**
  * Release packages select their platform explicitly. A browser user agent must never
@@ -8,6 +9,7 @@ export type Platform = TVTarget | "tizen" | "browser";
  */
 export function platform(): Platform {
   if (typeof window === "undefined") return "browser";
+  if (onAndroid()) return "android";
   if (window.webapis?.avplay) return "tizen";
   const target = document
     .querySelector<HTMLMetaElement>('meta[name="openiptv-platform"]')
@@ -26,12 +28,17 @@ export function platformName(): string {
   const target = platform();
   if (target === "browser") return "Browser";
   if (target === "tizen") return "Samsung Tizen";
+  if (target === "android") return "Android TV";
   return TV_TARGETS[target].name;
 }
 
 export function closeTVApp(): void {
   if (typeof window === "undefined") return;
   try {
+    if (onAndroid()) {
+      androidCommand({ action: "exit" });
+      return;
+    }
     const application = (
       window as unknown as {
         tizen?: { application?: { getCurrentApplication(): { exit(): void } } };
@@ -39,8 +46,8 @@ export function closeTVApp(): void {
     ).tizen?.application;
     if (application) {
       application.getCurrentApplication().exit();
-    } else if (isTV()) {
-      // LG and Titan document window.close. Vega's wrapper handles onCloseWindow.
+    } else {
+      // Browsers may refuse to close tabs that were not opened by a script.
       window.close();
     }
   } catch {

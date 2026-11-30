@@ -11,9 +11,13 @@ Shared control layouts center labels and icons. SVG icons use one scale aware op
 
 ## TV platform identity
 
-The application is shared across Samsung, the browser and experimental TV candidates. `src/services/tvTargets.ts` owns candidate identities, delivery formats and native HLS preferences. Release staging adds an explicit platform marker while retaining the same classic application script and hls.js asset. It removes the Samsung API bootstrap and socket assets. User agent strings never enable device APIs.
+The application is shared across Samsung, the browser, the experimental Android TV host and other TV candidates. `src/services/tvTargets.ts` owns web candidate identities, delivery formats and native HLS preferences. Web candidate staging adds an explicit platform marker while retaining the same classic application script and hls.js asset. It removes the Samsung API bootstrap and socket assets. User agent strings never enable device APIs.
 
 The remote adapter normalises platform keys for the shared handler, capture listeners, held keys and playback drawers. Samsung's AVPlay retains priority when available. Other TV profiles prefer native HLS when it is reported as available, while compatibility repair uses hls.js. The current player's generation guards, native startup recovery and saved positions remain shared.
+
+Android is selected by the native host's `OpenIPTVAndroid` bridge. Its WebView hosts only the packaged application origin and forwards remote keys into the shared handlers. Confirmations explicitly activate their focused button for synthetic Enter events, since those events have no browser default click. Exit sends the native activity command on Android, uses the vendor exit route on a TV and attempts `window.close()` in a browser. When the browser leaves its tab open, the dialog explains manual closure.
+
+The Android player adapter translates Media3 state into the current player event and clock contracts. Session identities reject callbacks from a superseded tune. Native lifecycle messages enter the same visibility and recovery coordinator as DOM visibility changes, so duplicate notifications do not suspend or restore twice. Android does not create an HTML video element over its native video surface. Its network route serves provider and artwork resources through the local app origin, keeps HTTP provider addresses unchanged and retains normal HTTPS certificate checks.
 
 Samsung socket repair and local remote access stay Samsung features. Candidate packages exclude those assets and never attempt Vite's development relay on a static host. Installation and the device evidence required before claiming support are documented in [TV platform candidates](tv-platforms.md).
 

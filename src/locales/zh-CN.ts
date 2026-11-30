@@ -593,6 +593,8 @@ export default {
   "exit.confirm": "退出应用",
   "exit.stay": "保持应用打开",
   "exit.body": "您可以从应用行再次打开它。",
+  "exit.browserBody": "如果浏览器允许，此操作将关闭当前浏览器标签页。",
+  "exit.browserBlocked": "浏览器未关闭此标签页。请使用浏览器的标签页控件将其关闭。",
   "lineup.playlistSettings": "播放列表设置",
   "lineup.categoryVisibility": "分类可见性",
   "lineup.channelVisibility": "频道可见性",

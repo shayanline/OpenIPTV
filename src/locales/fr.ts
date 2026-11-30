@@ -644,6 +644,9 @@ export default {
   "exit.confirm": "Quitter l’application",
   "exit.stay": "Garder l’application ouverte",
   "exit.body": "Vous pourrez le rouvrir depuis la rangée des applications.",
+  "exit.browserBody": "L'onglet actuel se fermera si votre navigateur l'autorise.",
+  "exit.browserBlocked":
+    "Votre navigateur n'a pas fermé cet onglet. Fermez-le à l'aide des commandes d'onglet du navigateur.",
   "lineup.playlistSettings": "Réglages de la playlist",
   "lineup.categoryVisibility": "Visibilité des catégories",
   "lineup.channelVisibility": "Visibilité des chaînes",

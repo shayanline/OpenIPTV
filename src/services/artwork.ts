@@ -1,4 +1,5 @@
 import * as disk from "./disk";
+import { networkUrl } from "./android";
 import { performArtworkOperation } from "./artwork-operations";
 import { artworkOperation } from "./artwork-worker-client";
 import { whenIdle } from "./idle";
@@ -432,7 +433,7 @@ async function fetchBlob(url: string, signal?: AbortSignal): Promise<Blob> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let consumed = false;
   try {
-    response = await fetch(url, {
+    response = await fetch(networkUrl(url), {
       mode: "cors",
       credentials: "omit",
       signal: controller.signal,

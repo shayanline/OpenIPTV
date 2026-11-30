@@ -34,8 +34,8 @@ body:
     id: television
     attributes:
       label: Which television
-      description: Give the TV or streaming device model and year, or the browser and version. Do not include its serial number.
-      placeholder: Samsung QN90A, LG OLED C1, Philips model, Fire TV device, or desktop Chrome
+      description: Give the TV, streaming device or Android TV emulator model, or the browser and version. Do not include its serial number.
+      placeholder: Samsung QN90A, LG OLED C1, Android TV API 36 emulator, or desktop Chrome
     validations:
       required: true
 
@@ -45,6 +45,7 @@ body:
       label: Platform
       options:
         - Samsung Tizen
+        - Android TV experimental
         - LG webOS candidate
         - Titan OS candidate
         - VIDAA candidate
@@ -60,7 +61,7 @@ body:
     attributes:
       label: TV OS and firmware
       description: Use the TV or device settings for its OS and firmware versions. Leave blank if unavailable.
-      placeholder: Tizen 7.0, webOS TV 6.0, or the version shown by your device
+      placeholder: Tizen 7.0, webOS TV 6.0, Android API 36, or the version shown by your device
 
   - type: textarea
     id: installation
@@ -81,10 +82,11 @@ body:
     id: compatibility
     attributes:
       label: Is compatibility mode on?
-      description: Open Settings > Playback. It is off unless you turned it on.
+      description: Open Settings > Playback. It is off unless you turned it on, and is unavailable on Android TV.
       options:
         - "Off, the default"
         - "On"
+        - "Unavailable on Android TV"
         - "I do not know"
 
   - type: textarea

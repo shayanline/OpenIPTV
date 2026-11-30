@@ -645,6 +645,9 @@ export default {
   "exit.confirm": "Salir de la aplicación",
   "exit.stay": "Mantener la aplicación abierta",
   "exit.body": "Puedes volver a abrirlo desde la fila de aplicaciones.",
+  "exit.browserBody": "Esta acción cerrará la pestaña actual si el navegador lo permite.",
+  "exit.browserBlocked":
+    "El navegador no ha cerrado esta pestaña. Ciérrala usando los controles de pestañas del navegador.",
   "lineup.playlistSettings": "Ajustes de la lista",
   "lineup.categoryVisibility": "Visibilidad de categorías",
   "lineup.channelVisibility": "Visibilidad de canales",

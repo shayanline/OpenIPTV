@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { initializeAndroid, onAndroid } from "./services/android";
 import { useSettings } from "./stores/settings";
 import { applyDocumentLocale, resolveLocale } from "./services/locale";
 import { markCapabilities } from "./services/capabilities";
@@ -21,6 +22,10 @@ window.addEventListener("vite:preloadError", (event) => {
  */
 if (typeof window !== "undefined" && "webapis" in window) {
   document.documentElement.classList.add("tizen");
+}
+if (onAndroid()) {
+  document.documentElement.classList.add("android");
+  initializeAndroid();
 }
 
 applyDocumentLocale(resolveLocale(useSettings.getState().locale));

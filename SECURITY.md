@@ -18,9 +18,13 @@ Samsung's remote access server in `src/services/remoteServer.ts` is a separate p
 
 Hosted app delivery adds the app's hosting origin as a trust boundary. The host controls the code that can read the app's browser storage. Each hosted TV target should have a dedicated origin, and provider credentials must not appear in launch URLs, hosting configuration or public logs. Report a way for playlist or provider content to replace the application code or escape its intended origin boundary.
 
+The Android TV host restricts navigation and its native message bridge to the packaged application origin. Provider and artwork requests use a native resource route because providers may not allow browser CORS requests. That route is not a local network listener and does not grant remote access to the app. It supports HTTP providers by design while retaining HTTPS certificate validation. Report an origin bypass, unintended native command access or credential disclosure privately.
+
 The Vega integration kit requires an official SDK project before it becomes an installable package. Review that project's privileges, dependencies and update process before distribution. The kit does not establish that a generated VPKG is secure or compatible with every device.
 
 ## What is not a vulnerability here
+
+Android release APKs are unsigned and must be signed before installation. Keep signing keys and passwords out of source control, public logs and build artifacts. An unsigned download or a signature mismatch when replacing a debug build is not itself a vulnerability.
 
 A playlist containing content that the viewer has no right to access is not itself a vulnerability in the player. OpenIPTV ships no channels and sends no analytics. Expected network requests include application assets from the hosting origin, the configured playlist or provider API, programme information, streams and artwork. Samsung remote access can also serve an authorised device on the local network. Report unexpected destinations or disclosure of private data through any of those paths.
 

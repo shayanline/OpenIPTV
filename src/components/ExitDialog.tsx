@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { useLocale } from "../hooks/useLocale";
-import { closeTVApp } from "../services/tvPlatform";
+import { closeTVApp, isTV } from "../services/tvPlatform";
 import { Confirm } from "./Confirm";
 
 /**
@@ -18,10 +19,11 @@ export function ExitDialog({
   onCancel: () => void;
 }) {
   const { t } = useLocale();
+  const [blocked, setBlocked] = useState(false);
   return (
     <Confirm
       title={t("exit.question")}
-      body={t("exit.body")}
+      body={t(blocked ? "exit.browserBlocked" : isTV() ? "exit.body" : "exit.browserBody")}
       confirmLabel={t("exit.confirm")}
       cancelLabel={t("exit.stay")}
       destructive
@@ -30,6 +32,7 @@ export function ExitDialog({
       onConfirm={() => {
         onConfirm?.();
         exitApp();
+        if (!isTV() && !window.closed) setBlocked(true);
       }}
       onCancel={onCancel}
     />

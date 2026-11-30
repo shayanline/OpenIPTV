@@ -6,13 +6,13 @@
 [![Licence](https://img.shields.io/github/license/shayanline/OpenIPTV)](LICENSE)
 [![Tizen](https://img.shields.io/badge/Tizen-5.5%2B-00a4ef)](https://developer.samsung.com/smarttv/develop/specifications/tv-model-groups.html)
 
-OpenIPTV is an open source IPTV player for Samsung Tizen TVs. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
+OpenIPTV is an open source IPTV player for Samsung Tizen TVs, with an experimental Android TV app. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
 
-Use your TV remote to browse, search and organise channels. You can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
+Use your TV remote to browse, search and organise channels. On Samsung TVs, you can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
 
 Your playlists, preferences and favourites stay on your device. No OpenIPTV account is required, and the app has no advertising, analytics or project operated service.
 
-For LG webOS, Titan OS, VIDAA, VIZIO or Amazon Vega, see [Other TV platforms](#other-tv-platforms) for experimental installation routes and their current limits.
+To try Android TV, follow [Android TV setup](#try-android-tv). For LG webOS, Titan OS, VIDAA, VIZIO or Amazon Vega, see [Other TV platforms](#other-tv-platforms) for experimental installation routes and their current limits.
 
 > [!TIP]
 > [Try OpenIPTV in your browser](https://shayanline.github.io/OpenIPTV) using the arrow keys and Enter as the directional pad and OK button. To try a sample, copy the address of the [demo playlist](https://shayanline.github.io/OpenIPTV/demo/nasa.m3u) into the playlist field. Some providers work only in the TV app because of [browser limitations](#browser-limitations).
@@ -91,12 +91,28 @@ Apps2Samsung signs the package for your TV because retail TVs require a signatur
 
 You can also install through the Apps2Samsung Android app. When installing from a phone, enter the phone's IP address in Developer mode instead of the computer's.
 
+## Try Android TV
+
+The Android TV app shares the interface and playlists with the Samsung app, while Android Media3 plays the video. It is available for emulator evaluation. Physical Android TV compatibility and Play Store distribution remain unvalidated.
+
+Prepare Android Studio and an Android TV virtual device using the [Android setup guide](docs/android.md). From a source checkout with the Node version in [`.nvmrc`](.nvmrc), run:
+
+```bash
+npm ci
+npm run android:run
+```
+
+The command builds an installable debug APK, selects a running TV emulator and opens the app. It will not select a phone or physical device. The [Android guide](docs/android.md) covers playlist entry, controls, updates and troubleshooting.
+
+Releases that include this port also offer `OpenIPTV-android-unsigned.apk` with its checksum and release metadata. This APK requires [local signing before installation](docs/android.md#release-apks-and-signing). It is separate from the debug APK used by the emulator command.
+
 ## Other TV platforms
 
 These targets share the application source, but they remain experimental. They require real TV validation, and their official store distribution has not been completed.
 
 | Your platform | Release artifact | Installation route and current limit |
 |:--|:--|:--|
+| Android TV | `OpenIPTV-android-unsigned.apk` | Follow the [Android guide](docs/android.md) to sign the release APK or build a debug APK for the TV emulator. Physical device acceptance remains pending. |
 | LG webOS | `OpenIPTV-webos.ipk` | Use [LG Developer Mode](docs/tv-platforms.md#install-on-lg-webos), which requires an active development session. |
 | Titan OS | `OpenIPTV-titan.zip` | Host the extracted app and launch it through [Titan DevView](docs/tv-platforms.md#try-titan-os), which requires portal access and a paired TV. |
 | VIDAA | `OpenIPTV-vidaa-candidate.zip` | Complete the [VIDAA partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
@@ -210,6 +226,8 @@ Browsers can also support fewer codecs and containers than the TV's Samsung AVPl
 
 Embedded audio and subtitle tracks may be unavailable to the browser even when the TV can select them. Use a provider HLS source with alternate tracks when one is available.
 
+Exit app asks the browser to close the current tab. Browsers can refuse this for tabs they did not open through a script. If the app reports that the tab stayed open, close it using the browser's tab controls.
+
 ### Common issues
 
 <details>
@@ -219,7 +237,7 @@ Embedded audio and subtitle tracks may be unavailable to the browser even when t
 - **Installation reports certificate error 118 or -12.** The package was not signed for your TV. [Apps2Samsung](#install-with-apps2samsung) signs it for the connected set on every supported version. [TizenBrew](#install-with-tizenbrew) does so from Tizen 7 onwards. Otherwise, follow [Build and sign manually](#build-and-sign-manually).
 - **Installation reports that the author certificate does not match.** The existing copy and the replacement use different author certificates. Follow [Update an installed copy](#update-an-installed-copy), including its warning about saved data.
 - **A playlist address is refused.** Check the supported source details under [Add playlists](#add-playlists).
-- **An Xtream stream will not play.** Try the other live stream format under [Add playlists](#add-playlists). The packaged TV app retries eligible HTTPS connection failures once over HTTP. The hosted HTTPS demo cannot do this because browsers block mixed content. See the [design notes](docs/design.md) and [testing notes](docs/testing.md) for development and simulator behaviour.
+- **An Xtream stream will not play.** Try the other live stream format under [Add playlists](#add-playlists). The packaged Samsung app retries eligible HTTPS connection failures once over HTTP. The hosted HTTPS demo cannot do this because browsers block mixed content. Android keeps the configured provider protocol and validates HTTPS certificates. See the [design notes](docs/design.md) and [testing notes](docs/testing.md) for development and simulator behaviour.
 - **A channel shows one frame and stops.** Turn on Compatibility mode under Settings, then Playback.
 - **A remote key does nothing.** Open Settings, About, Support, Diagnostics, then Remote buttons. Compare the result with the [remote button reference](#remote-button-reference).
 - **Logos are slow to appear.** Turn Show channel logos off under Settings, then Appearance.

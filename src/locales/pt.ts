@@ -641,6 +641,9 @@ export default {
   "exit.confirm": "Sair da aplicação",
   "exit.stay": "Manter a aplicação aberta",
   "exit.body": "Pode abri-lo novamente na linha de aplicações.",
+  "exit.browserBody": "Esta ação fecha o separador atual se o navegador o permitir.",
+  "exit.browserBlocked":
+    "O navegador não fechou este separador. Feche-o através dos controlos de separadores do navegador.",
   "lineup.playlistSettings": "Definições da playlist",
   "lineup.categoryVisibility": "Visibilidade das categorias",
   "lineup.channelVisibility": "Visibilidade dos canais",

@@ -4,13 +4,14 @@ OpenIPTV keeps its React interface and application logic in one codebase. The ne
 
 | Platform | Release artifact | How to try it | Remaining distribution gate |
 |:--|:--|:--|:--|
+| Android TV | `OpenIPTV-android-unsigned.apk`. | Sign the release APK or build and install a debug APK using the [Android TV guide](android.md). | Validate on physical Android TVs and establish release signing before store distribution. |
 | LG webOS | `OpenIPTV-webos.ipk` and `OpenIPTV-webos.zip`. | Install the IPK through Developer Mode using the steps below. | Validate on real LG TVs, then submit through LG Seller Lounge. |
 | Titan OS | `OpenIPTV-titan.zip`. | Host the extracted files and register the entry URL in Titan DevView. | Obtain portal access, validate on a paired TV and pass Titan QA. |
 | VIDAA | `OpenIPTV-vidaa-candidate.zip`. | Use the hosted candidate through the partner testing process. | Obtain partner documentation, implement any required device integration and pass certification. |
 | VIZIO | `OpenIPTV-vizio-candidate.zip`. | Use the hosted candidate on a device authorised by VIZIO. | Obtain partner documentation, implement any required device integration and pass certification. |
 | Amazon Vega | `OpenIPTV-vega-kit.zip`. | Integrate the shared web bundle and wrapper into an official Vega WebView template. | Build a VPKG with the Vega SDK, validate on hardware and complete Amazon submission. |
 
-Every candidate includes `platform-release.json`, which identifies its target and version. It records hardware validation and store publication as false. The release index, `OpenIPTV-ports.json`, lists the artifacts and their checksums. GitHub release assets are independent of official TV stores.
+Each web candidate includes `platform-release.json`, which identifies its target and version. It records hardware validation and store publication as false. The release index, `OpenIPTV-ports.json`, lists those web artifacts and their checksums. The native Android APK has a separate `OpenIPTV-android.json` containing its version, version code, checksum and unsigned status. GitHub release assets are independent of official TV stores.
 
 ## Choose the right download
 
@@ -18,7 +19,11 @@ Use the assets attached to a release that includes the TV port workflow. Earlier
 
 The LG IPK is the only new artifact that this workflow prepares for direct installation through a vendor's developer tools. Its companion ZIP contains web app sources. Titan, VIDAA and VIZIO ZIPs need hosting and vendor access, while the Vega ZIP needs an SDK build. Renaming a file extension does not convert an artifact into a different platform's package.
 
+The Android release APK is unsigned and cannot be installed until it is signed. For emulator evaluation, `npm run android:run` builds a debug APK with a local debug signature and installs it. The [Android signing and update instructions](android.md#release-apks-and-signing) explain why these installations have different update identities.
+
 A manual Actions run provides an `OpenIPTV-TV-ports` artifact instead of publishing a release. Download and extract that outer artifact archive before selecting the platform file inside it. Check the platform file against its accompanying `.sha256` file. Do not compare the checksum of the outer Actions archive with the checksum of an IPK inside it.
+
+The native Android files are in a separate `OpenIPTV-Android` Actions artifact. They are not part of `OpenIPTV-TV-ports` or its web archive smoke checks.
 
 ## Install on LG webOS
 
@@ -133,7 +138,7 @@ Hosted TV candidates do not use Vite's development HTTP relay. Static production
 
 ## Release and official distribution
 
-CI and the release workflow build the shared app once, package the candidates and run the artifact smoke gate. LG packaging uses the pinned official CLI. Tags attach the individual artifacts and checksums alongside the existing Samsung widget. A manual dry run uploads build artifacts without publishing a release or deploying the browser demo.
+CI builds the Android debug host and runs Android lint. The release workflow builds an unsigned Android release APK and runs lint for that variant. Gradle supplies the shared web build, which the Samsung widget and other TV packages reuse. Their web archive smoke gate remains separate from Android emulator checks. LG packaging uses the pinned official CLI. Tags attach the individual artifacts and checksums alongside the existing Samsung widget. A manual dry run uploads build artifacts without publishing a release or deploying the browser demo.
 
 Before cutting a version, rehearse the workflow with its default `dry-run` setting. Download the Actions artifact, identify the platform file inside it and complete the device checklist against that exact file or hosted bundle. An Actions run does not publish the candidates to a TV store. The current automated smoke gate also does not establish decoder compatibility or validate the Vega SDK wrapper.
 

@@ -603,6 +603,9 @@ export default {
   "exit.confirm": "ऐप से बाहर निकलें",
   "exit.stay": "ऐप खुला रखें",
   "exit.body": "आप इसे Apps row से फिर खोल सकते हैं।",
+  "exit.browserBody": "अगर आपका ब्राउज़र अनुमति देता है, तो यह मौजूदा ब्राउज़र टैब बंद कर देगा।",
+  "exit.browserBlocked":
+    "आपके ब्राउज़र ने यह टैब बंद नहीं किया। इसे ब्राउज़र के टैब नियंत्रणों से बंद करें।",
   "lineup.playlistSettings": "प्लेलिस्ट सेटिंग्स",
   "lineup.categoryVisibility": "श्रेणी दृश्यता",
   "lineup.channelVisibility": "चैनल दृश्यता",

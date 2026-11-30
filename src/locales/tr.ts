@@ -621,6 +621,9 @@ export default {
   "exit.confirm": "Uygulamadan çık",
   "exit.stay": "Uygulamayı açık tut",
   "exit.body": "Uygulamalar satırından yeniden açabilirsiniz.",
+  "exit.browserBody": "Tarayıcınız izin verirse geçerli tarayıcı sekmesi kapatılır.",
+  "exit.browserBlocked":
+    "Tarayıcınız bu sekmeyi kapatmadı. Tarayıcının sekme kontrollerini kullanarak kapatın.",
   "lineup.playlistSettings": "Çalma listesi ayarları",
   "lineup.categoryVisibility": "Kategori görünürlüğü",
   "lineup.channelVisibility": "Kanal görünürlüğü",
