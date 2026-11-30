@@ -90,6 +90,7 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.webkit:webkit:1.15.0")
     implementation("androidx.media3:media3-exoplayer:1.9.4")

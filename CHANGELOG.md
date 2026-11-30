@@ -4,7 +4,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
-- Android TV gains an experimental app with native playback, emulator installation and unsigned release APKs.
+- Android TV gains an experimental app with native playback, direct phone pairing, emulator installation and unsigned release APKs.
 - Exit confirmation accepts Android remote input, while browser exit attempts to close the tab and explains when manual closure is required.
 - LG webOS gains experimental IPK packaging and a helper for installation through Developer Mode.
 - Titan OS gains a hosted application candidate. VIDAA and VIZIO candidates require partner integration, while the Amazon Vega kit requires an official SDK project.

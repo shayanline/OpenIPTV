@@ -19,7 +19,13 @@ Android is selected by the native host's `OpenIPTVAndroid` bridge. Its WebView h
 
 The Android player adapter translates Media3 state into the current player event and clock contracts. Session identities reject callbacks from a superseded tune. Native lifecycle messages enter the same visibility and recovery coordinator as DOM visibility changes, so duplicate notifications do not suspend or restore twice. Android does not create an HTML video element over its native video surface. Its network route serves provider and artwork resources through the local app origin, keeps HTTP provider addresses unchanged and retains normal HTTPS certificate checks.
 
-Samsung socket repair and local remote access stay Samsung features. Candidate packages exclude those assets and never attempt Vite's development relay on a static host. Installation and the device evidence required before claiming support are documented in [TV platform candidates](tv-platforms.md).
+Samsung socket repair remains a Samsung feature. Candidate web packages exclude those assets and never attempt Vite's development relay on a static host. Installation and the device evidence required before claiming support are documented in [TV platform candidates](tv-platforms.md).
+
+Direct management uses a shared protocol over a native transport. `remoteTransport.ts` selects Samsung's socket worker or Android's host bridge. `remoteServer.ts` owns pairing, authorisation and routing for both. Responses remain bound to the transport that accepted their request, so a delayed response cannot enter a replacement connection. Android also gives each transport a generation identifier and keeps request IDs unique across foreground sessions.
+
+Android's listener serves only the dashboard and its required assets. It forwards API requests into the WebView rather than implementing another authentication or application state layer. Private IPv4 and loopback peers are accepted, while Host values must use a private IPv4 address, `127.0.0.1` or `localhost`. Foreign Origins and ambiguous HTTP framing are rejected. Client counts, request sizes and connection lifetimes are bounded. The listener closes when the Activity backgrounds, then resumes if still requested. Paired device records remain in the shared app's storage.
+
+Hosted TV applications have no standard incoming socket API. Their platform identity alone cannot enable a management server. The [direct pairing matrix](tv-platforms.md#direct-pairing-and-the-management-dashboard) records the native routes and vendor restrictions, including LG's restriction against serving incoming connections.
 
 ## The screen is a stack
 
@@ -223,13 +229,13 @@ written. Settings has a Refresh that ignores all of it.
 
 Typing a playlist address with a television remote is the hardest part of first use, so the TV welcome screen offers the same task on a phone without removing the original path. A vertical divider keeps the manual form on the left and gives the QR code and pairing instructions the right side. The manual form remains complete and usable when local networking is unavailable. Desktop browsers show only the centred manual form because a browser cannot listen for connections from another device.
 
-The television serves the remote interface itself on its private address. `services/remoteServer` owns a dedicated WebAssembly socket, while `services/deviceAccess` creates expiring pairing sessions and stores one credential verifier per authorised device. The remote device sends typed commands through `services/remoteProtocol`, and the existing stores remain the only source of playlist and settings state.
+The television serves the remote interface itself on its private address through a native transport. Samsung uses a dedicated WebAssembly socket, while Android owns a native HTTP listener. `services/deviceAccess` creates expiring pairing sessions and stores one credential verifier per authorised device. The remote device sends typed commands through `services/remoteProtocol`, and the existing stores remain the only source of playlist and settings state.
 
 The entry page loads Samsung's product API library before the application script. Samsung resolves `$WEBAPIS` to its system library, while desktop browsers receive an empty local fallback at that address. The production bundle is a deferred classic IIFE because the widget filesystem can omit the JavaScript MIME type required by module scripts. Application imports, including VOD, are bundled together. The separate hls.js UMD asset loads only on the browser playback path, with one shared request, a bounded wait and retry after failure. Development keeps native module imports. A missing or throwing Network API becomes an unavailable server state with an error notification. The device action stays mounted during restart, so focus remains on it until the viewer moves elsewhere. Restart completion never moves focus back.
 
 This is local HTTP on a trusted home network. There is no account, hosted relay, analytics request or cloud copy of playlist addresses. OpenIPTV must be running and both devices must be able to reach each other. Browser storage belongs to the television address, so a changed address requires pairing again.
 
-The management socket and compatibility socket are separate artifacts with separate owners. The management worker binds only to the reported private address and serves three fixed phone assets plus versioned API routes. The compatibility worker remains loopback only and cannot serve management data.
+The management socket and compatibility socket have separate owners. Samsung's management worker binds only to the reported private address and serves fixed phone assets plus versioned API routes. Android accepts private IPv4 and loopback clients through its own listener, while it forwards API routes to the same shared authorisation code. The compatibility worker remains loopback only and cannot serve management data.
 
 ### Paired phone lineup management
 

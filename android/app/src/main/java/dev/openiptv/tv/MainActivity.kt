@@ -29,6 +29,7 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private var browser: WebView? = null
     private var playback: AndroidPlayer? = null
+    private val management by lazy { AndroidRemoteServer(assets, ::send) }
     private var reply: JavaScriptReplyProxy? = null
     private var editing = false
     private var foreground = false
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
             }
             "editing" -> editing = command.optBoolean("value")
             "exit" -> finish()
+            "remote:start", "remote:stop", "remote:response" -> management.handle(command)
             "play" -> engine.play(command, foreground)
             "fit" -> engine.setFit(command.optString("fit"))
             "mute" -> engine.setMuted(command.optBoolean("muted"))
@@ -216,6 +218,7 @@ class MainActivity : ComponentActivity() {
         foreground = true
         browser?.resumeTimers()
         browser?.onResume()
+        management.resume()
         playback?.restore()
         send(JSONObject().put("type", "visibility").put("hidden", false))
         hideSystemBars()
@@ -223,6 +226,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         foreground = false
+        management.suspend()
         send(JSONObject().put("type", "visibility").put("hidden", true))
         playback?.suspendPlayback()
         browser?.onPause()
@@ -231,6 +235,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        management.stop()
         reply = null
         playback?.stop()
         playback = null

@@ -79,6 +79,7 @@ src/
   services/deviceAccess.ts pairing sessions and authorised device credentials
   services/remoteProtocol.ts the state and commands exposed through remote access
   services/remoteServer.ts the private network server lifecycle and API boundary
+  services/remoteTransport.ts native management transports and direct server capability checks
   services/manifest.ts     reading and repairing a playlist, as pure functions
   services/repair.ts       serving a repaired playlist to AVPlay over a loopback socket
   services/artwork.ts      bounded poster and logo queues, bitmap limits and backdrop leases
@@ -171,11 +172,7 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
   buffer without changing the source URL for healthy streams. Healthy verdicts are remembered per
   playlist address in a bounded cache, then revalidated with HTTP validators or a fresh manifest
   comparison.
-- **Each socket has one owner, and neither owner may control the other's socket.** `services/repair`
-  exclusively owns the ephemeral loopback manifest socket and closes it when repair is not needed.
-  `services/remoteServer` exclusively owns the fixed private network management socket and closes it
-  before terminating its worker. A worker terminated without closing leaves its platform socket held
-  for the life of the app.
+- **Each socket has one owner, and neither owner may control the other's socket.** `services/repair` exclusively owns the ephemeral loopback manifest socket and closes it when repair is not needed. `services/remoteServer` controls the management transport through `services/remoteTransport`. The Samsung worker owns its listener, while `AndroidRemoteServer.kt` owns the Android listener. Each transport closes its sockets before shutdown. Pairing and command authorisation remain shared. A Samsung worker terminated without closing leaves its platform socket held for the life of the app.
 - **A new runtime dependency has to be written into `public/THIRD-PARTY-NOTICES.md` by hand.** That
   file and the licence texts beside it are in `public/` rather than the repository root on purpose,
   because Vite copies that directory verbatim and the obligation is toward whoever installs the

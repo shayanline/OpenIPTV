@@ -122,9 +122,26 @@ Keep the preceding artifact and hosting directory for recovery. An older install
 | The UI loads but the playlist or stream fails. | Check provider CORS, HTTPS, certificate and codec requirements using the playback limits below. Native playback does not remove restrictions on playlist downloads or provider API calls. |
 | A remote key does nothing. | Record its raw code using Settings, About, Support, Diagnostics, then Remote buttons. Include the platform, model, firmware and installation route in the bug report. VIDAA and VIZIO numeric key integration is still pending. |
 | Settings appear to reset after a hosted update. | Check whether the origin changed. Restore the previous origin and use the same dedicated origin for future versions. |
-| Phone pairing is missing. | Use the physical TV remote and on screen source setup. The local remote access service currently ships only for Samsung Tizen. |
+| Phone pairing is missing. | Samsung and Android use native management servers. Other targets require a supported native listener. See the direct pairing matrix below, or use the physical remote and on screen source setup. |
 
 When reporting a candidate issue, include its app version, release filename or source commit, checksum if available and the TV model with OS and firmware. Do not post provider URLs containing credentials, private hosting URLs, pairing codes or device identifiers. Use the [bug report form](https://github.com/shayanline/OpenIPTV/issues/new?template=bug_report.yml) for ordinary problems and the [private security reporting channel](https://github.com/shayanline/OpenIPTV/security/advisories/new) for vulnerabilities.
+
+## Direct pairing and the management dashboard
+
+Pairing sessions, authorised devices and dashboard commands are shared across platforms. The app enables direct access only when a native transport is available. No hosted relay or companion service is added by these ports.
+
+| Target | Direct server route | Current limit |
+|:--|:--|:--|
+| Samsung Tizen | Samsung Network API and the existing native socket worker. | Requires a private IPv4 address and working Samsung socket bindings. |
+| Android TV | The Android host's management listener on port 8976. | Requires the app in the foreground and a private IPv4 network. Physical device validation remains pending. |
+| LG webOS | No supported listener is included. | [LG's developer guidance](https://forum.webostv.developer.lge.com/t/open-http-server/9585) states that webOS TV cannot be used as a server. A JavaScript service does not establish permission to bypass that restriction. |
+| Titan OS, VIDAA and VIZIO | No native listener exists in the hosted candidates. | Browser JavaScript cannot accept incoming HTTP connections. A permitted vendor integration would be required. |
+| Amazon Vega | No management listener exists in the SDK integration kit. | An official SDK integration must supply a permitted native transport before direct pairing can be enabled. |
+| Desktop browser | No production listener. | The explicit development bridge remains a development tool. It is not bundled as a production relay. |
+
+The physical remote and manual playlist setup remain available where a direct server cannot run. A common application protocol cannot remove a vendor runtime restriction, so the pairing feature must not be described as available on every TV model. Extend the native transport boundary only with documented APIs and device evidence.
+
+For Android emulator access, follow the [port forwarding guide](android.md#pair-a-browser-with-the-android-app). Its displayed virtual network address is not a phone installation route.
 
 ## Playback and feature limits
 
@@ -132,13 +149,13 @@ The LG and hosted TV profiles prefer the native HLS player when the video elemen
 
 The playlist download is still a web request. A provider must allow the app's origin through CORS where the platform enforces it. Native stream playback does not remove CORS restrictions from M3U downloads, Xtream API calls, programme guide downloads or hls.js requests. An HTTPS host can also block plain HTTP resources as mixed content. Validate these cases on the actual target and explain unsupported providers instead of adding a public proxy or disabling TLS checks.
 
-Samsung's local manifest socket and local remote access server remain Samsung features. The new candidates do not ship those socket modules or advertise local remote access. Compatibility mode can use the existing hls.js repairing loader where MSE and CORS permit it. Native playback alone does not provide Samsung's manifest repair service.
+Samsung's local manifest socket remains a Samsung feature. The web candidates do not ship Samsung's socket modules or advertise direct pairing without a native listener. Android supplies its own management listener and does not use Samsung's socket modules. Compatibility mode can use the existing hls.js repairing loader where MSE and CORS permit it. Native playback alone does not provide Samsung's manifest repair service.
 
 Hosted TV candidates do not use Vite's development HTTP relay. Static production hosting does not supply that endpoint. Hosting the app also introduces a network request to the host at launch, so disclose that hosting arrangement in store privacy information.
 
 ## Release and official distribution
 
-CI builds the Android debug host and runs Android lint. The release workflow builds an unsigned Android release APK and runs lint for that variant. Gradle supplies the shared web build, which the Samsung widget and other TV packages reuse. Their web archive smoke gate remains separate from Android emulator checks. LG packaging uses the pinned official CLI. Tags attach the individual artifacts and checksums alongside the existing Samsung widget. A manual dry run uploads build artifacts without publishing a release or deploying the browser demo.
+CI builds the Android debug host and runs Android lint with the native HTTP unit tests. The release workflow builds an unsigned Android release APK, then runs lint and unit tests for that variant. Gradle supplies the shared web build, which the Samsung widget and other TV packages reuse. Their web archive smoke gate remains separate from Android emulator checks. LG packaging uses the pinned official CLI. Tags attach the individual artifacts and checksums alongside the existing Samsung widget. A manual dry run uploads build artifacts without publishing a release or deploying the browser demo.
 
 Before cutting a version, rehearse the workflow with its default `dry-run` setting. Download the Actions artifact, identify the platform file inside it and complete the device checklist against that exact file or hosted bundle. An Actions run does not publish the candidates to a TV store. The current automated smoke gate also does not establish decoder compatibility or validate the Vega SDK wrapper.
 

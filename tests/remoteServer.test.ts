@@ -89,7 +89,7 @@ test("simulated TV onboarding requires its explicit development query", async ()
 });
 
 describe("management lifecycle", () => {
-  test("reports a missing Samsung Network API without attempting a socket", async () => {
+  test("reports an unavailable native transport without attempting a socket", async () => {
     vi.stubGlobal("Worker", FakeWorker);
     const server = await load();
 
@@ -97,7 +97,7 @@ describe("management lifecycle", () => {
     expect(FakeWorker.instances).toHaveLength(0);
     expect(server.remoteAccessState()).toMatchObject({
       status: "unavailable",
-      error: "Samsung Network API is unavailable",
+      error: "This TV runtime does not provide a direct management server.",
     });
   });
 

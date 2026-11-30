@@ -8,6 +8,13 @@ import {
 } from "./deviceAccess";
 import { mutateRemoteLineup, queryRemoteLineup } from "./lineupProtocol";
 import { applyRemoteCommand, remoteSnapshot, type CommandRequest } from "./remoteProtocol";
+import {
+  createDirectRemoteTransport,
+  isPrivateIPv4,
+  type RemoteTransport,
+} from "./remoteTransport";
+
+export { directRemoteAccessSupported, isPrivateIPv4 } from "./remoteTransport";
 
 const PORT = 8976;
 const BODY_MAX = 64 * 1024;
@@ -53,7 +60,7 @@ let state: RemoteAccessState = {
   connectedDevice: "",
   error: "",
 };
-let worker: Worker | null = null;
+let worker: RemoteTransport | null = null;
 let developmentEvents: EventSource | null = null;
 let developmentStart: Promise<void> | null = null;
 let developmentGeneration = 0;
@@ -105,20 +112,6 @@ function validJsonPost(request: RemoteRequest): boolean {
   return (
     request.method === "POST" &&
     request.headers["content-type"]?.toLowerCase().startsWith("application/json") === true
-  );
-}
-
-export function isPrivateIPv4(value: string): boolean {
-  const parts = value.split(".");
-  if (parts.length !== 4) return false;
-  const bytes = parts.map(Number);
-  if (bytes.some((byte, index) => !/^\d+$/.test(parts[index]) || byte < 0 || byte > 255)) {
-    return false;
-  }
-  return (
-    bytes[0] === 10 ||
-    (bytes[0] === 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-    (bytes[0] === 192 && bytes[1] === 168)
   );
 }
 
@@ -432,11 +425,9 @@ export function startRemoteAccess(): void {
     return;
   }
   if (worker) return;
-  let address: string;
+  publish({ status: "starting", address: "", port: PORT, remotePath: "", error: "" });
   try {
-    const network = window.webapis?.network;
-    if (!network?.getIp) throw new Error("Samsung Network API is unavailable");
-    address = network.getIp();
+    worker = createDirectRemoteTransport();
   } catch (error) {
     publish({
       status: "unavailable",
@@ -447,29 +438,27 @@ export function startRemoteAccess(): void {
     });
     return;
   }
-  if (!isPrivateIPv4(address)) {
-    publish({ status: "unavailable", address: "", port: 0, error: "no private TV address" });
-    return;
-  }
-  publish({ status: "starting", address, port: PORT, remotePath: "", error: "" });
-  try {
-    worker = new Worker("./wasm/management-socket.worker.js");
-  } catch (error) {
-    publish({
-      status: "unavailable",
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return;
-  }
-  worker.onerror = ({ message }) => failWorker(message);
-  worker.onmessage = ({ data }) => {
-    const message = data as Record<string, unknown>;
+  const owned = worker;
+  owned.onerror = ({ message }) => {
+    if (worker === owned) failWorker(message);
+  };
+  owned.onmessage = ({ data: message }) => {
+    if (worker !== owned) return;
     if (message.type === "listening") {
+      const address = String(message.address);
+      const port = Number(message.port);
+      if (!isPrivateIPv4(address) || port !== PORT) {
+        failWorker("The management server did not report a private TV address.");
+        return;
+      }
       publish({
         status: "listening",
-        address: String(message.address),
-        port: Number(message.port),
+        address,
+        port,
       });
+    } else if (message.type === "paused") {
+      clearPairing();
+      publishIdle();
     } else if (message.type === "error") {
       failWorker(String(message.reason));
     } else if (message.type === "stopped") {
@@ -477,11 +466,11 @@ export function startRemoteAccess(): void {
     } else if (message.type === "request") {
       const request = message as unknown as WorkerRequest;
       void routeSafely(request).then((response) => {
-        worker?.postMessage({ type: "response", id: request.id, ...response });
+        if (worker === owned) owned.postMessage({ type: "response", id: request.id, ...response });
       });
     }
   };
-  worker.postMessage({ type: "start", address, port: PORT });
+  owned.postMessage({ type: "start", port: PORT });
 }
 
 export function stopRemoteAccess(): Promise<void> {

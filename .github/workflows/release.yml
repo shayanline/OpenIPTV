@@ -108,7 +108,7 @@ jobs:
 
       - name: Check the Android release host
         working-directory: android
-        run: ./gradlew --console=plain :app:lintRelease -PandroidVersionCode="$OPENIPTV_ANDROID_VERSION_CODE"
+        run: ./gradlew --console=plain :app:lintRelease :app:testDebugUnitTest -PandroidVersionCode="$OPENIPTV_ANDROID_VERSION_CODE"
         env:
           OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
 

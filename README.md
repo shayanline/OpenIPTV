@@ -8,7 +8,7 @@
 
 OpenIPTV is an open source IPTV player for Samsung Tizen TVs, with an experimental Android TV app. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
 
-Use your TV remote to browse, search and organise channels. On Samsung TVs, you can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
+Use your TV remote to browse, search and organise channels. On Samsung and Android TVs, you can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
 
 Your playlists, preferences and favourites stay on your device. No OpenIPTV account is required, and the app has no advertising, analytics or project operated service.
 
@@ -138,11 +138,15 @@ For Xtream sources, choose Live, Movies or Series from the navigation. You can s
 
 ## Remote access
 
+Remote access is available on Samsung Tizen and the experimental Android TV app. Other TV targets do not currently offer direct pairing. See the [direct pairing support matrix](docs/tv-platforms.md#direct-pairing-and-the-management-dashboard) for platform restrictions.
+
 Open Remote access from the first run screen or from Settings. Keep OpenIPTV running and connect your phone or tablet to the same trusted local network, then scan the QR code or enter the displayed address and pairing code.
 
 From a paired device, you can manage playlists, settings, application data and authorised devices. You can also control playback or rename, number, hide and reorder channels. The TV and phone use the same saved channel organisation, which leaves the provider playlist unchanged.
 
 The TV serves the interface at its private network address, with no hosted relay or cloud copy. Provider credentials and stream addresses remain on the TV. Pair devices only on a trusted local network.
+
+On Android, keep the app open while using the dashboard. Dashboard connections close when you press Home, but paired devices can reconnect when you return. When using an emulator, follow the [Android port forwarding instructions](docs/android.md#pair-a-browser-with-the-android-app) because its virtual network address is not directly reachable from your phone.
 
 The [Smart Remote](#remote-button-reference) includes navigation, number, colour, channel, volume and playback controls.
 

@@ -83,6 +83,28 @@ Do not uninstall the existing app or clear its storage to bypass a signature or 
 
 Physical Android TV support requires the [device acceptance evidence](tv-platforms.md#required-device-acceptance-evidence) for the exact signed artifact and intended device range. Google Play distribution, an Android App Bundle and store listing approval remain outside this port.
 
+## Pair a browser with the Android app
+
+Open Remote access during first use or from Settings. On a physical Android TV, connect the phone or computer to the same trusted private IPv4 network, then scan the displayed QR code or enter the displayed address and pairing code. The TV serves the existing management dashboard on port 8976. The shared pairing and device authentication code authorises access, and no relay or project operated service is used.
+
+Keep the app in the foreground while managing it. Home or another app closes the management listener and cancels an unfinished pairing session. Returning starts a new listener if remote access is still enabled, while previously authorised devices retain their credentials. Reopen the app after changing the TV's network so that it advertises its current address.
+
+The emulator's address, often `10.0.2.15`, belongs to its virtual network. A phone on the host computer's Wi-Fi cannot normally reach it. To try pairing in a browser on the computer, forward a local port to the selected TV emulator:
+
+```bash
+adb -s emulator-5554 forward tcp:18976 tcp:8976
+```
+
+With Remote access open on the emulator, visit the [forwarded management dashboard](http://127.0.0.1:18976) and enter the pairing code displayed on the TV. Use that address rather than the emulator's QR code. The forward does not make the emulator reachable from a separate phone.
+
+After testing, remove only that forward:
+
+```bash
+adb -s emulator-5554 forward --remove tcp:18976
+```
+
+Do not expose port 8976 or an adb forward to the internet. If the server cannot start, confirm that the app has a private IPv4 connection and that another process is not using its port. These instructions do not establish physical device compatibility.
+
 ## Add a playlist
 
 Enter an M3U address or your Xtream credentials through the same setup screen used by the Samsung app. No channels are bundled.
@@ -120,13 +142,12 @@ Use the emulator's keyboard controls or your computer keyboard to enter addresse
 
 ## What is included
 
-The port shares M3U and Xtream setup, browsing, search, favourites, settings, translations and finite video resume with the other platforms. Media3 supplies HLS, DASH and progressive playback, position and duration reporting, pause, seeking, picture fit and playback information. Android media controller play, pause and stop requests pass through the shared app controls.
+The port shares M3U and Xtream setup, browsing, search, favourites, settings, translations and finite video resume with the other platforms. Its native management listener also exposes the shared dashboard and pairing protocol. Media3 supplies HLS, DASH and progressive playback, position and duration reporting, pause, seeking, picture fit and playback information. Android media controller play, pause and stop requests pass through the shared app controls.
 
 When the Activity leaves the foreground, the host releases its decoder and media session. Returning recreates the player. Finite videos resume at the captured position, live channels rejoin their current stream and a viewer pause stays paused. Local storage uses a fixed application origin so APK updates retain the existing data. Clearing application data or uninstalling the APK removes it.
 
 The following features are outside this first port:
 
-- Phone pairing and the private network remote management server remain unavailable on Android.
 - Samsung's AVPlay compatibility repair and its Tizen socket workers are unused. The compatibility setting is hidden on Android.
 - Recording, background playback, DRM account integration and Play Store publication are not added.
 
@@ -136,13 +157,13 @@ An emulator's decoders do not establish what a physical Android TV supports. A s
 
 Follow the approval gate in [AGENTS.md](../AGENTS.md) before running verification. The [check selection table](testing.md#choosing-local-checks) remains authoritative for shared TypeScript, CSS and packaging changes.
 
-CI builds the debug host and runs `:app:lintDebug`. Release automation builds the unsigned release host and runs `:app:lintRelease`. Both reuse Gradle's web build for the other TV gates. Neither workflow runs an Android emulator or certifies physical playback.
+CI builds the debug host, runs `:app:lintDebug` and exercises the native HTTP parser through `:app:testDebugUnitTest`. Release automation builds the unsigned release host, then runs `:app:lintRelease` with the same parser tests through `:app:testDebugUnitTest`. The parser does not depend on a build variant, and the current Gradle configuration creates only debug unit tests. Both workflows reuse Gradle's web build for the other TV gates. Neither workflow runs an Android emulator or certifies physical playback.
 
 For Android host changes, build the debug APK and run Android lint:
 
 ```bash
 cd android
-./gradlew :app:assembleDebug :app:lintDebug
+./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
 Set `JAVA_HOME` and `ANDROID_HOME` first if your shell needs them. The Gradle web build is the same `npm run build` used by the other platforms, so reuse that successful build for the selected Samsung compatibility gates rather than rebuilding it separately.
@@ -156,6 +177,7 @@ In the running emulator, check the following:
 5. Press Home, return to the app and check both playing and paused video states. Close and reopen the app to check persisted playlists and preferences.
 6. Try an HTTP playlist and an invalid stream address, then confirm that errors offer a usable way back.
 7. Press Back until the exit confirmation appears, select Exit app with the D-pad and confirm with Enter. The app should close and return to the TV launcher.
+8. Pair a browser through the forwarded dashboard. Confirm that an unauthorised state request fails, then check authorised settings and playlist management. Press Home and confirm that the listener closes, return and confirm that the paired browser can authenticate again.
 
 The debug APK enables WebView inspection through [Chrome remote debugging](https://developer.chrome.com/docs/devtools/remote-debugging/webviews). Playlist addresses and provider credentials can appear in network requests, so redact them before sharing screenshots or logs.
 
@@ -164,6 +186,8 @@ The debug APK enables WebView inspection through [Chrome remote debugging](https
 `android/app/` contains the Kotlin host, native playback adapter and resource client. Its Gradle tasks build the existing Vite application and copy the result into generated Android assets. The Android packaging step removes the fixed initial zoom from the HTML viewport so WebView can fit the existing 1920 pixel layout to the emulator's density. The React entry point and UI remain shared. The launcher icon is copied from `public/icon.png`.
 
 `src/services/android.ts` owns host detection, remote events and native resource addresses. `src/services/androidPlayer.ts` translates playback commands and pushed native state for the existing player service. A session number prevents callbacks from a previous channel from affecting the current tune.
+
+`src/services/remoteTransport.ts` selects the native management transport without duplicating pairing or dashboard commands. `AndroidRemoteServer.kt` owns the Android listener and its clients. It forwards API requests to `remoteServer.ts`, limits concurrent work and closes outstanding requests when the app backgrounds or exits. `ManagementHttp.kt` validates private Host values and same origin requests, rejects ambiguous framing, bounds headers and bodies, and allows only dashboard assets. Its unit tests use the JVM without an Android emulator.
 
 The native bridge is exposed only to the bundled application origin and accepts messages only from its main frame. The WebView blocks navigation to provider pages, disables file and content access, and keeps mixed content blocked. Its native resource route accepts HTTP and HTTPS GET requests only. Media requests go directly through Media3. Native dependencies are confined to the Android build and do not enter the Samsung or browser JavaScript bundle.
 
