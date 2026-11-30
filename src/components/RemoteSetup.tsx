@@ -3,40 +3,54 @@ import { encode } from "uqr";
 import { useLocale } from "../hooks/useLocale";
 import type { PairingSessionView } from "../services/deviceAccess";
 import type { RemoteAccessState } from "../services/remoteServer";
+import { Icon } from "./Icon";
 
 export interface RemoteSetupProps {
   remoteAccess: RemoteAccessState;
-  onOpenPairing?: () => PairingSessionView | null;
+  onOpenPairing?: (renewOnExpiry?: boolean) => PairingSessionView | null;
   onCancelPairing?: () => void;
+  onRetry?: () => void;
   manualFallback?: boolean;
   headingLevel?: 2 | 4;
+  variant?: "onboarding" | "settings";
+  autoStart?: boolean;
+  embedded?: boolean;
 }
 
 export function RemoteSetup({
   remoteAccess,
   onOpenPairing,
   onCancelPairing,
+  onRetry,
   manualFallback = false,
   headingLevel = 2,
+  variant = "onboarding",
+  autoStart = true,
+  embedded = false,
 }: RemoteSetupProps) {
   const { t } = useLocale();
   useEffect(() => {
     if (
+      autoStart &&
       remoteAccess.status === "listening" &&
       !remoteAccess.pairing &&
       !remoteAccess.pairingError &&
       !remoteAccess.connectedDevice &&
       onOpenPairing
     ) {
-      onOpenPairing();
+      onOpenPairing(true);
     }
   }, [
+    autoStart,
     remoteAccess.status,
     remoteAccess.pairing,
     remoteAccess.pairingError,
     remoteAccess.connectedDevice,
     onOpenPairing,
   ]);
+  useEffect(() => {
+    if (autoStart) return onCancelPairing;
+  }, [autoStart, onCancelPairing]);
 
   const address = remoteAccess.address
     ? `http://${remoteAccess.address}:${remoteAccess.port}${remoteAccess.remotePath}`
@@ -65,12 +79,19 @@ export function RemoteSetup({
         ? t("remote.waiting")
         : t("remote.starting");
   const Heading = headingLevel === 4 ? "h4" : "h2";
+  const variantClass = variant === "settings" ? " settings" : "";
 
   if (remoteAccess.connectedDevice) {
     return (
-      <section className="remote-setup connected" aria-live="polite">
-        <Heading>{status}</Heading>
-        <p className="remote-setup-lead">{t("remote.pairedHint")}</p>
+      <section
+        className={"remote-setup remote-setup-state connected" + variantClass}
+        aria-live="polite"
+      >
+        <span className="remote-state-mark" aria-hidden="true">
+          <Icon name="check" />
+        </span>
+        {!embedded && <Heading>{status}</Heading>}
+        {!embedded && <p className="remote-setup-lead">{t("remote.pairedHint")}</p>}
       </section>
     );
   }
@@ -78,12 +99,25 @@ export function RemoteSetup({
   if (remoteAccess.status !== "listening" || !remoteAccess.pairing) {
     const unavailable = remoteAccess.status === "unavailable";
     const failed = remoteAccess.pairingError;
+    const error = unavailable || failed;
+    const retry = unavailable
+      ? onRetry
+      : failed && onOpenPairing
+        ? () => onOpenPairing(autoStart)
+        : undefined;
     return (
-      <section className="remote-setup">
-        <Heading>{t("remote.setupTitle")}</Heading>
+      <section
+        className={"remote-setup remote-setup-state" + (error ? " failed" : "") + variantClass}
+      >
+        <span className="remote-state-mark" aria-hidden="true">
+          <Icon name={error ? "close" : "tv"} />
+        </span>
+        {!embedded && <Heading>{t("remote.setupTitle")}</Heading>}
         <p
-          className={`remote-status ${remoteAccess.status}`}
-          role={unavailable || failed ? "alert" : "status"}
+          className={
+            error ? "remote-status remote-state-error" : `remote-status ${remoteAccess.status}`
+          }
+          role={error ? "alert" : "status"}
         >
           {failed
             ? t("remote.pairingFailed")
@@ -91,22 +125,28 @@ export function RemoteSetup({
               ? t("remote.unavailable")
               : t("remote.starting")}
         </p>
-        {failed && onOpenPairing && (
-          <button type="button" className="btn tonal" onClick={onOpenPairing}>
-            {t("remote.retry")}
-          </button>
-        )}
         {unavailable && manualFallback && (
           <p className="remote-fallback">{t("remote.manualFallback")}</p>
+        )}
+        {retry && (
+          <button type="button" className="btn tonal" onClick={retry}>
+            <Icon name="refresh" />
+            {t("remote.retry")}
+          </button>
         )}
       </section>
     );
   }
 
   return (
-    <section className="remote-setup" aria-labelledby="remote-setup-title">
-      <Heading id="remote-setup-title">{t("remote.setupTitle")}</Heading>
-      <p className="remote-setup-lead">{t("remote.setupBody")}</p>
+    <section
+      className={
+        "remote-setup" + variantClass + (variant === "settings" && qr ? " has-qr" : "")
+      }
+      aria-labelledby={embedded ? undefined : "remote-setup-title"}
+    >
+      {!embedded && <Heading id="remote-setup-title">{t("remote.setupTitle")}</Heading>}
+      {!embedded && <p className="remote-setup-lead">{t("remote.setupBody")}</p>}
       {qr && (
         <div className="remote-qr" role="img" aria-label={t("remote.qrAlt")}>
           <svg viewBox={`0 0 ${qr.size} ${qr.size}`} aria-hidden="true" focusable="false">
@@ -116,28 +156,33 @@ export function RemoteSetup({
       )}
       {address && (
         <div className="remote-manual">
-          <span>{t("remote.addressHint")}</span>
-          <strong dir="ltr">{address}</strong>
+          <div className="remote-manual-group">
+            <span>{t("remote.addressHint")}</span>
+            <strong className="remote-address" dir="ltr">
+              {address}
+            </strong>
+          </div>
           {remoteAccess.pairing && (
-            <>
+            <div className="remote-manual-group">
               <span>{t("remote.codeHint")}</span>
               <strong className="remote-code" dir="ltr">
                 {`${remoteAccess.pairing.code.slice(0, 3)} ${remoteAccess.pairing.code.slice(3)}`}
               </strong>
               <span>{t("remote.expires")}</span>
-            </>
+            </div>
           )}
         </div>
       )}
       <p className={`remote-status ${remoteAccess.status}`} role="status">
         {status}
       </p>
-      {onCancelPairing && (
+      {onCancelPairing && !autoStart && (
         <div className="remote-pairing-action">
           <button
             type="button"
             className="btn tonal"
             data-cancel-pairing
+            data-settings-detail-first={variant === "settings" ? "" : undefined}
             onClick={onCancelPairing}
           >
             {t("remote.cancelPairing")}

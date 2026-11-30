@@ -6,6 +6,7 @@ import {
   pairDevice,
   type PairingSessionView,
 } from "./deviceAccess";
+import { mutateRemoteLineup, queryRemoteLineup } from "./lineupProtocol";
 import { applyRemoteCommand, remoteSnapshot, type CommandRequest } from "./remoteProtocol";
 
 const PORT = 8976;
@@ -60,6 +61,7 @@ let stopPromise: Promise<void> | null = null;
 let stopResolve: (() => void) | null = null;
 let stopTimer: number | undefined;
 let pairingTimer: number | undefined;
+let renewPairingOnExpiry = false;
 let restartRequested = false;
 
 function publish(change: Partial<RemoteAccessState>): void {
@@ -94,9 +96,9 @@ function bearer(headers: Record<string, string>): { id: string; credential: stri
   };
 }
 
-async function authorised(request: RemoteRequest): Promise<boolean> {
+async function authorised(request: RemoteRequest): Promise<string | null> {
   const token = bearer(request.headers);
-  return !!token && authenticateDevice(token.id, token.credential);
+  return token && (await authenticateDevice(token.id, token.credential)) ? token.id : null;
 }
 
 function validJsonPost(request: RemoteRequest): boolean {
@@ -138,6 +140,7 @@ export function developmentRemoteAccess(search = window.location.search): boolea
 function clearPairing(): void {
   if (pairingTimer !== undefined) window.clearTimeout(pairingTimer);
   pairingTimer = undefined;
+  renewPairingOnExpiry = false;
   clearPairingSession();
 }
 
@@ -159,13 +162,22 @@ export function cancelPairing(failed = false): void {
   publish({ pairing: null, pairingError: failed });
 }
 
-export function openPairing(): PairingSessionView | null {
+export function openPairing(renewOnExpiry = false): PairingSessionView | null {
   if (state.status !== "listening") return null;
   clearPairing();
-  const pairing = createPairingSession();
-  pairingTimer = window.setTimeout(() => cancelPairing(true), pairing.expiresAt - Date.now());
-  publish({ pairing, pairingError: false, connectedDevice: "" });
-  return pairing;
+  try {
+    const pairing = createPairingSession();
+    renewPairingOnExpiry = renewOnExpiry;
+    pairingTimer = window.setTimeout(() => {
+      if (renewPairingOnExpiry) openPairing(true);
+      else cancelPairing(true);
+    }, pairing.expiresAt - Date.now());
+    publish({ pairing, pairingError: false, connectedDevice: "" });
+    return pairing;
+  } catch {
+    cancelPairing(true);
+    return null;
+  }
 }
 
 export async function routeRemoteRequest(request: RemoteRequest): Promise<RemoteResponse> {
@@ -205,7 +217,10 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
       ...(typeof values.code === "string" ? { code: values.code } : {}),
     });
     if (!paired.ok) {
-      if (!hasPairingSession()) cancelPairing(true);
+      if (!hasPairingSession()) {
+        if (paired.reason === "expired" && renewPairingOnExpiry) openPairing(true);
+        else cancelPairing(true);
+      }
       return json(paired.reason === "expired" ? 410 : 401, { error: paired.reason });
     }
     clearPairing();
@@ -221,6 +236,47 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
     if (!(await authorised(request))) return json(401, { error: "unauthorised" });
     return json(200, remoteSnapshot());
   }
+  if (request.path === "/api/v1/lineup/query" || request.path === "/api/v1/lineup/mutation") {
+    if (!validJsonPost(request)) return json(415, { error: "jsonRequired" });
+    const deviceId = await authorised(request);
+    if (!deviceId) return json(401, { error: "unauthorised" });
+    const input = parseJson(request.body);
+    if (input === null) return json(400, { error: "invalidRequest" });
+    if (request.path === "/api/v1/lineup/query") {
+      const result = await queryRemoteLineup(input);
+      const status = result.ok
+        ? 200
+        : result.reason === "conflict"
+          ? 409
+          : result.reason === "notFound"
+            ? 404
+            : result.reason === "unavailable"
+              ? 503
+              : 400;
+      return json(
+        status,
+        !result.ok && result.reason === "conflict"
+          ? { ...result, snapshot: remoteSnapshot() }
+          : result,
+      );
+    }
+    const result = await mutateRemoteLineup(input, deviceId);
+    const status = result.ok
+      ? 200
+      : result.reason === "conflict"
+        ? 409
+        : result.reason === "unavailable"
+          ? 404
+          : result.reason === "persistence"
+            ? 500
+            : 400;
+    return json(
+      status,
+      !result.ok && result.reason === "conflict"
+        ? { ...result, snapshot: remoteSnapshot() }
+        : result,
+    );
+  }
   if (request.path === "/api/v1/command") {
     if (!validJsonPost(request)) return json(415, { error: "jsonRequired" });
     if (!(await authorised(request))) return json(401, { error: "unauthorised" });
@@ -229,7 +285,9 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
       !input ||
       typeof input !== "object" ||
       Array.isArray(input) ||
-      Object.keys(input).sort().join(",") !== "command,id,revision"
+      !["command,id,revision", "command,epoch,id,revision"].includes(
+        Object.keys(input).sort().join(","),
+      )
     ) {
       return json(400, { error: "invalidRequest" });
     }
@@ -374,7 +432,21 @@ export function startRemoteAccess(): void {
     return;
   }
   if (worker) return;
-  const address = window.webapis?.network?.getIp?.() ?? "";
+  let address: string;
+  try {
+    const network = window.webapis?.network;
+    if (!network?.getIp) throw new Error("Samsung Network API is unavailable");
+    address = network.getIp();
+  } catch (error) {
+    publish({
+      status: "unavailable",
+      address: "",
+      port: 0,
+      remotePath: "",
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
   if (!isPrivateIPv4(address)) {
     publish({ status: "unavailable", address: "", port: 0, error: "no private TV address" });
     return;

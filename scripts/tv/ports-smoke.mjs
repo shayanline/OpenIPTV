@@ -83,9 +83,12 @@ try {
     assert.equal(identity.version, version);
     assert.equal(identity.hardwareVerified, false);
     assert.equal(identity.storePublished, false);
-    for (const excluded of ["config.xml", "wasm", "remote", "demo"]) {
+    for (const excluded of ["config.xml", "$WEBAPIS", "wasm", "remote", "demo"]) {
       await assert.rejects(stat(join(temporary, target, excluded)), { code: "ENOENT" });
     }
+    const html = readFileSync(join(temporary, target, "index.html"), "utf8");
+    assert.ok(!html.includes("$WEBAPIS/"), "A candidate must not load Samsung's API bootstrap.");
+    assert.ok(/<script defer src=/.test(html), "The shared classic entry script must be retained.");
     if (target === "webos") {
       const appinfo = JSON.parse(
         readFileSync(join(temporary, target, "appinfo.json"), "utf8"),
@@ -137,8 +140,13 @@ try {
         });
         await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
           source: `localStorage.setItem("openiptv.settings", JSON.stringify({
-            playlists: [{ id: "port-fixture", name: "Fixture", url: "/fixture.m3u" }],
-            activePlaylistId: "port-fixture", resumeLast: false, panelTimeout: 0, locale: "en"
+            playlists: [{
+              id: "port-fixture", name: "Fixture",
+              source: { kind: "m3u", url: "/fixture.m3u" },
+              sourceVersion: 1, hiddenCategories: [], hiddenCategoryMode: "exclude"
+            }],
+            activePlaylistId: "port-fixture", startupPlaylist: { mode: "last" },
+            resumeLast: false, panelTimeout: 0, locale: "en"
           }));`,
         });
         const d = driver(cdp, port);
@@ -146,7 +154,10 @@ try {
           url: `http://127.0.0.1:${port}/${target}/index.html`,
         });
         await d.waitFor(
-          `!!document.querySelector(".panel:not(.away)") && document.body.textContent.includes("Port Alpha")`,
+          `document.readyState === "complete" && !document.querySelector(".splash") &&
+            !!document.querySelector(".panel:not(.away)") &&
+            document.body.textContent.includes("Port Alpha") &&
+            document.querySelector(".app")?.dataset.pageTransition === "idle"`,
         );
         assert.equal(
           await d.evaluate(
@@ -181,11 +192,12 @@ try {
             }
             return true;
           })()`);
+        const idle = `document.querySelector(".app")?.dataset.pageTransition === "idle"`;
         await pressBack();
-        await d.waitFor("!!document.querySelector('.panel.away')");
-        await d.press("Enter", 13, "!!document.querySelector('.panel:not(.away)')");
+        await d.waitFor(`!!document.querySelector('.panel.away') && ${idle}`);
+        await d.press("Enter", 13, `!!document.querySelector('.panel:not(.away)') && ${idle}`);
         await pressBack();
-        await d.waitFor("!!document.querySelector('.panel.away')");
+        await d.waitFor(`!!document.querySelector('.panel.away') && ${idle}`);
         await pressBack();
         await d.waitFor("!!document.querySelector('[role=\"dialog\"]')");
         await pressBack();

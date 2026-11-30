@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { handleTextInputRemote } from "../services/inputEditing";
 import { platform } from "../services/tvPlatform";
 
 /**
@@ -21,9 +22,10 @@ export const KEY = {
   VOL_UP: 448,
   VOL_DOWN: 449,
   ESC: 27,
+  IME_DONE: 65376,
+  IME_CANCEL: 65385,
 
-  // Red, green and yellow are registered and acted on. Blue stays named because the debug
-  // remote offers it, so a deliberately ignored key can still be exercised.
+  // The four colour keys share shortcuts across the content browsers.
   RED: 403,
   GREEN: 404,
   YELLOW: 405,
@@ -67,10 +69,6 @@ const NAMED_KEYS: Record<string, number> = {
   ChannelDown: KEY.CH_DOWN,
 };
 
-/**
- * Preserve the app's key model while accepting each platform's documented remote codes.
- * Backspace in a text field belongs to the keyboard, including Titan's system keyboard.
- */
 export function remoteKeyCode(event: {
   keyCode: number;
   key?: string;
@@ -83,8 +81,8 @@ export function remoteKeyCode(event: {
   const editing =
     element instanceof HTMLElement &&
     (element.isContentEditable || /^(INPUT|TEXTAREA)$/.test(element.tagName));
+  // Backspace belongs to the keyboard while the viewer is editing text.
   if (editing && (code === 8 || (code === 0 && event.key === "Backspace"))) return code;
-
   if (
     event.key === "GoBack" ||
     event.key === "BrowserBack" ||
@@ -92,7 +90,6 @@ export function remoteKeyCode(event: {
     (target === "vega" && code === 27)
   )
     return KEY.BACK;
-
   if (target === "titan") {
     const keys = window as unknown as { VK_BACK?: number; VK_BACK_SPACE?: number };
     if (code === 8 || code === keys.VK_BACK || code === keys.VK_BACK_SPACE) return KEY.BACK;
@@ -100,7 +97,6 @@ export function remoteKeyCode(event: {
     if (code === 34) return KEY.CH_DOWN;
     if (code === 179) return KEY.PLAY_PAUSE;
   }
-
   const named = NAMED_KEYS[event.key ?? ""];
   return typeof named === "number" ? named : code;
 }
@@ -125,6 +121,7 @@ const REGISTERED = [
   "ColorF0Red",
   "ColorF1Green",
   "ColorF2Yellow",
+  "ColorF3Blue",
 ];
 
 interface TizenInputDevice {
@@ -195,24 +192,37 @@ export function registerRemoteKeys() {
  * legacy accessor and the KeyboardEvent constructor ignores it, so setting it in the init
  * dictionary silently produces a zero. Defining it on the instance is what works.
  */
-function dispatchKey(type: "keydown" | "keyup", code: number) {
-  const event = new KeyboardEvent(type, { bubbles: true, cancelable: true });
+function dispatchKey(type: "keydown" | "keyup", code: number, repeat = false) {
+  const event = new KeyboardEvent(type, { bubbles: true, cancelable: true, repeat });
   Object.defineProperty(event, "keyCode", { get: () => code });
   Object.defineProperty(event, "which", { get: () => code });
   window.dispatchEvent(event);
 }
 
-export const sendKeyDown = (code: number) => dispatchKey("keydown", code);
+export const sendKeyDown = (code: number, repeat = false) =>
+  dispatchKey("keydown", code, repeat);
 export const sendKeyUp = (code: number) => dispatchKey("keyup", code);
 export function sendKey(code: number) {
   sendKeyDown(code);
   sendKeyUp(code);
 }
 
-export function useRemote(handler: (code: number, event: KeyboardEvent) => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => handler(remoteKeyCode(e), e);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+export function useRemote(
+  handler: (code: number, event: KeyboardEvent) => void,
+  capture = false,
+) {
+  const current = useRef(handler);
+  useLayoutEffect(() => {
+    current.current = handler;
   }, [handler]);
+  // Keep long press listeners ahead of this stable listener when effects are installed.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || handleTextInputRemote(e))
+        return;
+      current.current(remoteKeyCode(e), e);
+    };
+    window.addEventListener("keydown", onKey, capture);
+    return () => window.removeEventListener("keydown", onKey, capture);
+  }, [capture]);
 }

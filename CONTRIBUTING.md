@@ -10,7 +10,7 @@ Choose the checks the change justifies from the selection table in [testing and 
 
 Preparing a pull request does not invalidate results from checks that already passed on the same inputs, so nothing needs to rerun just because a pull request is being opened.
 
-CI runs the full set on code changes and skips documentation only paths, so a run that is red there is not ready, with one exception: the performance budget is allowed to fail, because it compares against numbers measured on a particular machine and a shared runner is not that machine.
+CI runs application checks for code changes and skips application jobs for documentation only paths. Required checks must pass before merging. Desktop diagnostics do not establish TV performance, and the former simulated performance budget gate has been retired.
 
 ## Things that will be asked of a change
 

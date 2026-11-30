@@ -20,7 +20,7 @@ import { withBrowser } from "./tv/browser.mjs";
 import { findChrome } from "./tv/cdp.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const EXCLUDED = new Set(["config.xml", "wasm", "remote", "demo"]);
+const EXCLUDED = new Set(["config.xml", "$WEBAPIS", "wasm", "remote", "demo"]);
 
 export function run(command, args, options = {}) {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
@@ -55,10 +55,12 @@ export function stageTVApp({ source, destination, target, version, root = ROOT }
   }
   writeFileSync(
     join(destination, "index.html"),
-    html.replace(
-      "</head>",
-      `<meta name="openiptv-platform" content="${target}">\n</head>`,
-    ),
+    html
+      .replace(/\s*<script\b[^>]*\bsrc=["'](?:\.\/)?\$WEBAPIS\/[^"']+["'][^>]*>\s*<\/script>/gi, "")
+      .replace(
+        "</head>",
+        `<meta name="openiptv-platform" content="${target}">\n</head>`,
+      ),
   );
   const profile = TV_TARGETS[target];
   writeFileSync(

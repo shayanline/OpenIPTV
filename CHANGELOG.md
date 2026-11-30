@@ -4,19 +4,22 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
-The additional TV targets remain experimental. Device validation and official store approval are still required before claiming general support.
+- LG webOS gains experimental IPK packaging and a helper for installation through Developer Mode.
+- Titan OS gains a hosted application candidate. VIDAA and VIZIO candidates require partner integration, while the Amazon Vega kit requires an official SDK project.
+- TV candidate downloads include installation guidance and checksums. Real TV validation and official store approval remain pending.
 
-### Added
+## 2.0.0
 
-- LG webOS gains candidate IPK packaging, native HLS selection, remote key handling and a helper that installs and launches the app on a registered development TV.
-- Titan OS gains a hosted app candidate with platform key mappings and exit handling.
-- VIDAA and VIZIO gain candidate web bundles awaiting partner integration. Amazon Vega gains a WebView integration kit that still requires an official SDK project and VPKG build.
-- The release workflow prepares separate TV artifacts with checksums and runs an artifact smoke gate. Installation, troubleshooting and official distribution requirements are documented for each target.
-
-### Fixed
-
-- An earlier lazy hls.js load cannot replace a newer native HLS tune.
-- TV candidates no longer attempt to send failed streams through Vite's development HTTP relay.
+- Movies and Series offer redesigned catalogue browsing and search, with Favourites and Continue watching.
+- Navigation, Settings and Welcome setup have been redesigned for TV remotes and right to left layouts.
+- Playlist management on the TV and paired device dashboard supports adding, editing and organising M3U playlists and Xtream accounts.
+- [Playlist Shortcut](https://github.com/shayanline/OpenIPTV/issues/47) provides switching from the main menu, while startup can restore the last playlist, open a specific playlist or ask which one to use.
+- Channels and categories can be renamed, hidden and reordered. [Provider channel numbers](https://github.com/shayanline/OpenIPTV/issues/46) are supported alongside [personal numbering](https://github.com/shayanline/OpenIPTV/issues/42).
+- Playback has redesigned controls for [audio tracks and subtitles](https://github.com/shayanline/OpenIPTV/issues/43), [seeking](https://github.com/shayanline/OpenIPTV/issues/40) and the programme guide, with [automatic connection recovery](https://github.com/shayanline/OpenIPTV/issues/41).
+- Catalogue and artwork loading adapt to large playlists and available device resources, with cached browsing during playlist refresh.
+- Browsing includes country flags and artwork previews.
+- Xtream setup recognises more provider address formats, and playback respects the configured server address.
+- Installed widgets support Tizen 5.5 startup. Unsigned release widgets can be installed through Apps2Samsung or signed with a personal Tizen certificate.
 
 ## 1.10.0
 

@@ -13,9 +13,11 @@ beforeEach(() => {
   mkdirSync(source);
   writeFileSync(
     join(source, "index.html"),
-    '<html><head><meta name="openiptv-build-version" content="1.2.3"></head><body></body></html>',
+    '<html><head><meta name="openiptv-build-version" content="1.2.3">' +
+      '<script src="$WEBAPIS/webapis/webapis.js"></script>' +
+      '<script defer src="./assets/app.js"></script></head><body></body></html>',
   );
-  for (const name of ["assets", "fonts", "licenses", "wasm", "remote", "demo"]) {
+  for (const name of ["assets", "fonts", "licenses", "$WEBAPIS", "wasm", "remote", "demo"]) {
     mkdirSync(join(source, name));
     writeFileSync(join(source, name, "fixture.txt"), name);
   }
@@ -48,6 +50,9 @@ test("LG metadata takes the release version and preserves mandatory licence and 
   expect(readFileSync(join(destination, "licenses/fixture.txt"), "utf8")).toBe("licenses");
   expect(readFileSync(join(destination, "fonts/fixture.txt"), "utf8")).toBe("fonts");
   expect(readFileSync(join(destination, "THIRD-PARTY-NOTICES.md"), "utf8")).toBe("Notices.");
+  const html = readFileSync(join(destination, "index.html"), "utf8");
+  expect(html).not.toContain("$WEBAPIS");
+  expect(html).toContain('<script defer src="./assets/app.js"></script>');
 });
 
 test.each(["titan", "vidaa", "vizio", "vega"])(
@@ -67,7 +72,7 @@ test.each(["titan", "vidaa", "vizio", "vega"])(
       hardwareVerified: false,
       storePublished: false,
     });
-    for (const excluded of ["config.xml", "wasm", "remote", "demo", "author-signature.xml"]) {
+    for (const excluded of ["config.xml", "$WEBAPIS", "wasm", "remote", "demo", "author-signature.xml"]) {
       expect(existsSync(join(destination, excluded))).toBe(false);
     }
   },

@@ -52,7 +52,7 @@ Developer Mode is a development installation route. Its session expires unless e
 
 ### Build the LG package locally
 
-Install the webOS CLI as described above. Use the Node version in `.nvmrc`, install dependencies with `npm ci`, then run the following command only during an approved verification or release phase.
+Install the webOS CLI as described above. Use the Node version in `.nvmrc`, install dependencies with `npm ci`, then run the following build command. Packaging does not require final verification approval.
 
 ```sh
 npm run package:webos

@@ -1,15 +1,15 @@
 import { useEffect, useRef } from "react";
+import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { useLocale } from "../hooks/useLocale";
+import { onTizen } from "../services/player";
 import { Icon } from "./Icon";
+import { TextInput } from "./TextInput";
 
 /**
  * The query, in the channel column's header, where that column's heading otherwise goes.
  *
- * A real input rather than anything built here, because on a television focusing one is what
- * raises the set's own on-screen keyboard. That is the same thing the playlist address field in
- * Settings relies on, and it is worth having for two reasons beyond the work it saves: it is the
- * keyboard the viewer already knows how to drive, and it is the one their remote's voice and
- * pointer input already talk to.
+ * Search requests Samsung's keyboard as soon as its query field receives focus.
+ * Other text fields keep remote focus separate from editing.
  *
  * It takes the place of the heading rather than sitting above it, so the results start on the
  * same line as the categories beside them. A field that pushed the rows down would leave the two
@@ -18,18 +18,26 @@ import { Icon } from "./Icon";
 export function SearchField({
   value,
   focused,
+  keyboardOpen = true,
   shown,
   total,
   placeholder,
   ariaLabel,
   onChange,
+  onFocus,
+  onSubmit,
   onExitUp,
   onExitDown,
   onExitStart,
+  onExitEnd,
+  onDismissKeyboard,
+  onKeyboardChange,
+  showCount = true,
 }: {
   value: string;
   /** Whether the cursor is on the field, as opposed to down among the results. */
   focused: boolean;
+  keyboardOpen?: boolean;
   /** How many results the column is holding. */
   shown: number;
   /** How many matched altogether, which is the larger number when the list has been capped. */
@@ -37,59 +45,75 @@ export function SearchField({
   placeholder?: string;
   ariaLabel?: string;
   onChange: (value: string) => void;
+  onFocus?: () => void;
+  onSubmit?: (value: string) => void;
   onExitUp?: () => void;
   onExitDown?: () => void;
   onExitStart?: () => void;
+  onExitEnd?: () => void;
+  onDismissKeyboard?: () => void;
+  onKeyboardChange?: (open: boolean) => void;
+  showCount?: boolean;
 }) {
-  const { t, number, direction } = useLocale();
+  const { t, number } = useLocale();
   const field = useRef<HTMLInputElement>(null);
+  const nativeKeyboard = onTizen();
 
   /*
    * Focus follows the cursor, in both directions.
    *
-   * Arriving on the field has to focus it or the keyboard never appears, and leaving it has to
-   * blur it or the keyboard stays up over the results the viewer has just gone down to read. The
-   * effect runs on the flag rather than on mount for exactly that: the field is not remounted
-   * when the cursor moves into the list and back.
+   * Samsung keeps the field focused after its keyboard closes so the next arrow can leave it.
+   * Moving the cursor into the results blurs the field and ends any active editing.
    */
   useEffect(() => {
     const el = field.current;
     if (!el) return;
-    if (focused) el.focus();
+    if (focused && (nativeKeyboard || keyboardOpen)) el.focus();
     else if (document.activeElement === el) el.blur();
-  }, [focused]);
+  }, [focused, keyboardOpen, nativeKeyboard]);
 
   return (
     <div className={`search ${focused ? "focused" : ""}`}>
       <span className="search-icon">
         <Icon name="search" />
       </span>
-      <input
+      <TextInput
         ref={field}
+        variant="embedded"
         className="search-field"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={onFocus}
+        onEditingChange={onKeyboardChange}
+        editingRequested={focused && keyboardOpen}
+        onEditingComplete={(value) => {
+          onChange(value);
+          onSubmit?.(value);
+        }}
+        onExitStart={onExitStart}
+        onExitEnd={onExitEnd}
+        onExitUp={onExitUp}
+        onExitDown={onExitDown}
         onKeyDown={(event) => {
-          const start = direction === "rtl" ? 39 : 37;
-          if (
-            event.keyCode === start &&
-            event.currentTarget.selectionStart === 0 &&
-            event.currentTarget.selectionEnd === 0
-          ) {
+          if (event.defaultPrevented) return;
+          const code = remoteKeyCode(event);
+          if (code === KEY.ENTER) {
+            if (event.nativeEvent.isComposing) return;
             event.preventDefault();
             event.stopPropagation();
-            onExitStart?.();
+            onSubmit?.(event.currentTarget.value);
             return;
           }
-          if (event.keyCode !== 38 && event.keyCode !== 40) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.keyCode === 38) onExitUp?.();
-          else onExitDown?.();
+          if ((code === KEY.BACK || code === KEY.ESC) && onDismissKeyboard) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+            onDismissKeyboard();
+            return;
+          }
         }}
-        placeholder={placeholder ?? t("search.channelName")}
+        placeholder={placeholder ?? t("common.search")}
         aria-label={ariaLabel ?? t("search.ariaLabel")}
-        dir="auto"
         spellCheck={false}
         autoComplete="off"
         /* An unrestricted keyboard rather than a search one. `enterkeyhint` would relabel the
@@ -107,7 +131,7 @@ export function SearchField({
        * known and printing it would be worse: a chip reading 4,211 above a list holding three
        * hundred invites somebody to scroll to the end looking for the rest.
        */}
-      {!!value.trim() && (
+      {showCount && !!value.trim() && (
         <span className="count">{total > shown ? `${number(shown)}+` : number(total)}</span>
       )}
     </div>
