@@ -261,6 +261,8 @@ export default {
   "settings.fill": "Riempi",
   "settings.fillHint": "Riempie lo schermo tagliando i bordi dell’immagine",
   "settings.fit": "Adatta",
+  "settings.auto": "Automatico",
+  "settings.autoHint": "La modalità automatica allarga i video in diretta stretti senza ritagli e mantiene le proporzioni di film e serie.",
   "settings.fitHint": "Mostra l’immagine intera, con barre se non riempie lo schermo",
   "settings.stretch": "Allunga",
   "settings.stretchHint": "Riempie lo schermo deformando l’immagine",

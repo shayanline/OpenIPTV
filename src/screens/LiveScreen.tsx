@@ -9,6 +9,7 @@ import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/li
 import { useSettings } from "../stores/settings";
 import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
+import { isTV } from "../services/tvPlatform";
 import { type SeekHold, seekStepFromKey } from "../services/playbackRange";
 import { warmChain } from "../services/logos";
 import { cssMs } from "../services/metrics";
@@ -369,7 +370,7 @@ export function LiveScreen({
    * Two strings rather than one, and the second is the reason this works on a slow set. `query`
    * is what has been typed and is on screen the instant it is typed, because a field that lags
    * the keyboard is unusable. `applied` is what the results were built from, and it follows
-   * 150ms later.
+   * 150ms later in a browser. TV search waits for the keyboard's Done or Enter action.
    *
    * That is the third time this application uses the same shape and the same number, for the
    * same reason: the rail's cursor moves on the press and its column follows, the tuner waits
@@ -605,13 +606,13 @@ export function LiveScreen({
     if (guideChannelId && !guideChannel) setGuideChannelId("");
   }, [guideChannel, guideChannelId, setGuideChannelId]);
   /*
-   * Type, and let the results catch up.
+   * Desktop results settle after typing, while TV queries wait for explicit submission.
    *
    * Cleared on the way out as well as rescheduled on the way in, so a query abandoned by
    * closing search cannot land on an empty column a moment later.
    */
   useEffect(() => {
-    if (!searching) return;
+    if (!searching || isTV()) return;
     window.clearTimeout(queryTimer.current);
     queryTimer.current = window.setTimeout(() => setApplied(query), QUERY_SETTLE_MS);
     return () => window.clearTimeout(queryTimer.current);
@@ -620,8 +621,9 @@ export function LiveScreen({
   const snapshot = playback.snapshot;
   const seekAvailable =
     !!snapshot.seekRange &&
-    snapshot.position !== null &&
-    (snapshot.phase === "playing" || snapshot.phase === "paused");
+    snapshot.phase !== "idle" &&
+    snapshot.phase !== "ended" &&
+    snapshot.phase !== "failed";
   const current = snapshot.target;
   const busy =
     snapshot.phase === "connecting" ||
@@ -1569,7 +1571,7 @@ export function LiveScreen({
   }, [onDeckOpenChange]);
 
   const seekFinite = useCallback(
-    (seconds: number) => playback.seekBy(seconds),
+    (seconds: number) => playback.seekBy(seconds, true),
     [playback.seekBy],
   );
   const seekFiniteFromKey = useCallback(
@@ -2986,6 +2988,7 @@ export function LiveScreen({
       {current && deckVisible && (
         <PlaybackDeck
           snapshot={snapshot}
+          seekPreview={playback.quickSeek?.targetSeconds}
           metadata={deckMetadata}
           focus={deckFocus}
           canPause={playback.capabilities.canPause}

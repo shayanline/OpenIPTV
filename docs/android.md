@@ -138,11 +138,41 @@ Provider requests support HTTP and HTTPS, including redirects and private networ
 | Rewind and Fast Forward | Seek finite videos using the existing controls. |
 | System volume buttons | Change Android's media volume. |
 
-Use the emulator's keyboard controls or your computer keyboard to enter addresses. The host leaves text field navigation and the software keyboard to WebView while a field is focused. It forwards the remaining remote controls, including held key repeats, to the existing React key handlers.
+Use the emulator's keyboard controls or your computer keyboard to enter addresses. Moving focus onto a field leaves the software keyboard closed. Press D-pad centre or Enter to edit it, then use Done or Enter to finish. Back dismisses editing without confirming it. The host gives WebView caret movement only while the field is editable, while other remote controls continue through the shared key handlers.
+
+Search opens its keyboard automatically when its query field is entered. Live, Movies and Series apply the query when Done or Enter is pressed. Typing updates the draft without searching, and dismissing the keyboard does not submit it.
 
 ## What is included
 
 The port shares M3U and Xtream setup, browsing, search, favourites, settings, translations and finite video resume with the other platforms. Its native management listener also exposes the shared dashboard and pairing protocol. Media3 supplies HLS, DASH and progressive playback, position and duration reporting, pause, seeking, picture fit and playback information. Android media controller play, pause and stop requests pass through the shared app controls.
+
+Media3 reports supported audio and subtitle tracks to the shared playback controls after discovery and whenever selection changes. The controls retain the app's saved language choices and subtitle Off setting. Text cues use the shared caption layer, while bitmap subtitles retain Media3's native renderer. Android 8 and newer also include the software audio fallback described below.
+
+## Software audio decoding
+
+Native audio decoding remains preferred. On Android 8 or newer, the Media3 FFmpeg audio renderer can decode supported formats such as EAC3 when the platform has no suitable decoder. Video remains on the normal Media3 video path. Android 6 and 7 keep their native audio path because the optional JNI library requires API 26. The manifest override preserves the app's API 23 minimum, while `PlaybackRenderers.kt` prevents the optional renderer from loading below API 26.
+
+The APK pins `io.put:media3-ffmpeg-decoder:1.11.1+2` and aligns its Media3 libraries to 1.11.1. The artifact includes armeabi-v7a, arm64-v8a, x86 and x86_64 binaries. Normal builds download the pinned artifact from Maven Central without requiring the NDK. The bundled FFmpeg n7.1.5 configuration and unmodified notices are in [the FFmpeg licence directory](../public/licenses/ffmpeg/).
+
+Release builds also fetch the exact corresponding source archive and package it as `OpenIPTV-android-ffmpeg-source.tar.xz` beside the APK. Keep that archive and its checksum available wherever the APK is distributed. The release metadata records the original Maven filename and source checksum. [The matching source on Maven Central](https://repo.maven.apache.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz) is also available directly.
+
+To replace or modify the LGPL library, extract the source archive and follow its `BUILD.txt` to rebuild `libffmpegJNI.so` for the required ABI. The archive includes the exact FFmpeg tree, publisher patch, JNI wrapper and build scripts. Replace the matching `jni/<abi>/libffmpegJNI.so` in a local copy of the decoder AAR, use that local AAR in the Android dependency configuration, then build and sign your own APK using this guide. Native ABI and JNI interfaces must remain compatible. A different signing certificate requires a separate application ID or installation, so preserve existing application data before replacing a signed app.
+
+After final verification approval, the `AudioDecodingTest` instrumented test checks the installed ABI, EAC3 5.1 support and native renderer preference. With the debug app already installed, run these commands from `android/`. They target only `emulator-5554`, which must run API 26 or newer. Check the device serial before using a different target.
+
+```bash
+./gradlew :app:assembleDebugAndroidTest
+adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5554 shell am instrument -w -e class dev.openiptv.tv.AudioDecodingTest dev.openiptv.tv.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+## Playback and artwork
+
+Live channels expose seeking only when Media3 reports a usable seekable window. Movies, Series and seekable Live channels keep their controls available while buffering. Holding a direction changes the preview, while releasing it commits the final position after the settle period. A replacement Media3 seek can retarget playback before the previous position has finished loading.
+
+Poster details can reuse a cached grid image while requesting a larger version. The native networking adapter preserves the server's Retry-After header so image requests can wait when a provider returns a rate limit response. This cannot supply images that the provider has removed or refused.
+
+Screen fit offers Auto, Fit, Fill and Stretch in that order. Auto is the default for new or unset preferences. It expands narrower Live pictures to fill the screen without discarding pixels, which can stretch genuine 4:3 content. Movies, Series and other finite videos keep their original proportions. Existing saved screen fit choices remain unchanged.
 
 When the Activity leaves the foreground, the host releases its decoder and media session. Returning recreates the player. Finite videos resume at the captured position, live channels rejoin their current stream and a viewer pause stays paused. Local storage uses a fixed application origin so APK updates retain the existing data. Clearing application data or uninstalling the APK removes it.
 
@@ -178,6 +208,11 @@ In the running emulator, check the following:
 6. Try an HTTP playlist and an invalid stream address, then confirm that errors offer a usable way back.
 7. Press Back until the exit confirmation appears, select Exit app with the D-pad and confirm with Enter. The app should close and return to the TV launcher.
 8. Pair a browser through the forwarded dashboard. Confirm that an unauthorised state request fails, then check authorised settings and playlist management. Press Home and confirm that the listener closes, return and confirm that the paired browser can authenticate again.
+9. Move focus onto an ordinary text field and confirm that the keyboard stays closed until OK or Enter activates it. Open Search and confirm that its keyboard appears immediately. Type a query and confirm that results change only after Done or Enter. Repeat with Back and confirm that dismissal leaves the previous results unchanged.
+10. Play a fixture with alternate audio and subtitle tracks. Switch its audio language, enable subtitles and turn them off. Confirm that replacing the stream removes its old choices and cues.
+11. Select Auto and play narrower Live content, then a widescreen finite video. Confirm that Live fills the screen without cropping, while the entire finite frame remains visible. Repeat with explicit Fit, Fill and Stretch overrides.
+12. With playback controls hidden, hold Left or Right and confirm that only the preview moves until release. Seek again while buffering, including on a Live fixture with a DVR window, and confirm that the latest position wins.
+13. Open details for a poster already visible in the grid. Confirm that the cached image remains visible while its larger version loads, and that a provider rate limit does not trigger a rapid series of image retries.
 
 The debug APK enables WebView inspection through [Chrome remote debugging](https://developer.chrome.com/docs/devtools/remote-debugging/webviews). Playlist addresses and provider credentials can appear in network requests, so redact them before sharing screenshots or logs.
 

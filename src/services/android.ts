@@ -1,3 +1,5 @@
+import { isEditingTextInput } from "./inputEditing";
+
 interface AndroidBridge {
   postMessage(message: string): void;
   onmessage?: (event: { data: string }) => void;
@@ -64,16 +66,18 @@ export function initializeAndroid(): void {
     for (const listener of listeners) listener(message);
   };
 
-  // Let WebView handle caret movement and its keyboard while a real text field is focused.
+  // Highlighting a TV input must not hand navigation to WebView until editing starts.
   const editing = () =>
     androidCommand({
       action: "editing",
       value:
-        document.activeElement instanceof HTMLInputElement ||
-        document.activeElement instanceof HTMLTextAreaElement,
+        isEditingTextInput(document.activeElement) ||
+        (document.activeElement instanceof HTMLTextAreaElement &&
+          !document.activeElement.readOnly &&
+          !document.activeElement.disabled),
     });
-  document.addEventListener("focusin", editing);
-  document.addEventListener("focusout", editing);
+  document.addEventListener("focusin", editing, true);
+  document.addEventListener("focusout", editing, true);
   bridge.postMessage(JSON.stringify({ action: "ready" }));
 }
 

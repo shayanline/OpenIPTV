@@ -3,7 +3,6 @@ import type { SeekRange } from "../types";
 export const DEFAULT_SEGMENT_SECONDS = 3;
 export const SEEK_STEP_SECONDS = 10;
 export const SEEK_SETTLE_MS = 375;
-export const SEEK_HOLD_FALLBACK_MS = 1000;
 export const SEEK_TIMEOUT_MS = 30000;
 
 export const seekStepForHold = (heldMs: number): number => {

@@ -672,8 +672,8 @@ test("appearance and playback list their controls and options in the player orde
     "showPlaybackStats",
     "continuousReconnect",
   ]);
-  expect(optionValues("aspectId")).toEqual(["fill", "fit", "stretch"]);
-  expect(optionLabels("aspectId")).toEqual(["Fill", "Fit", "Stretch"]);
+  expect(optionValues("aspectId")).toEqual(["auto", "fit", "fill", "stretch"]);
+  expect(optionLabels("aspectId")).toEqual(["Auto", "Fit", "Fill", "Stretch"]);
 });
 
 test("labels playlist fields and actions with their context", async () => {

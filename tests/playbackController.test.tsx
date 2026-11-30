@@ -1466,8 +1466,8 @@ test("a held seek stays a preview until release settles the final target", async
   act(() => result.current.start(movie));
   const engine = playerMock.instances[0];
   act(() => engine.emit({ type: "playing" }));
-  act(() => result.current.seekTo(10, true));
-  await act(async () => vi.advanceTimersByTimeAsync(800));
+  act(() => result.current.seekBy(10, true));
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(engine.seekTo).not.toHaveBeenCalled();
   expect(engine.pause).not.toHaveBeenCalled();
   act(() => result.current.seekTo(30, true));
@@ -1476,6 +1476,40 @@ test("a held seek stays a preview until release settles the final target", async
   expect(engine.seekTo).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(30);
+});
+
+test.each([movie, live])("a known $kind range accepts a new seek while buffering", async (target) => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  engine.clock = {
+    ...engine.clock, position: 60, duration: target.mode === "finite" ? 1200 : null,
+    seekableStart: 0, seekableEnd: 1200, engineLiveEdge: 1200,
+  };
+  act(() => result.current.start(target));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.seekTo(90));
+  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+  act(() => engine.emit({ type: "buffering-start" }));
+  expect(result.current.snapshot.seekRange).toBeTruthy();
+  act(() => result.current.seekTo(120));
+  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+  expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual([90, 120]);
+});
+
+test("a replacement native finite seek retains its known timeline during preparation", () => {
+  playerMock.tizen = true;
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  engine.clock = { ...engine.clock, position: 60, duration: 1200 };
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => { result.current.seekTo(300); result.current.flushSeek(); });
+  engine.clock = { ...engine.clock, position: null, duration: null };
+  act(() => engine.emit({ type: "buffering-start" }));
+  expect(result.current.snapshot.seekRange?.endSeconds).toBe(1200);
+  expect(result.current.snapshot.position).toBe(300);
+  act(() => { result.current.seekTo(360); result.current.flushSeek(); });
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 360 }));
 });
 
 test.each([
@@ -2121,7 +2155,7 @@ test.each([false, true])(
   },
 );
 
-test("native finite seeking commits only the newest preview and ignores input while reopening", () => {
+test("native finite seeking replaces the opening target with the newest committed preview", () => {
   playerMock.tizen = true;
   const { result, engine } = mountSeekable();
   engine.play.mockClear();
@@ -2134,15 +2168,16 @@ test("native finite seeking commits only the newest preview and ignores input wh
   );
   act(() => result.current.seekBy(30));
   act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenCalledTimes(1);
-  expect(engine.stop).toHaveBeenCalledTimes(1);
+  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 120 }));
+  expect(engine.stop).toHaveBeenCalledTimes(2);
   expect(engine.seekTo).not.toHaveBeenCalled();
-  engine.clock.position = 90;
+  engine.clock.position = 120;
   act(() => engine.emit({ type: "playing" }));
   act(() => result.current.seekBy(15));
   act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 105 }));
-  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 135 }));
+  expect(engine.play).toHaveBeenCalledTimes(3);
 });
 
 test("flushSeek commits a pending seek immediately and clears the overlay", async () => {
@@ -2248,8 +2283,10 @@ test("seeking stays true until the last operation settles", async () => {
   expect(result.current.seeking).toBe(false);
 });
 
-test("a seek whose range disappears before commit leaves playback running", async () => {
+test("finite seeking retains a known duration when buffering withdraws clock metadata", async () => {
   const { result, engine } = mountSeekable();
+  const knownRange = result.current.snapshot.seekRange;
+  expect(knownRange).not.toBeNull();
   /*
    * The next clock tick must observe the missing range before the preview settles.
    */
@@ -2265,20 +2302,18 @@ test("a seek whose range disappears before commit leaves playback running", asyn
     engineLiveEdge: null,
   };
   await act(async () => vi.advanceTimersByTimeAsync(500));
-  expect(result.current.snapshot.seekRange).toBeNull();
+  expect(result.current.snapshot.seekRange).toEqual(knownRange);
 
   act(() => result.current.flushSeek());
   await act(async () => vi.advanceTimersByTimeAsync(0));
-  /* No engine call is owed: the seek released its flags and gave the temporary pause
-     back rather than leaving the coordinator seeking for ever. */
-  expect(engine.seekTo).not.toHaveBeenCalled();
+  expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
   expect(engine.resumePlayback).toHaveBeenCalledOnce();
   expect(result.current.seeking).toBe(false);
   expect(result.current.snapshot.phase).toBe("playing");
 
   /* The spent debounce stays dead: nothing arrives when its window would have ended. */
   await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
-  expect(engine.seekTo).not.toHaveBeenCalled();
+  expect(engine.seekTo).toHaveBeenCalledTimes(1);
 });
 
 /*

@@ -248,6 +248,8 @@ export default {
   "settings.fill": "填充",
   "settings.fillHint": "裁剪画面边缘以填满屏幕",
   "settings.fit": "适应",
+  "settings.auto": "自动",
+  "settings.autoHint": "自动模式会在不裁剪的情况下扩展较窄的直播画面，并保持电影和剧集的原始比例。",
   "settings.fitHint": "显示完整画面，未填满屏幕时显示黑边",
   "settings.stretch": "拉伸",
   "settings.stretchHint": "拉伸画面以填满屏幕",

@@ -1,14 +1,14 @@
 import { useEffect, useRef } from "react";
 import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { useLocale } from "../hooks/useLocale";
-import { onTizen } from "../services/player";
+import { isTV } from "../services/tvPlatform";
 import { Icon } from "./Icon";
 import { TextInput } from "./TextInput";
 
 /**
  * The query, in the channel column's header, where that column's heading otherwise goes.
  *
- * Search requests Samsung's keyboard as soon as its query field receives focus.
+ * Search requests the TV keyboard as soon as its query field receives focus.
  * Other text fields keep remote focus separate from editing.
  *
  * It takes the place of the heading rather than sitting above it, so the results start on the
@@ -57,12 +57,12 @@ export function SearchField({
 }) {
   const { t, number } = useLocale();
   const field = useRef<HTMLInputElement>(null);
-  const nativeKeyboard = onTizen();
+  const nativeKeyboard = isTV();
 
   /*
    * Focus follows the cursor, in both directions.
    *
-   * Samsung keeps the field focused after its keyboard closes so the next arrow can leave it.
+   * TV inputs keep focus after the keyboard closes so the next arrow can leave the field.
    * Moving the cursor into the results blurs the field and ends any active editing.
    */
   useEffect(() => {
@@ -116,9 +116,7 @@ export function SearchField({
         aria-label={ariaLabel ?? t("search.ariaLabel")}
         spellCheck={false}
         autoComplete="off"
-        /* An unrestricted keyboard rather than a search one. `enterkeyhint` would relabel the
-           key on a phone and means nothing here, and `type="search"` brings a clear button that
-           cannot be reached with a remote. */
+        /* A text field avoids a built in clear control that cannot be reached with a remote. */
         type="text"
       />
       {/*

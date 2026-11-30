@@ -263,6 +263,8 @@ export default {
   "settings.fill": "Preencher",
   "settings.fillHint": "Preenche o ecrã, cortando as margens da imagem",
   "settings.fit": "Ajustar",
+  "settings.auto": "Automático",
+  "settings.autoHint": "O modo automático alarga vídeos em direto estreitos sem cortar e preserva as proporções de filmes e séries.",
   "settings.fitHint": "A imagem completa, com barras se não preencher o ecrã",
   "settings.stretch": "Esticar",
   "settings.stretchHint": "Preenche o ecrã distorcendo a imagem",

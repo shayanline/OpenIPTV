@@ -8,6 +8,12 @@ plugins {
 val webRoot = rootProject.projectDir.parentFile
 val packageInfo = JsonSlurper().parse(webRoot.resolve("package.json")) as Map<*, *>
 val apkVersionCode = providers.gradleProperty("androidVersionCode").orElse("1").get().toInt()
+val media3Version = "1.11.1"
+val ffmpegDecoderVersion = "1.11.1+2"
+val ffmpegSourceArchive by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
 require(apkVersionCode in 1..2_100_000_000) { "androidVersionCode must be between 1 and 2100000000." }
 
 android {
@@ -20,6 +26,7 @@ android {
         targetSdk = 36
         versionCode = apkVersionCode
         versionName = packageInfo["version"] as String
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
@@ -89,13 +96,26 @@ androidComponents.onVariants { variant ->
     variant.sources.res?.addGeneratedSourceDirectory(syncLauncherIcon) { it.outputDirectory }
 }
 
+val stageFfmpegSource by tasks.registering(Sync::class) {
+    from(ffmpegSourceArchive)
+    into(layout.buildDirectory.dir("outputs/ffmpeg-source"))
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn(stageFfmpegSource)
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.webkit:webkit:1.15.0")
-    implementation("androidx.media3:media3-exoplayer:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
-    implementation("androidx.media3:media3-ui:1.9.4")
-    implementation("androidx.media3:media3-session:1.9.4")
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    implementation("io.put:media3-ffmpeg-decoder:$ffmpegDecoderVersion")
+    add(ffmpegSourceArchive.name, "io.put:media3-ffmpeg-decoder:$ffmpegDecoderVersion:ffmpeg-source@tar.xz")
 }

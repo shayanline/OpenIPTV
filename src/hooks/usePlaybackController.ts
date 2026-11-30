@@ -10,7 +10,6 @@ import {
   isAtLiveEdge,
   safeLiveTarget,
   SEEK_SETTLE_MS,
-  SEEK_HOLD_FALLBACK_MS,
   usefulLiveRange,
 } from "../services/playbackRange";
 import {
@@ -76,7 +75,7 @@ export interface PlaybackController {
   commitStep(): void;
   setPlaying(play: boolean): boolean;
   togglePlaying(): boolean;
-  seekBy(deltaSeconds: number): void;
+  seekBy(deltaSeconds: number, waitForRelease?: boolean): void;
   seekTo(seconds: number, waitForRelease?: boolean): void;
   settleSeek(): void;
   /**
@@ -257,6 +256,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     null as unknown as PlaybackRecoveryCoordinator,
   );
   const currentRef = useRef<PlaybackTarget | null>(null);
+  const clockOwner = useRef("");
   const previewRef = useRef<PlaybackTarget | null>(null);
   const playingIntent = useRef(true);
   const zapTimer = useRef(0);
@@ -392,8 +392,16 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       resumedProgress.current();
       return;
     }
-    parts.current.position = clock.position;
-    parts.current.duration = clock.duration;
+    const finite = target.mode === "finite";
+    parts.current.position =
+      finite && !seenPicture.current && target.resumeAt !== undefined &&
+        !(clock.position !== null && clock.position > 0)
+        ? target.resumeAt
+        : clock.position ?? (finite ? parts.current.position : null);
+    parts.current.duration =
+      finite && !(clock.duration !== null && clock.duration > 0)
+        ? parts.current.duration
+        : clock.duration;
     if (clock.seekableStart !== null && clock.seekableEnd !== null) {
       const range: SeekRange = {
         startSeconds: clock.seekableStart,
@@ -403,7 +411,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       const useful =
         target.mode === "finite"
           ? finiteSeekRange(
-              clock.duration ?? null,
+              parts.current.duration,
               clock.seekableStart ?? undefined,
               clock.seekableEnd ?? undefined,
             )
@@ -430,7 +438,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       parts.current.seekRange = useful;
     } else {
       parts.current.seekRange =
-        target.mode === "finite" ? finiteSeekRange(clock.duration) : null;
+        target.mode === "finite" ? finiteSeekRange(parts.current.duration) : null;
     }
     publish();
   }, [publish]);
@@ -676,6 +684,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         return;
       }
       reopenOnVisible.current = null;
+      const preserveClock = target.mode === "finite" && clockOwner.current === keyOf(target);
+      clockOwner.current = keyOf(target);
       eventToken.current = token;
       window.clearTimeout(quickSeekTimer.current);
       setQuickSeek(null);
@@ -689,9 +699,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       parts.current.bufferedPercent = null;
       parts.current.fault = null;
       parts.current.phase = "connecting";
-      parts.current.position = null;
-      parts.current.duration = null;
-      parts.current.seekRange = null;
+      parts.current.position = preserveClock ? target.resumeAt ?? parts.current.position : null;
+      if (!preserveClock) {
+        parts.current.duration = null;
+        parts.current.seekRange = null;
+      }
       publish();
 
       const begin = (request: PlayerOpenRequest) => {
@@ -1145,11 +1157,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       window.clearTimeout(quickSeekTimer.current);
       if (offscreen.current) session.ready = true;
-      else {
-        quickSeekTimer.current = window.setTimeout(
-          flushSeek,
-          waitForRelease ? SEEK_HOLD_FALLBACK_MS : SEEK_SETTLE_MS,
-        );
+      else if (!waitForRelease) {
+        quickSeekTimer.current = window.setTimeout(flushSeek, SEEK_SETTLE_MS);
       }
       publish();
     },
@@ -1157,7 +1166,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   );
 
   const seekBy = useCallback(
-    (deltaSeconds: number) => {
+    (deltaSeconds: number, waitForRelease = false) => {
       const target = currentRef.current;
       if (!target) return;
       /*
@@ -1176,7 +1185,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         parts.current.position ??
         target.resumeAt ??
         0;
-      queueSeek(base + deltaSeconds, deltaSeconds);
+      queueSeek(base + deltaSeconds, deltaSeconds, false, waitForRelease);
     },
     [queueSeek],
   );

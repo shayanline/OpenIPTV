@@ -250,6 +250,8 @@ export default {
   "settings.fill": "ملء",
   "settings.fillHint": "ملء الشاشة مع قص حواف الصورة",
   "settings.fit": "ملاءمة",
+  "settings.auto": "تلقائي",
+  "settings.autoHint": "يوسع الوضع التلقائي صورة البث المباشر الضيقة دون قص ويحافظ على أبعاد الأفلام والمسلسلات.",
   "settings.fitHint": "الصورة كاملة مع أشرطة إذا لم تملأ الشاشة",
   "settings.stretch": "تمديد",
   "settings.stretchHint": "ملء الشاشة بتشويه الصورة",

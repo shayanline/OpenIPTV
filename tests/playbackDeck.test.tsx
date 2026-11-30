@@ -285,7 +285,7 @@ test("terminal failure keeps Play/Pause disabled while other actions remain reac
   expect(selectedControl()).toBe("details");
 });
 
-test("an active seek keeps its slider and focus while buffering disables seeking", () => {
+test("an active finite seek retains its timeline and accepts a replacement while buffering", () => {
   const props = renderDeckProps();
   const view = render(<Harness {...props} initialFocus="seek" />);
   const slider = view.getByRole("slider");
@@ -300,18 +300,33 @@ test("an active seek keeps its slider and focus while buffering disables seeking
     />,
   );
   expect(view.getByRole("slider")).toBe(slider);
-  expect(slider.getAttribute("aria-disabled")).toBe("true");
+  expect(slider.getAttribute("aria-disabled")).toBeNull();
   expect(selectedControl()).toBe("seek");
   expect(document.activeElement).toBe(slider);
   press(KEY.RIGHT);
-  expect(props.onSeek).not.toHaveBeenCalled();
+  expect(props.onSeek).toHaveBeenLastCalledWith(80, true);
   view.rerender(<Harness {...props} snapshot={finiteSnapshot({ phase: "paused" })} />);
   expect(view.getByRole("slider")).toBe(slider);
   expect(slider.getAttribute("aria-disabled")).toBeNull();
   expect(document.activeElement).toBe(slider);
   expect(selectedControl()).toBe("seek");
   press(KEY.RIGHT);
-  expect(props.onSeek).toHaveBeenCalledOnce();
+  expect(props.onSeek).toHaveBeenCalledTimes(2);
+});
+
+test("buffering Live TV accepts seeks only while its window remains available", () => {
+  const props = renderDeckProps({
+    metadata: { kind: "live", title: "Live" },
+    snapshot: finiteSnapshot({ phase: "rebuffering" }),
+  });
+  const view = render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  expect(props.onSeek).toHaveBeenLastCalledWith(70, true);
+  vi.mocked(props.onSeek).mockClear();
+  view.rerender(<Harness {...props} initialFocus="seek"
+    snapshot={finiteSnapshot({ phase: "rebuffering", seekRange: null })} />);
+  press(KEY.RIGHT);
+  expect(props.onSeek).not.toHaveBeenCalled();
 });
 
 test("the deck closes eight seconds after the latest interaction", () => {

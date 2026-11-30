@@ -34,6 +34,12 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, and Guava support libraries. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
 
+**Media3 FFmpeg decoder**, version 1.11.1+2, published by put.io as `io.put:media3-ffmpeg-decoder`, supplies an optional Android audio renderer. Its Media3 Java and JNI code uses Apache License 2.0. Its FFmpeg n7.1.5 libraries, copyright 2000 to 2026 the FFmpeg developers, use LGPL 2.1 or later. OpenIPTV uses them under LGPL 2.1. The decoder remains a separate `libffmpegJNI.so` library and is loaded only on Android 8 or newer. Native decoders remain preferred. The library is not added to the Samsung widget or browser JavaScript bundle.
+
+The unchanged publisher [notice and component attributions](licenses/ffmpeg/NOTICE), [LGPL text](licenses/ffmpeg/COPYING.LGPLv2.1), [FFmpeg licensing details](licenses/ffmpeg/FFMPEG-LICENSE.md) and [exact build configuration](licenses/ffmpeg/ffmpeg-build.txt) ship with the application. The source contains the publisher's LGPL assembly changes, which are described in its notice. This software is based in part on the work of the Independent JPEG Group.
+
+Android releases include `OpenIPTV-android-ffmpeg-source.tar.xz` beside the APK, with a checksum. The same [corresponding FFmpeg source archive on Maven Central](https://repo.maven.apache.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz) includes the source, patch, JNI wrapper and build instructions for the exact binary. Users may modify the LGPL components and replace the shared library in a rebuilt, signed APK. [Android source and replacement instructions](../docs/android.md#software-audio-decoding) explain this process. OpenIPTV's MIT licence does not restrict reverse engineering needed to debug those modifications.
+
 ## Development only, not shipped
 
 TypeScript, Vite, Vitest, Biome, React Testing Library and their dependencies are build tools. None

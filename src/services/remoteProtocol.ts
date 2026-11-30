@@ -584,6 +584,7 @@ export function remoteSnapshot(): RemoteSnapshot {
       orderNumber: t("lineup.orderNumber" as MessageKey),
       orderCustom: t("lineup.orderCustom" as MessageKey),
       screenFit: t("settings.screenFit"),
+      auto: t("settings.auto"),
       fill: t("settings.fill"),
       fit: t("settings.fit"),
       stretch: t("settings.stretch"),

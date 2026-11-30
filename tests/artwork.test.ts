@@ -1113,6 +1113,45 @@ test("eighteen completed responses hold load slots while only two decoders run",
   service.releaseAllArtwork();
 });
 
+test("detail posters can display a cached grid variant without borrowing another crop", async () => {
+  const service = await artwork();
+  const image = bitmap(192, 288);
+  vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(image.value));
+  const fetcher = vi.fn(async () => new Response(new Blob(["image"])));
+  vi.stubGlobal("fetch", fetcher);
+  const grid = posterRequest("https://image.tmdb.org/t/p/w300/poster.jpg");
+  await service.loadArtwork({ ...grid, eager: false });
+  const detail = { ...grid, url: "https://image.tmdb.org/t/p/w780/poster.jpg", width: 720, height: 1080 };
+  expect(service.artworkOf(detail)?.bitmap).toBe(image.value);
+  expect(service.artworkOf({ ...detail, width: 512, height: 288 })).toBeNull();
+  expect(fetcher).toHaveBeenCalledOnce();
+  service.releaseAllArtwork();
+});
+
+test("a rate limited artwork host holds new image requests until Retry-After expires", async () => {
+  vi.useFakeTimers();
+  const service = await artwork({ loads: 1 });
+  const fetcher = vi.fn(async () => new Response("limited", {
+    status: 429, headers: { "Retry-After": "20" },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const first = posterRequest("https://images.example/first.jpg");
+  const next = posterRequest("https://images.example/next.jpg");
+  service.claimArtwork(first);
+  service.claimArtwork(next);
+  const jobs = [service.loadArtwork(first), service.loadArtwork(next)];
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  service.releaseArtwork(first);
+  service.releaseArtwork(next);
+  await Promise.all(jobs);
+  service.releaseAllArtwork();
+});
+
 test("retry delays increase by one second while callers retain one promise", async () => {
   vi.useFakeTimers();
   const service = await artwork();

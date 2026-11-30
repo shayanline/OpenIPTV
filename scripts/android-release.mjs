@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,11 +23,23 @@ export function packageAndroidRelease(root) {
   }
   const apk = path.join(source, output.outputFile);
   const sha256 = createHash("sha256").update(readFileSync(apk)).digest("hex");
+  const ffmpegDirectory = path.join(root, "android/app/build/outputs/ffmpeg-source");
+  const archives = readdirSync(ffmpegDirectory)
+    .filter((name) => /^media3-ffmpeg-decoder-[\w.+-]+-ffmpeg-source\.tar\.xz$/.test(name));
+  if (archives.length !== 1) throw new Error("Expected one corresponding FFmpeg source archive.");
+  const ffmpegBytes = readFileSync(path.join(ffmpegDirectory, archives[0]));
+  const ffmpegSha256 = createHash("sha256").update(ffmpegBytes).digest("hex");
+  const ffmpegArtifact = "OpenIPTV-android-ffmpeg-source.tar.xz";
   const destination = path.join(root, "build/android");
   const artifact = "OpenIPTV-android-unsigned.apk";
   mkdirSync(destination, { recursive: true });
   copyFileSync(apk, path.join(destination, artifact));
   writeFileSync(path.join(destination, `${artifact}.sha256`), `${sha256}  ${artifact}\n`);
+  writeFileSync(path.join(destination, ffmpegArtifact), ffmpegBytes);
+  writeFileSync(
+    path.join(destination, `${ffmpegArtifact}.sha256`),
+    `${ffmpegSha256}  ${ffmpegArtifact}\n`,
+  );
   writeFileSync(
     path.join(destination, "OpenIPTV-android.json"),
     `${JSON.stringify({
@@ -37,6 +49,11 @@ export function packageAndroidRelease(root) {
       applicationId: metadata.applicationId,
       artifact,
       sha256,
+      ffmpegSource: {
+        artifact: ffmpegArtifact,
+        upstreamArtifact: archives[0],
+        sha256: ffmpegSha256,
+      },
       signing: "unsigned",
       experimental: true,
       hardwareValidated: false,

@@ -268,6 +268,8 @@ export default {
   "settings.fill": "Rellenar",
   "settings.fillHint": "Rellena la pantalla recortando los bordes de la imagen",
   "settings.fit": "Ajustar",
+  "settings.auto": "Automático",
+  "settings.autoHint": "El modo automático amplía el vídeo en directo estrecho sin recortar y conserva las proporciones de películas y series.",
   "settings.fitHint": "La imagen completa, con barras si no llena la pantalla",
   "settings.stretch": "Estirar",
   "settings.stretchHint": "Rellena la pantalla deformando la imagen",

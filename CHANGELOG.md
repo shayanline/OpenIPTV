@@ -5,6 +5,12 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 ## Unreleased
 
 - Android TV gains an experimental app with native playback, direct phone pairing, emulator installation and unsigned release APKs.
+- TV inputs keep focus separate from editing, while Search opens the keyboard on entry and submits queries on Done or Enter.
+- Android playback controls discover alternate audio and subtitle tracks and restore saved choices.
+- Android 8 and newer can play supported audio formats through a software decoder when native decoding is unavailable.
+- Auto becomes the default screen fit for new preferences, expanding narrower Live pictures without cropping while preserving Movie and Series proportions.
+- Held seeking waits for release and remains available while Movies, Series and seekable Live channels buffer.
+- Detail posters reuse cached grid images, while image loading respects provider retry delays.
 - Exit confirmation accepts Android remote input, while browser exit attempts to close the tab and explains when manual closure is required.
 - LG webOS gains experimental IPK packaging and a helper for installation through Developer Mode.
 - Titan OS gains a hosted application candidate. VIDAA and VIZIO candidates require partner integration, while the Amazon Vega kit requires an official SDK project.

@@ -256,6 +256,8 @@ export default {
   "settings.fill": "Isi",
   "settings.fillHint": "Memenuhi layar dengan memotong tepi gambar",
   "settings.fit": "Sesuaikan",
+  "settings.auto": "Otomatis",
+  "settings.autoHint": "Mode otomatis melebarkan video siaran langsung yang sempit tanpa memotong dan mempertahankan proporsi film serta serial.",
   "settings.fitHint": "Menampilkan seluruh gambar, dengan bilah jika tidak memenuhi layar",
   "settings.stretch": "Regangkan",
   "settings.stretchHint": "Memenuhi layar dengan mengubah bentuk gambar",

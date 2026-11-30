@@ -249,6 +249,8 @@ export default {
   "settings.fill": "भरें",
   "settings.fillHint": "चित्र के किनारों को काटकर स्क्रीन भरता है",
   "settings.fit": "फ़िट",
+  "settings.auto": "स्वचालित",
+  "settings.autoHint": "स्वचालित मोड संकरे लाइव वीडियो को बिना काटे फैलाता है और फ़िल्मों तथा सीरीज़ का अनुपात बनाए रखता है।",
   "settings.fitHint": "पूरा चित्र दिखाता है, स्क्रीन न भरने पर बार दिखाई देते हैं",
   "settings.stretch": "खींचें",
   "settings.stretchHint": "चित्र को विकृत करके स्क्रीन भरता है",

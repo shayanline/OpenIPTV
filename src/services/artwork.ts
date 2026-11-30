@@ -3,7 +3,7 @@ import { networkUrl } from "./android";
 import { performArtworkOperation } from "./artwork-operations";
 import { artworkOperation } from "./artwork-worker-client";
 import { whenIdle } from "./idle";
-import { artworkSourceUrl } from "./artworkUrl";
+import { artworkAssetUrl, artworkSourceUrl } from "./artworkUrl";
 import {
   artworkWorkload,
   observeArtworkWorkload,
@@ -77,6 +77,9 @@ const FAILURE_CACHE_LIMIT = 128;
 const FAILURE_RETRY_MS = 30_000;
 
 const cache = new Map<string, ArtworkEntry>();
+const assetKeys = new Map<string, string>();
+const assetClaims = new Map<string, number>();
+const rateLimits = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const lifecycleListeners = new Set<() => void>();
 let lifecycleRevision = 0;
@@ -129,8 +132,16 @@ const sourceOf = (request: Pick<ArtworkRequest, "url" | "kind" | "width">) =>
 const keyOf = (request: Omit<ArtworkRequest, "eager" | "signal">) =>
   `${request.kind}:${request.width}x${request.height}${request.fit === "contain" ? ":contain" : ""}|${sourceOf(request)}`;
 
-function notifyArtwork(key: string): void {
-  for (const listener of listeners.get(key) ?? []) listener();
+const assetOf = (request: Omit<ArtworkRequest, "eager" | "signal">) =>
+  request.kind === "poster"
+    ? `${request.kind}:${request.fit ?? "cover"}:${request.width / request.height}|${artworkAssetUrl(request.url)}`
+    : keyOf(request);
+
+const claimed = (key: string): boolean =>
+  claims.has(key) || assetClaims.has(assetKeys.get(key) ?? "");
+
+function notifyArtwork(key: string, asset = assetKeys.get(key) ?? key): void {
+  for (const listener of listeners.get(asset) ?? []) listener();
 }
 
 function notifyLifecycle(): void {
@@ -335,7 +346,10 @@ function preemptWarming() {
   }
 }
 
-const remember = (key: string, entry: ArtworkEntry, kind: ArtworkKind) => {
+const remember = (key: string, entry: ArtworkEntry, request: ArtworkRequest) => {
+  const { kind } = request;
+  const asset = assetOf(request);
+  assetKeys.set(key, asset);
   const previous = cache.get(key);
   if (!previous) {
     if (kind === "logo") logoEntries += 1;
@@ -353,7 +367,7 @@ const remember = (key: string, entry: ArtworkEntry, kind: ArtworkKind) => {
     while (logoEntries > LOGO_MEMORY_ENTRIES) {
       let oldest = "";
       for (const candidate of cache.keys()) {
-        if (candidate.startsWith("logo:") && !claims.has(candidate)) {
+        if (candidate.startsWith("logo:") && !claimed(candidate)) {
           oldest = candidate;
           break;
         }
@@ -363,14 +377,15 @@ const remember = (key: string, entry: ArtworkEntry, kind: ArtworkKind) => {
       cache.delete(oldest);
       logoEntries -= 1;
       if (oldest !== key) notifyArtwork(oldest);
+      assetKeys.delete(oldest);
     }
-    notifyArtwork(key);
+    notifyArtwork(key, asset);
     return;
   }
   while (posterEntries > POSTER_MEMORY_ENTRIES || posterBytes > POSTER_MEMORY_BYTES) {
     let oldest = "";
     for (const [candidate] of cache) {
-      if (candidate.startsWith("poster:") && !claims.has(candidate)) {
+      if (candidate.startsWith("poster:") && !claimed(candidate)) {
         oldest = candidate;
         break;
       }
@@ -382,8 +397,9 @@ const remember = (key: string, entry: ArtworkEntry, kind: ArtworkKind) => {
     posterEntries -= 1;
     posterBytes -= removed?.bytes ?? 0;
     if (oldest !== key) notifyArtwork(oldest);
+    assetKeys.delete(oldest);
   }
-  notifyArtwork(key);
+  notifyArtwork(key, asset);
 };
 
 class OversizedImage extends Error {}
@@ -438,6 +454,16 @@ async function fetchBlob(url: string, signal?: AbortSignal): Promise<Blob> {
       credentials: "omit",
       signal: controller.signal,
     });
+    if (response.status === 429 || (response.status === 503 && response.headers.has("Retry-After"))) {
+      const value = response.headers.get("Retry-After");
+      const seconds = value?.trim() ? Number(value) : NaN;
+      const deadline = Number.isFinite(seconds) && seconds >= 0
+        ? Date.now() + seconds * 1000 : value ? Date.parse(value) : NaN;
+      const origin = new URL(url, window.location.href).origin;
+      const until = Math.max(Date.now() + 1000, Number.isFinite(deadline) ? deadline : Date.now() + 30_000);
+      rateLimits.set(origin, Math.max(rateLimits.get(origin) ?? 0, until));
+      while (rateLimits.size > 128) rateLimits.delete(rateLimits.keys().next().value as string);
+    }
     if (!response.ok) throw new Error("Artwork HTTP failure");
     const length = Number(response.headers.get("Content-Length"));
     if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) throw new OversizedImage();
@@ -574,14 +600,26 @@ function recentArtwork(key: string): ArtworkEntry | null {
 export function artworkOf(
   request: Omit<ArtworkRequest, "eager" | "signal">,
 ): ArtworkEntry | null {
-  return recentArtwork(keyOf(request));
+  const exact = recentArtwork(keyOf(request));
+  if (exact || request.kind !== "poster") return exact;
+  const asset = assetOf(request);
+  let best = "";
+  let pixels = 0;
+  for (const [key, entry] of cache) {
+    const area = entry.bitmap.width * entry.bitmap.height;
+    if (assetKeys.get(key) === asset && area > pixels) {
+      best = key;
+      pixels = area;
+    }
+  }
+  return best ? recentArtwork(best) : null;
 }
 
 export function subscribeArtwork(
   request: Omit<ArtworkRequest, "eager" | "signal">,
   listener: () => void,
 ): () => void {
-  const key = keyOf(request);
+  const key = assetOf(request);
   const subscribed = listeners.get(key) ?? new Set<() => void>();
   listeners.set(key, subscribed);
   subscribed.add(listener);
@@ -594,10 +632,16 @@ export function subscribeArtwork(
 export function claimArtwork(request: Omit<ArtworkRequest, "eager" | "signal">): void {
   const key = keyOf(request);
   claims.set(key, (claims.get(key) ?? 0) + 1);
+  const asset = assetOf(request);
+  assetClaims.set(asset, (assetClaims.get(asset) ?? 0) + 1);
 }
 
 export function releaseArtwork(request: Omit<ArtworkRequest, "eager" | "signal">): void {
   const key = keyOf(request);
+  const asset = assetOf(request);
+  const assetCount = (assetClaims.get(asset) ?? 0) - 1;
+  if (assetCount > 0) assetClaims.set(asset, assetCount);
+  else assetClaims.delete(asset);
   const count = (claims.get(key) ?? 0) - 1;
   if (count > 0) {
     claims.set(key, count);
@@ -672,6 +716,31 @@ export function loadArtwork(request: ArtworkRequest): Promise<ArtworkEntry | nul
     !controller.signal.aborted &&
     owned === generation &&
     inflight.get(key) === work;
+  const source = sourceOf(request);
+  const origin = (() => {
+    try {
+      return new URL(source, window.location.href).origin;
+    } catch {
+      return "";
+    }
+  })();
+  const takeLoadTurn = async (): Promise<boolean> => {
+    while (live()) {
+      const delay = (rateLimits.get(origin) ?? 0) - Date.now();
+      if (delay > 0) await retryDelay(work, Math.min(delay, 2_147_483_647));
+      if (!live()) return false;
+      const acquired = await takeTurn(loads, key, work);
+      if (!acquired) return false;
+      // A queued request may have been throttled while it was waiting for a load slot.
+      if ((rateLimits.get(origin) ?? 0) > Date.now()) {
+        endTurn(loads, work);
+        continue;
+      }
+      rateLimits.delete(origin);
+      return true;
+    }
+    return false;
+  };
   const decodeQueued = async (blob: Blob) => {
     const acquired = await takeTurn(decodes, key, work);
     try {
@@ -696,7 +765,7 @@ export function loadArtwork(request: ArtworkRequest): Promise<ArtworkEntry | nul
     try {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
         let permanent = false;
-        const acquired = await takeTurn(loads, key, work);
+        const acquired = await takeLoadTurn();
         let stopSampling: (() => void) | undefined;
         try {
           if (!acquired || !live()) return null;
@@ -738,7 +807,7 @@ export function loadArtwork(request: ArtworkRequest): Promise<ArtworkEntry | nul
               },
             };
             failed.delete(key);
-            remember(key, entry, request.kind);
+            remember(key, entry, request);
             if (!fromDisk) persist(key, entry, request.kind);
             recordArtworkLoad(startedAt);
             return entry;
@@ -892,7 +961,9 @@ export function releaseAllArtwork(): void {
   posterEntries = 0;
   posterBytes = 0;
   claims.clear();
+  assetClaims.clear();
   failed.clear();
   for (const key of cachedKeys) notifyArtwork(key);
+  assetKeys.clear();
   notifyLifecycle();
 }

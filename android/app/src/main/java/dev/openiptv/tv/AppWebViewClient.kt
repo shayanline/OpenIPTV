@@ -85,13 +85,18 @@ internal class AppWebViewClient(private val assets: WebViewAssetLoader) : WebVie
                         }
                     }
                     val contentType = current.contentType ?: "application/octet-stream"
+                    val headers = mutableMapOf(
+                        "Cache-Control" to "no-store",
+                        "X-Content-Type-Options" to "nosniff",
+                    )
+                    current.getHeaderField("Retry-After")?.let { headers["Retry-After"] = it }
                     val response = WebResourceResponse(
                         contentType.substringBefore(';'),
                         Regex("charset=([^; ]+)", RegexOption.IGNORE_CASE)
                             .find(contentType)?.groupValues?.get(1),
                         status,
                         "Provider response",
-                        mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+                        headers,
                         stream,
                     )
                     connection = null // WebView now owns the stream and its connection.

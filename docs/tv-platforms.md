@@ -147,6 +147,10 @@ For Android emulator access, follow the [port forwarding guide](android.md#pair-
 
 The LG and hosted TV profiles prefer the native HLS player when the video element reports support. The desktop browser and Vega retain the existing hls.js preference. Both paths use the existing player lifecycle, buffering timeout, stall detection and transport controls. Native codec and HLS support varies by device and firmware.
 
+Audio and subtitle controls use the track lists exposed by the active player. Samsung uses AVPlay, Android uses supported Media3 groups, and web targets use native media track APIs or hls.js. A browser that omits embedded tracks cannot provide selection for them. Validate alternate audio and subtitles with a known fixture on each target before claiming support.
+
+Auto is the default screen fit for new or unset preferences. It expands narrower Live pictures without cropping and preserves Movie and Series proportions. Genuine 4:3 Live content can therefore appear stretched. Fit, Fill and Stretch remain explicit alternatives, while existing saved choices are preserved.
+
 The playlist download is still a web request. A provider must allow the app's origin through CORS where the platform enforces it. Native stream playback does not remove CORS restrictions from M3U downloads, Xtream API calls, programme guide downloads or hls.js requests. An HTTPS host can also block plain HTTP resources as mixed content. Validate these cases on the actual target and explain unsupported providers instead of adding a public proxy or disabling TLS checks.
 
 Samsung's local manifest socket remains a Samsung feature. The web candidates do not ship Samsung's socket modules or advertise direct pairing without a native listener. Android supplies its own management listener and does not use Samsung's socket modules. Compatibility mode can use the existing hls.js repairing loader where MSE and CORS permit it. Native playback alone does not provide Samsung's manifest repair service.

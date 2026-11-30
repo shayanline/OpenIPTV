@@ -90,6 +90,7 @@ jobs:
           `OpenIPTV-android-unsigned.apk` is an experimental Android TV release build.
           It must be signed before installation and is not a Play Store release.
           `OpenIPTV-android.json` records its version code and checksum.
+          `OpenIPTV-android-ffmpeg-source.tar.xz` supplies the corresponding software audio decoder source.
           [Android installation and signing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md)
           also explain how to build an installable debug APK for the TV emulator.
           MD

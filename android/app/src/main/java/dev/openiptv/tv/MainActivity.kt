@@ -11,12 +11,18 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.webkit.JavaScriptReplyProxy
@@ -31,7 +37,8 @@ class MainActivity : ComponentActivity() {
     private var playback: AndroidPlayer? = null
     private val management by lazy { AndroidRemoteServer(assets, ::send) }
     private var reply: JavaScriptReplyProxy? = null
-    private var editing = false
+    @Volatile private var editing = false
+    private var keyboardVisible = false
     private var foreground = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -42,8 +49,32 @@ class MainActivity : ComponentActivity() {
         val web = object : WebView(this) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean =
                 dispatchRemoteKey(event) || super.dispatchKeyEvent(event)
+
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                val connection = super.onCreateInputConnection(outAttrs) ?: return null
+                return object : InputConnectionWrapper(connection, false) {
+                    override fun performEditorAction(actionCode: Int): Boolean {
+                        if (editing && actionCode in setOf(
+                                EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_SEARCH,
+                                EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEND,
+                            )
+                        ) {
+                            super.finishComposingText()
+                            runOnUiThread { finishEditing(true) }
+                            return true
+                        }
+                        return super.performEditorAction(actionCode)
+                    }
+                }
+            }
         }
         browser = web
+        ViewCompat.setOnApplyWindowInsetsListener(web) { _, insets ->
+            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (keyboardVisible && !visible && editing) finishEditing(false)
+            keyboardVisible = visible
+            insets
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             web.destroy()
             browser = null
@@ -113,6 +144,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (reply == null) finish()
+                else if (editing) finishEditing(false)
                 else {
                     sendKey(10_009, "keydown")
                     sendKey(10_009, "keyup")
@@ -131,7 +163,7 @@ class MainActivity : ComponentActivity() {
                 send(JSONObject().put("type", "visibility").put("hidden", !foreground))
                 engine.publishState()
             }
-            "editing" -> editing = command.optBoolean("value")
+            "editing" -> setEditing(command.optBoolean("value"))
             "exit" -> finish()
             "remote:start", "remote:stop", "remote:response" -> management.handle(command)
             "play" -> engine.play(command, foreground)
@@ -150,6 +182,11 @@ class MainActivity : ComponentActivity() {
             else -> {
                 if (command.optLong("session") != engine.session) return
                 when (command.optString("action")) {
+                    "track" -> engine.selectTrack(
+                        command.optString("kind"),
+                        if (command.isNull("index")) null else command.optInt("index", -1),
+                        command.optLong("revision", -1),
+                    )
                     "stop" -> engine.stop()
                     "pause" -> engine.pause()
                     "resume" -> if (foreground) engine.resumePlayback()
@@ -159,6 +196,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun setEditing(value: Boolean) {
+        if (editing == value) return
+        editing = value
+        val web = browser ?: return
+        val keyboard = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        if (value) {
+            web.post {
+                if (editing && foreground) {
+                    web.requestFocus()
+                    keyboard.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        } else {
+            keyboard.hideSoftInputFromWindow(web.windowToken, 0)
+        }
+    }
+
+    private fun finishEditing(confirmed: Boolean) {
+        if (!editing) return
+        setEditing(false)
+        val code = if (confirmed) 65_376 else 65_385
+        sendKey(code, "keydown")
+        sendKey(code, "keyup")
     }
 
     private fun dispatchRemoteKey(event: KeyEvent): Boolean {
@@ -226,6 +288,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         foreground = false
+        finishEditing(false)
         management.suspend()
         send(JSONObject().put("type", "visibility").put("hidden", true))
         playback?.suspendPlayback()

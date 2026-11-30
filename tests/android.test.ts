@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ANDROID_VISIBILITY_EVENT,
@@ -13,6 +13,8 @@ import { ExitDialog, exitApp } from "../src/components/ExitDialog";
 import { platform, platformName } from "../src/services/tvPlatform";
 import { authenticateXtream, buildXtreamLiveUrl } from "../src/services/xtream";
 import { useChannels } from "../src/stores/channels";
+import { TextInput } from "../src/components/TextInput";
+import { KEY } from "../src/hooks/useRemote";
 
 const bridge = {
   postMessage: vi.fn(),
@@ -190,6 +192,104 @@ test("Android playback failures keep the HTTP status for the existing error UI",
   expect(events).toEqual([
     { type: "error", code: "ERROR_CODE_IO_BAD_HTTP_STATUS (http 403)", warmKind: null },
   ]);
+});
+
+test("native tracks enable shared selection and keep choices bound to their snapshot", () => {
+  const events: PlayerEvent[] = [];
+  const player = makePlayer(events);
+  player.play(request("https://provider.invalid/live.m3u8"));
+  const session = latestPlay().session;
+  receive({
+    type: "tracks", session, revision: 3,
+    tracks: [
+      { kind: "audio", engineIndex: 0, language: "en", label: "English", selected: true },
+      { kind: "audio", engineIndex: 1, language: "fr", label: "French", selected: false },
+      { kind: "subtitle", engineIndex: 2, language: "en", label: "Captions", selected: false, accessibility: "sdh" },
+    ],
+  });
+  expect(player.getTracks()).toHaveLength(3);
+  expect(player.getTracks()[2].accessibility).toBe("sdh");
+  expect(player.selectTrack("audio", 1)).toBe(true);
+  expect(commands().at(-1)).toMatchObject({ action: "track", session, revision: 3, kind: "audio", index: 1 });
+  expect(player.selectTrack("subtitle", 2)).toBe(true);
+  expect(player.selectTrack("subtitle", null)).toBe(true);
+  expect(commands().at(-1)).toMatchObject({ action: "track", kind: "subtitle", index: null });
+  expect(player.selectTrack("audio", 99)).toBe(false);
+  receive({ type: "tracks", session, revision: 2, tracks: [] });
+  expect(player.getTracks()).toHaveLength(3);
+  player.play(request("https://provider.invalid/another.m3u8"));
+  receive({ type: "tracks", session, revision: 4, tracks: [
+    { kind: "audio", engineIndex: 0, language: "en", label: "Old stream", selected: true },
+  ] });
+  expect(player.getTracks()).toHaveLength(0);
+});
+
+test("native subtitle cues share the caption layer and ignore ended sessions", () => {
+  const events: PlayerEvent[] = [];
+  const player = new Player((event) => events.push(event));
+  players.push(player);
+  player.play(request("https://provider.invalid/movie.mp4", "finite"));
+  const session = latestPlay().session;
+  receive({ type: "cue", session, text: "A caption" });
+  expect(events.at(-1)).toEqual({ type: "subtitle", text: "A caption", durationMs: 0 });
+  receive({ type: "cue", session, text: "" });
+  expect(events.at(-1)).toEqual({ type: "subtitle", text: "", durationMs: 0 });
+  player.stop();
+  events.length = 0;
+  receive({ type: "cue", session, text: "Expired caption" });
+  expect(events).toEqual([]);
+});
+
+test("Auto updates Media3 framing from dimensions and preserves finite video", () => {
+  vi.stubGlobal("innerWidth", 1920);
+  vi.stubGlobal("innerHeight", 1080);
+  const player = makePlayer();
+  player.play(request("https://provider.invalid/live.m3u8"));
+  receive({ type: "state", session: latestPlay().session, stats: { width: 720, height: 576, pixelAspectRatio: 16 / 15, switches: 0 } });
+  expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "stretch" });
+  receive({ type: "state", session: latestPlay().session, stats: { width: 1920, height: 1080, switches: 0 } });
+  expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fit" });
+  player.play(request("https://provider.invalid/movie.mp4", "finite"));
+  receive({ type: "state", session: latestPlay().session, stats: { width: 720, height: 576, switches: 0 } });
+  expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fit" });
+  player.setFit("fill");
+  expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fill" });
+});
+
+test("Media3 reports a Live window and accepts replacement seeks without losing it", async () => {
+  const player = makePlayer();
+  player.play(request("https://provider.invalid/live.m3u8"));
+  const session = latestPlay().session;
+  receive({ type: "state", session, position: 540, duration: 600,
+    seekableStart: 0, seekableEnd: 600, engineLiveEdge: 600, segmentSeconds: 6 });
+  expect(player.getClock()).toMatchObject({ seekableStart: 0, seekableEnd: 600, segmentSeconds: 6 });
+  expect(await player.seekTo(300)).toBe(true);
+  receive({ type: "player", session, event: "buffering" });
+  expect(await player.seekTo(360)).toBe(true);
+  expect(commands().filter((command) => command.action === "seek").map((command) => command.seconds))
+    .toEqual([300, 360]);
+  player.play(request("https://provider.invalid/another.m3u8"));
+  expect(player.getClock().seekableEnd).toBeNull();
+});
+
+test("Android retains remote navigation on input focus and owns text only while editing", () => {
+  initializeAndroid();
+  const onEditingComplete = vi.fn();
+  render(createElement(TextInput, { defaultValue: "Draft", onEditingComplete }));
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  const editing = () => commands().filter((command) => command.action === "editing").pop()?.value;
+  act(() => input.focus());
+  expect(input.readOnly).toBe(true);
+  expect(editing()).toBe(false);
+  act(() => receive({ type: "key", action: "keydown", code: KEY.ENTER }));
+  expect(input.readOnly).toBe(false);
+  expect(editing()).toBe(true);
+  act(() => receive({ type: "key", action: "keydown", code: KEY.IME_DONE }));
+  expect(input.readOnly).toBe(true);
+  expect(editing()).toBe(false);
+  expect(onEditingComplete).toHaveBeenCalledExactlyOnceWith("Draft");
+  act(() => receive({ type: "key", action: "keydown", code: KEY.IME_DONE }));
+  expect(onEditingComplete).toHaveBeenCalledOnce();
 });
 
 test("native key repeats reach the focused control and lifecycle changes reach the tuner", () => {

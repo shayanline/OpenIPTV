@@ -10,7 +10,7 @@ import {
 } from "react";
 import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { handleTextInputRemote, registerTextInput } from "../services/inputEditing";
-import { onTizen } from "../services/player";
+import { isTV } from "../services/tvPlatform";
 
 export type TextInputExit = "start" | "end" | "up" | "down";
 
@@ -75,7 +75,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   ref,
 ) {
   const field = useRef<HTMLInputElement>(null);
-  const nativeKeyboard = onTizen();
+  const nativeKeyboard = isTV();
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
   const switchingFocus = useRef(false);
@@ -95,7 +95,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     input.readOnly = latest.current.readOnly || !next;
     setEditing(next);
     if (refocus && document.activeElement === input) {
-      // Samsung opens its keyboard on an editable focus transition.
+      // TV runtimes open their keyboard on an editable focus transition.
       switchingFocus.current = true;
       try {
         input.blur();
@@ -155,6 +155,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
         ref={field}
         disabled={disabled}
         readOnly={readOnly || (nativeKeyboard && !editing)}
+        enterKeyHint={props.enterKeyHint ?? (nativeKeyboard ? "done" : undefined)}
         data-tv-text-input={nativeKeyboard || undefined}
         aria-invalid={invalid || !!problem || undefined}
         aria-describedby={description}

@@ -265,6 +265,8 @@ export default {
   "settings.fill": "Vullen",
   "settings.fillHint": "Vult het scherm en snijdt de randen van het beeld af",
   "settings.fit": "Passend",
+  "settings.auto": "Automatisch",
+  "settings.autoHint": "Automatisch verbreedt smalle livebeelden zonder bijsnijden en behoudt de verhoudingen van films en series.",
   "settings.fitHint": "Het volledige beeld, met balken als het scherm niet wordt gevuld",
   "settings.stretch": "Uitrekken",
   "settings.stretchHint": "Vult het scherm door het beeld te vervormen",

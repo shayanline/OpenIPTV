@@ -110,6 +110,7 @@ export interface BrowserTrackSource {
   language: string;
   selected: boolean;
   engineIndex: number;
+  accessibility?: MediaTrack["accessibility"];
 }
 
 /**
@@ -125,7 +126,7 @@ export function normalizeBrowserTracks(items: readonly BrowserTrackSource[]): Me
       normalizedText(item.label) ||
       language ||
       `${item.kind === "audio" ? "Audio" : "Subtitle"} ${item.engineIndex + 1}`;
-    const accessibility = accessibilityOf(item.kind, {}, label);
+    const accessibility = item.accessibility ?? accessibilityOf(item.kind, {}, label);
     const identity = trackIdentity({ kind: item.kind, language, label, accessibility });
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);

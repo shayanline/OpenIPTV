@@ -10,14 +10,18 @@ export function Playback() {
   const aspects = ASPECTS.map((aspect) => ({
     ...aspect,
     label: t(
-      aspect.id === "fill"
+      aspect.id === "auto"
+        ? "settings.auto"
+        : aspect.id === "fill"
         ? "settings.fill"
         : aspect.id === "fit"
           ? "settings.fit"
           : "settings.stretch",
     ),
     note: t(
-      aspect.id === "fill"
+      aspect.id === "auto"
+        ? "settings.autoHint"
+        : aspect.id === "fill"
         ? "settings.fillHint"
         : aspect.id === "fit"
           ? "settings.fitHint"

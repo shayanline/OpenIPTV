@@ -7,6 +7,7 @@ import { packageAndroidRelease } from "../scripts/android-release.mjs";
 
 let root: string;
 let source: string;
+let ffmpegSource: string;
 const metadata = (overrides: Record<string, unknown> = {}) => ({
   applicationId: "dev.openiptv.tv",
   elements: [{
@@ -25,6 +26,10 @@ beforeEach(() => {
   mkdirSync(source, { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "2.0.0" }));
   writeFileSync(join(source, "app-release-unsigned.apk"), Buffer.from([0x50, 0x4b, 0, 1, 255]));
+  const ffmpegDirectory = join(root, "android/app/build/outputs/ffmpeg-source");
+  mkdirSync(ffmpegDirectory, { recursive: true });
+  ffmpegSource = join(ffmpegDirectory, "media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz");
+  writeFileSync(ffmpegSource, "corresponding source fixture");
   writeMetadata(metadata());
 });
 
@@ -35,6 +40,12 @@ test("the Android download preserves APK bytes and provides a usable checksum an
   const bytes = readFileSync(apk);
   expect(bytes.equals(readFileSync(join(source, "app-release-unsigned.apk")))).toBe(true);
   const checksum = createHash("sha256").update(bytes).digest("hex");
+  const sourceBytes = readFileSync(ffmpegSource);
+  const sourceChecksum = createHash("sha256").update(sourceBytes).digest("hex");
+  const sourceArtifact = "OpenIPTV-android-ffmpeg-source.tar.xz";
+  expect(readFileSync(join(root, "build/android", sourceArtifact)).equals(sourceBytes)).toBe(true);
+  expect(readFileSync(join(root, "build/android", `${sourceArtifact}.sha256`), "utf8"))
+    .toBe(`${sourceChecksum}  ${sourceArtifact}\n`);
   expect(readFileSync(`${apk}.sha256`, "utf8")).toBe(
     `${checksum}  OpenIPTV-android-unsigned.apk\n`,
   );
@@ -44,11 +55,18 @@ test("the Android download preserves APK bytes and provides a usable checksum an
       versionCode: 42,
       applicationId: "dev.openiptv.tv",
       sha256: checksum,
+      ffmpegSource: { artifact: sourceArtifact, sha256: sourceChecksum },
       signing: "unsigned",
       experimental: true,
       hardwareValidated: false,
       storePublished: false,
     });
+});
+
+test("an Android release cannot omit the corresponding FFmpeg source", () => {
+  rmSync(ffmpegSource);
+  expect(() => packageAndroidRelease(root)).toThrow(/corresponding FFmpeg source archive/);
+  expect(existsSync(join(root, "build/android"))).toBe(false);
 });
 
 test.each([

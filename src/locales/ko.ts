@@ -257,6 +257,8 @@ export default {
   "settings.fill": "채우기",
   "settings.fillHint": "화면 가장자리를 잘라 화면을 채웁니다",
   "settings.fit": "맞추기",
+  "settings.auto": "자동",
+  "settings.autoHint": "자동 모드는 좁은 라이브 영상을 자르지 않고 넓히며 영화와 시리즈의 비율을 유지합니다.",
   "settings.fitHint": "화면을 채우지 못하면 막대를 표시하며 전체 화면을 보여 줍니다",
   "settings.stretch": "늘이기",
   "settings.stretchHint": "화면을 왜곡하여 화면을 채웁니다",

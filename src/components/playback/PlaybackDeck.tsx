@@ -49,6 +49,7 @@ export interface PlaybackDeckMetadata {
 
 export interface PlaybackDeckProps {
   snapshot: PlaybackSnapshot;
+  seekPreview?: number;
   metadata: PlaybackDeckMetadata;
   focus: PlaybackDeckFocus;
   canPause: boolean;
@@ -106,6 +107,7 @@ const CONTROLS: Record<PlaybackDeckAction, { icon: IconName; key: MessageKey }> 
  */
 export function PlaybackDeck({
   snapshot,
+  seekPreview,
   metadata,
   focus,
   canPause,
@@ -127,27 +129,28 @@ export function PlaybackDeck({
 }: PlaybackDeckProps) {
   const { t, direction, locale, time } = useLocale();
   const live = metadata.kind === "live";
-  const range = snapshot.seekRange;
-  const seekable =
-    !!range &&
-    snapshot.position !== null &&
-    (snapshot.phase === "playing" || snapshot.phase === "paused");
-  // Buffering can withdraw the range while the viewer still owns the timeline.
-  const seekOwner = snapshot.target?.id ?? targetKey;
-  const rememberedRange = useRef({ owner: seekOwner, range });
+  const seekOwner = snapshot.target
+    ? `${snapshot.target.playlistId}:${snapshot.target.id}:${snapshot.target.url}` : targetKey;
+  const rememberedRange = useRef({ owner: seekOwner, range: snapshot.seekRange });
   if (rememberedRange.current.owner !== seekOwner) {
-    rememberedRange.current = { owner: seekOwner, range };
-  } else if (range) {
-    rememberedRange.current.range = range;
+    rememberedRange.current = { owner: seekOwner, range: snapshot.seekRange };
+  } else if (snapshot.seekRange) {
+    rememberedRange.current.range = snapshot.seekRange;
   }
+  const range = snapshot.seekRange ?? (!live ? rememberedRange.current.range : null);
+  const seekable = !!range &&
+    snapshot.phase !== "idle" && snapshot.phase !== "ended" && snapshot.phase !== "failed";
   const displayRange = range ?? (focus === "seek" ? rememberedRange.current.range : null);
   const rtl = direction === "rtl";
 
-  const [target, setTarget] = useState<number>(snapshot.position ?? range?.startSeconds ?? 0);
+  const [target, setTarget] = useState<number>(
+    seekPreview ?? snapshot.position ?? range?.startSeconds ?? 0,
+  );
   const position = snapshot.position ?? target;
 
   const closeTimer = useRef(0);
-  const targetTouched = useRef(false);
+  const targetTouched = useRef(seekPreview !== undefined);
+  const targetOwner = useRef(seekOwner);
   const targetRef = useRef(target);
   const seekRepeat = useRef<SeekHold>({
     direction: 0,
@@ -167,10 +170,21 @@ export function PlaybackDeck({
   onInteractionRef.current = onInteraction;
   inputEnabledRef.current = inputEnabled;
   useEffect(() => {
+    if (targetOwner.current !== seekOwner) {
+      targetOwner.current = seekOwner;
+      targetTouched.current = seekPreview !== undefined;
+      setTarget(seekPreview ?? snapshot.position ?? range?.startSeconds ?? 0);
+      return;
+    }
+    if (seekPreview !== undefined && focus === "seek") {
+      targetTouched.current = true;
+      setTarget(seekPreview);
+      return;
+    }
     if (focus !== "seek") targetTouched.current = false;
     if (targetTouched.current || snapshot.position === null) return;
     setTarget(range ? clampSeekTarget(snapshot.position, range) : snapshot.position);
-  }, [focus, range, snapshot.position]);
+  }, [focus, range, snapshot.position, seekPreview, seekOwner]);
 
   const interact = useCallback(() => {
     if (!inputEnabledRef.current) return;

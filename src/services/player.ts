@@ -11,6 +11,9 @@ import {
 } from "./playbackTracks";
 import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
 import { prefersNativeHls } from "./tvPlatform";
+import { pixelAspectRatio, resolveFit, type Fit, type ResolvedFit } from "./playbackFit";
+
+export type { Fit } from "./playbackFit";
 
 /**
  * hls.js is fetched only when something is actually going to use it.
@@ -117,18 +120,15 @@ interface TVAudioControl {
  * Named after what the viewer sees rather than after either engine's vocabulary, since the
  * two disagree: the TV calls them display methods and a browser calls them object fits.
  */
-export type Fit = "fit" | "fill" | "stretch";
-
-const AVPLAY_MODE: Record<Fit, string> = {
+const AVPLAY_MODE: Record<ResolvedFit, string> = {
   fit: "PLAYER_DISPLAY_MODE_LETTER_BOX",
   fill: "PLAYER_DISPLAY_MODE_FULL_SCREEN",
-  // Nothing in AVPlay distorts on purpose, so the closest it offers is to fill the rect and
-  // let the aspect information decide, which for a stream that misreports its shape is the
-  // behaviour someone reaching for Stretch is after.
+  // Preserve the existing metadata based Stretch mode. Auto explicitly chooses fullscreen
+  // expansion when a narrower Live picture needs it.
   stretch: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO",
 };
 
-const OBJECT_FIT: Record<Fit, string> = { fit: "contain", fill: "cover", stretch: "fill" };
+const OBJECT_FIT: Record<ResolvedFit, string> = { fit: "contain", fill: "cover", stretch: "fill" };
 
 declare global {
   interface Window {
@@ -179,6 +179,7 @@ export interface PlaybackStats {
   engine: "AVPlay" | "hls.js" | "Native HLS" | "Native video" | "Media3";
   width?: number;
   height?: number;
+  pixelAspectRatio?: number;
   dynamicRange?: PlaybackDynamicRange;
   dynamicRangeSource?: "engine" | "manifest";
   scan?: "progressive" | "interlaced";
@@ -431,7 +432,7 @@ export class Player {
   private gesture: (() => void) | null = null;
   /** Whether this attempt has already reported why it failed. */
   private failed = false;
-  private fit: Fit = "fit";
+  private fit: Fit = "auto";
   private sink: (e: PlayerEvent) => void;
   /** Whether the pause in force when the app went off screen was the viewer's own. */
   private pausedByViewer = false;
@@ -476,8 +477,9 @@ export class Player {
     if (onAndroid()) {
       this.android = new AndroidPlayer((event) => {
         if (event.type === "error") this.fail(event.code);
+        else if (event.type === "tracks") this.setTracks(event.tracks);
         else this.emit(event);
-      });
+      }, () => this.setFit(this.fit));
     }
   }
 
@@ -529,6 +531,7 @@ export class Player {
   }
 
   getClock(): PlaybackClock {
+    if (this.android) return this.android.getClock();
     if (this.nativeSeek) {
       return (
         this.nativeClock ?? {
@@ -545,10 +548,7 @@ export class Player {
     const duration = this.getDuration();
     let seekableStart: number | null = null;
     let seekableEnd: number | null = null;
-    if (this.android && this.mode === "finite" && duration !== null) {
-      seekableStart = 0;
-      seekableEnd = duration;
-    } else if (onTizen()) {
+    if (onTizen()) {
       try {
         const av = window.webapis?.avplay;
         const state = av?.getState();
@@ -627,6 +627,9 @@ export class Player {
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("ended", this.onEnded);
     video.addEventListener("error", this.onMediaError);
+    video.addEventListener("loadedmetadata", this.refreshFit);
+    video.addEventListener("resize", this.refreshFit);
+    this.refreshFit();
   }
 
   detach() {
@@ -636,10 +639,13 @@ export class Player {
     this.video.removeEventListener("waiting", this.onWaiting);
     this.video.removeEventListener("ended", this.onEnded);
     this.video.removeEventListener("error", this.onMediaError);
+    this.video.removeEventListener("loadedmetadata", this.refreshFit);
+    this.video.removeEventListener("resize", this.refreshFit);
     this.video = null;
   }
 
   private onPlaying = () => {
+    this.refreshFit();
     this.failed = false;
     this.nativeCorsFallback = null;
     this.emit({ type: "playing" });
@@ -690,6 +696,7 @@ export class Player {
     this.lastLevel = -1;
     this.frameSample = null;
     this.sourceUrl = url;
+    window.addEventListener("resize", this.refreshFit);
 
     // A hard bound on how long a channel may sit there doing nothing.
     /*
@@ -700,7 +707,7 @@ export class Player {
      * the coordinator's job, so this method only starts the attempt.
      */
     if (this.android) {
-      this.android.play(url, this.fit, mode, startSeconds);
+      this.android.play(url, this.effectiveFit(), mode, startSeconds);
       this.android.command("mute", { muted: this.muted });
     } else if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
     else void this.playBrowser(url, browserRepair, startSeconds, generation);
@@ -804,7 +811,7 @@ export class Player {
       // The rect is always in a 1920x1080 space whatever the panel or the app resolution,
       // and letterbox keeps a channel of any aspect from being stretched to fill it.
       av.setDisplayRect(0, 0, 1920, 1080);
-      av.setDisplayMethod?.(AVPLAY_MODE[this.fit]);
+      this.refreshFit();
 
       /*
        * IDLE only. Joining on the lowest rendition puts a picture up quickly and the
@@ -906,6 +913,7 @@ export class Player {
         },
         onevent: (id, data) => {
           if (!current()) return;
+          if (this.fit === "auto") this.refreshFit();
           const event = String(id);
           const value = String(data).trim();
           if (event === "PLAYER_MSG_HTTP_ERROR_CODE") status = value;
@@ -936,6 +944,7 @@ export class Player {
             if (!current() || this.held) return;
             if (this.deferAVPlay("transport", startPlayback)) return;
             try {
+              this.refreshFit();
               this.readAvPlayTracks(av);
               this.applySubtitleSilence(av);
               if (!current() || this.held) return;
@@ -975,22 +984,61 @@ export class Player {
    * Both engines accept this mid playback, which is what makes it worth having as a setting
    * rather than something that only takes effect on the next channel.
    */
+  private effectiveFit(): ResolvedFit {
+    if (this.fit !== "auto") return this.fit;
+    if (this.mode === "finite") return "fit";
+    if (this.android) return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
+    if (onTizen()) {
+      try {
+        const av = window.webapis?.avplay;
+        const state = av?.getState();
+        if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state)) return "fit";
+        const track = av?.getCurrentStreamInfo?.()
+          .find((item) => item.type === "VIDEO");
+        const info = track ? streamInfo(track.extra_info) : {};
+        return resolveFit(this.fit, this.mode, {
+          width: finite(info.width),
+          height: finite(info.height),
+          pixelAspectRatio: pixelAspectRatio(info.pixelaspectratio ?? info.par ?? info.sar),
+        });
+      } catch {
+        return resolveFit(this.fit, this.mode, {});
+      }
+    }
+    return resolveFit(this.fit, this.mode, {
+      width: this.video?.videoWidth,
+      height: this.video?.videoHeight,
+    }, this.screenAspect());
+  }
+
+  private screenAspect(): number {
+    const width = this.video?.clientWidth || window.innerWidth;
+    const height = this.video?.clientHeight || window.innerHeight;
+    return width > 0 && height > 0 ? width / height : 16 / 9;
+  }
+
+  private refreshFit = () => this.setFit(this.fit);
+
   setFit(fit: Fit) {
     this.fit = fit;
+    const effective = this.effectiveFit();
     if (this.android) {
-      this.android.command("fit", { fit });
+      this.android.command("fit", { fit: effective });
       return;
     }
     if (onTizen()) {
       if (this.deferAVPlay("fit", () => this.setFit(fit))) return;
       try {
-        window.webapis?.avplay?.setDisplayMethod?.(AVPLAY_MODE[fit]);
+        window.webapis?.avplay?.setDisplayMethod?.(
+          fit === "auto" && effective === "stretch"
+            ? "PLAYER_DISPLAY_MODE_FULL_SCREEN" : AVPLAY_MODE[effective],
+        );
       } catch {
         /* older firmware, or not playing yet: the next open applies it */
       }
       return;
     }
-    if (this.video) this.video.style.objectFit = OBJECT_FIT[fit];
+    if (this.video) this.video.style.objectFit = OBJECT_FIT[effective];
   }
 
   /** Temporarily silence the audio without changing the live playback clock. */
@@ -1356,6 +1404,7 @@ export class Player {
     try {
       const state = av.getState();
       if (state !== "PLAYING" && state !== "PAUSED") return;
+      if (this.fit === "auto") this.refreshFit();
       this.readAvPlayTracks(av);
       if (generation !== this.generation || this.held) return;
       const selected = av.getCurrentStreamInfo?.();
@@ -1504,6 +1553,12 @@ export class Player {
       this.subtitlesEnabled = engineIndex !== null;
       if (engineIndex === null) this.emit({ type: "subtitle", text: "", durationMs: 0 });
     };
+
+    if (this.android) {
+      if (!this.android.selectTrack(kind, engineIndex)) return false;
+      updateSubtitleOutput();
+      return true;
+    }
 
     if (onTizen()) {
       if (this.deferAVPlay(`track:${kind}`, () => this.selectTrack(kind, engineIndex)))
@@ -2061,6 +2116,7 @@ export class Player {
    */
   private teardown(release: boolean) {
     this.generation += 1;
+    window.removeEventListener("resize", this.refreshFit);
     this.android?.stop();
     this.androidHidden = false;
     this.nativeClock = null;

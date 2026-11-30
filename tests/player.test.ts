@@ -1021,6 +1021,46 @@ test("the aspect setting reaches the engine and survives a channel change", () =
   assert.ok(av.calls.some((c) => c === "setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN"));
 });
 
+test("Auto uses uncropped fullscreen for narrower AVPlay Live video and letterbox for finite video", () => {
+  av.getCurrentStreamInfo = () => [{
+    index: 0, type: "VIDEO", extra_info: JSON.stringify({ Width: 720, Height: 576 }),
+  }];
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
+    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN");
+  player.play({ ...liveRequest(), mode: "finite" });
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
+    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX");
+});
+
+test("Auto refreshes browser framing when intrinsic video dimensions change", () => {
+  delete window.webapis;
+  const video = document.createElement("video");
+  let width = 640;
+  Object.defineProperties(video, {
+    videoWidth: { get: () => width },
+    videoHeight: { value: 480 },
+    clientWidth: { value: 1920 },
+    clientHeight: { value: 1080 },
+  });
+  player.attach(video);
+  try {
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(video.style.objectFit).toBe("fill");
+    width = 1280;
+    video.dispatchEvent(new Event("resize"));
+    expect(video.style.objectFit).toBe("contain");
+    player.setFit("fit");
+    width = 640;
+    video.dispatchEvent(new Event("resize"));
+    expect(video.style.objectFit).toBe("contain");
+  } finally {
+    player.detach();
+  }
+});
+
 test("muting audio leaves AVPlay running and restores the prior TV mute state", () => {
   player.play(liveRequest());
   av.prepared?.ok();

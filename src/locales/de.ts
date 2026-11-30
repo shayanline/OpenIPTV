@@ -266,6 +266,8 @@ export default {
   "settings.fill": "Füllen",
   "settings.fillHint": "Füllt den Bildschirm und schneidet die Bildränder ab",
   "settings.fit": "Anpassen",
+  "settings.auto": "Automatisch",
+  "settings.autoHint": "Automatisch verbreitert schmale Livebilder ohne Beschnitt und erhält die Proportionen von Filmen und Serien.",
   "settings.fitHint":
     "Das vollständige Bild, mit Balken, wenn es den Bildschirm nicht ausfüllt",
   "settings.stretch": "Strecken",

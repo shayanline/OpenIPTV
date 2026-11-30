@@ -251,6 +251,8 @@ export default {
   "settings.fill": "ভরাট",
   "settings.fillHint": "ছবির প্রান্ত কেটে স্ক্রিন ভরাট করে",
   "settings.fit": "মানানসই",
+  "settings.auto": "স্বয়ংক্রিয়",
+  "settings.autoHint": "স্বয়ংক্রিয় মোড সরু লাইভ ভিডিও না কেটে প্রসারিত করে এবং চলচ্চিত্র ও সিরিজের অনুপাত বজায় রাখে।",
   "settings.fitHint": "পুরো ছবি দেখায়, স্ক্রিন না ভরলে পাশে বার থাকে",
   "settings.stretch": "প্রসারিত",
   "settings.stretchHint": "ছবির আকার বিকৃত করে স্ক্রিন ভরাট করে",

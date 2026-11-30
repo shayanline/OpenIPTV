@@ -68,6 +68,8 @@ The phone interface currently requires the Samsung TV build.
 
 OpenIPTV does not provide recording management or provider administration.
 
+Screen fit defaults to Auto, which expands narrower Live pictures without cropping and preserves Movie and Series proportions. Genuine 4:3 Live content can appear stretched. Choose Fit to retain its proportions, or use the other screen fit options in Playback settings. Existing saved choices remain unchanged.
+
 ## Install on a Samsung TV
 
 OpenIPTV supports Samsung TVs from 2020 onwards, running Tizen 5.5 or later. Keep the TV and the device used for installation on the same local network.
@@ -94,6 +96,8 @@ You can also install through the Apps2Samsung Android app. When installing from 
 ## Try Android TV
 
 The Android TV app shares the interface and playlists with the Samsung app, while Android Media3 plays the video. It is available for emulator evaluation. Physical Android TV compatibility and Play Store distribution remain unvalidated.
+
+Android 8 and newer can use software audio decoding when the device cannot decode a supported format such as Dolby Digital Plus. Older Android versions rely on their native audio decoders.
 
 Prepare Android Studio and an Android TV virtual device using the [Android setup guide](docs/android.md). From a source checkout with the Node version in [`.nvmrc`](.nvmrc), run:
 
