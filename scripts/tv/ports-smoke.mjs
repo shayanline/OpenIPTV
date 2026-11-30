@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { JSDOM } from "jsdom";
 import { TV_TARGETS } from "../../src/services/tvTargets.ts";
 import { run } from "../tv-ports.mjs";
 import { withBrowser } from "./browser.mjs";
@@ -88,7 +89,14 @@ try {
     }
     const html = readFileSync(join(temporary, target, "index.html"), "utf8");
     assert.ok(!html.includes("$WEBAPIS/"), "A candidate must not load Samsung's API bootstrap.");
-    assert.ok(/<script defer src=/.test(html), "The shared classic entry script must be retained.");
+    const page = new JSDOM(html);
+    try {
+      const entry = page.window.document.querySelector("script[defer][src]");
+      assert.ok(entry, "The shared classic entry script must be retained.");
+      assert.notEqual(entry.type, "module", "The candidate must retain a classic entry script.");
+    } finally {
+      page.window.close();
+    }
     if (target === "webos") {
       const appinfo = JSON.parse(
         readFileSync(join(temporary, target, "appinfo.json"), "utf8"),

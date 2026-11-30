@@ -52,7 +52,41 @@ test("LG metadata takes the release version and preserves mandatory licence and 
   expect(readFileSync(join(destination, "THIRD-PARTY-NOTICES.md"), "utf8")).toBe("Notices.");
   const html = readFileSync(join(destination, "index.html"), "utf8");
   expect(html).not.toContain("$WEBAPIS");
-  expect(html).toContain('<script defer src="./assets/app.js"></script>');
+  const page = new DOMParser().parseFromString(html, "text/html");
+  const entry = page.querySelector('script[src="./assets/app.js"]');
+  expect(entry?.hasAttribute("defer")).toBe(true);
+  expect(entry?.getAttribute("type")).not.toBe("module");
+});
+
+test.each([
+  '<script data-note="a > b" src="./$WEBAPIS/webapis/webapis.js"></script>',
+  "<SCRIPT SRC='$WEBAPIS/webapis/webapis.js'></SCRIPT>",
+  '<script src = "$WEBAPIS/webapis/webapis.js"></script>',
+])("removes the Samsung bootstrap with valid HTML syntax: %s", (bootstrap) => {
+  const file = join(source, "index.html");
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace(
+      '<script src="$WEBAPIS/webapis/webapis.js"></script>',
+      bootstrap,
+    ),
+  );
+  const html = readFileSync(join(stage("webos"), "index.html"), "utf8");
+  expect(html).not.toContain("$WEBAPIS");
+});
+
+test("bootstrap removal cannot assemble a new script from malformed markup", () => {
+  const file = join(source, "index.html");
+  const malformed =
+    '<scr<script src="$WEBAPIS/webapis/webapis.js"></script>' +
+    'ipt id="injected">window.injected = true;</script>';
+  writeFileSync(file, readFileSync(file, "utf8").replace("</body>", `${malformed}</body>`));
+  const html = readFileSync(join(stage("webos"), "index.html"), "utf8");
+  const page = new DOMParser().parseFromString(html, "text/html");
+  expect(page.querySelector("script#injected") === null).toBe(true);
+  expect(Array.from(page.scripts, (script) => script.getAttribute("src"))).toEqual([
+    "./assets/app.js",
+  ]);
 });
 
 test.each(["titan", "vidaa", "vizio", "vega"])(

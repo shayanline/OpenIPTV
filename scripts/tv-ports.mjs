@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { JSDOM } from "jsdom";
 import { isTVTarget, TV_TARGETS } from "../src/services/tvTargets.ts";
 import { withBrowser } from "./tv/browser.mjs";
 import { findChrome } from "./tv/cdp.mjs";
@@ -31,17 +32,37 @@ export function run(command, args, options = {}) {
   }
 }
 
+function prepareTVPage(html, target, version) {
+  const page = new JSDOM(html);
+  try {
+    const { document } = page.window;
+    if (document.querySelector('meta[name="openiptv-build-version"]')?.content !== version) {
+      throw new Error("The browser build is missing or stale. Run npm run build first.");
+    }
+    if (document.querySelector('meta[name="openiptv-platform"]')) {
+      throw new Error("Use the shared browser build as the source, not another platform package.");
+    }
+    // Remove actual nodes so malformed markup cannot become a new tag after replacement.
+    for (const script of document.querySelectorAll("script[src]")) {
+      const src = script.getAttribute("src");
+      if (src === "$WEBAPIS/webapis/webapis.js" || src === "./$WEBAPIS/webapis/webapis.js") {
+        script.remove();
+      }
+    }
+    const marker = document.createElement("meta");
+    marker.name = "openiptv-platform";
+    marker.content = target;
+    document.head.append(marker);
+    return page.serialize();
+  } finally {
+    page.window.close();
+  }
+}
+
 export function stageTVApp({ source, destination, target, version, root = ROOT }) {
   if (!isTVTarget(target)) throw new Error(`Unknown TV target: ${target}`);
   if (existsSync(destination)) throw new Error(`Staging directory already exists: ${destination}`);
-  const html = readFileSync(join(source, "index.html"), "utf8");
-  const builtVersion = /<meta\s+name="openiptv-build-version"\s+content="([^"]+)"/.exec(html)?.[1];
-  if (builtVersion !== version) {
-    throw new Error("The browser build is missing or stale. Run npm run build first.");
-  }
-  if (html.includes('name="openiptv-platform"')) {
-    throw new Error("Use the shared browser build as the source, not another platform package.");
-  }
+  const html = prepareTVPage(readFileSync(join(source, "index.html"), "utf8"), target, version);
   mkdirSync(destination, { recursive: true });
   for (const entry of readdirSync(source)) {
     if (
@@ -53,15 +74,7 @@ export function stageTVApp({ source, destination, target, version, root = ROOT }
       continue;
     cpSync(join(source, entry), join(destination, entry), { recursive: true });
   }
-  writeFileSync(
-    join(destination, "index.html"),
-    html
-      .replace(/\s*<script\b[^>]*\bsrc=["'](?:\.\/)?\$WEBAPIS\/[^"']+["'][^>]*>\s*<\/script>/gi, "")
-      .replace(
-        "</head>",
-        `<meta name="openiptv-platform" content="${target}">\n</head>`,
-      ),
-  );
+  writeFileSync(join(destination, "index.html"), html);
   const profile = TV_TARGETS[target];
   writeFileSync(
     join(destination, "platform-release.json"),
