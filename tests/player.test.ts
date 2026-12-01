@@ -31,6 +31,13 @@ const hlsMock = vi.hoisted(() => ({
   instance: null as FakeHlsInstance | null,
 }));
 
+const matroskaMock = vi.hoisted(() => ({ fetch: vi.fn() }));
+
+vi.mock("../src/services/matroskaTracks", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/services/matroskaTracks")>(),
+  fetchMatroskaTracks: matroskaMock.fetch,
+}));
+
 vi.mock("hls.js", () => {
   class FakeHls {
     static isSupported = () => hlsMock.supported;
@@ -38,10 +45,13 @@ vi.mock("hls.js", () => {
     static Events = {
       ERROR: "error",
       LEVEL_SWITCHED: "levelSwitch",
+      BUFFER_CODECS: "bufferCodecs",
       MANIFEST_PARSED: "manifestParsed",
       LEVEL_LOADED: "levelLoaded",
       AUDIO_TRACKS_UPDATED: "audioTracksUpdated",
+      AUDIO_TRACK_SWITCHED: "audioTrackSwitched",
       SUBTITLE_TRACKS_UPDATED: "subtitleTracksUpdated",
+      SUBTITLE_TRACK_SWITCH: "subtitleTrackSwitch",
     };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError" };
     currentLevel = 2;
@@ -280,6 +290,7 @@ const finiteRequest = (
 
 beforeEach(() => {
   vi.useFakeTimers();
+  matroskaMock.fetch.mockReset().mockResolvedValue([]);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
   hlsMock.supported = false;
   hlsMock.instance = null;
@@ -1061,6 +1072,204 @@ test("Auto refreshes browser framing when intrinsic video dimensions change", ()
   }
 });
 
+test("AVPlay quality events refresh framing, tracks and active formats without reopening", () => {
+  let wide = false;
+  av.getCurrentStreamInfo = () => [
+    {
+      index: 0, type: "VIDEO", extra_info: JSON.stringify({
+        Width: wide ? 1920 : 720,
+        Height: wide ? 1080 : 576,
+        FourCC: wide ? "HEVC" : "H264",
+        Transfer_characteristics: wide ? 16 : 1,
+      }),
+    },
+    { index: 1, type: "AUDIO", extra_info: JSON.stringify({ FourCC: wide ? "EAC3" : "AAC" }) },
+  ];
+  av.getTotalTrackInfo = () => [
+    { index: 1, type: "AUDIO", extra_info: '{"language":"en","label":"English"}' },
+    {
+      index: 3, type: "TEXT",
+      extra_info: JSON.stringify({ language: wide ? "fr" : "en", label: wide ? "French" : "English SDH" }),
+    },
+  ];
+  player.play(liveRequest());
+  av.prepared?.ok();
+  vi.advanceTimersByTime(1000);
+  expect(player.getStats()).toMatchObject({ width: 720, height: 576, dynamicRange: "SDR" });
+  expect(player.selectTrack("subtitle", 3)).toBe(true);
+  const before = av.calls.filter((call) => /^(open:|stop|close)/.test(call));
+  wide = true;
+  av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "1920x1080");
+  vi.advanceTimersByTime(1000);
+  expect(player.getStats()).toMatchObject({
+    width: 1920, height: 1080, videoCodec: "HEVC", audioCodec: "EAC3", dynamicRange: "PQ",
+  });
+  expect(player.getTracks().find((track) => track.kind === "subtitle"))
+    .toMatchObject({ label: "French", selected: true });
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
+    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX");
+  expect(av.calls.filter((call) => /^(open:|stop|close)/.test(call))).toEqual(before);
+  expect(player.selectTrack("subtitle", null)).toBe(true);
+  av.listener?.onevent?.("PLAYER_SPARSE_TRACK_DETECT", "");
+  vi.advanceTimersByTime(1000);
+  expect(player.getTracks().some((track) => track.kind === "subtitle" && track.selected)).toBe(false);
+});
+
+test("AVPlay keeps discovering late subtitle names after audio is already available", () => {
+  let named = false;
+  av.getTotalTrackInfo = () => [
+    { index: 1, type: "AUDIO", extra_info: '{"language":"en","label":"English"}' },
+    { index: 3, type: "TEXT", extra_info: named ? '{"track_lang":"fr","track_name":"French"}' : "{}" },
+  ];
+  player.play(liveRequest());
+  av.prepared?.ok();
+  vi.advanceTimersByTime(1000);
+  expect(player.getTracks().find((track) => track.kind === "subtitle")?.label).toBe("Subtitle 1");
+  named = true;
+  vi.advanceTimersByTime(1000);
+  expect(player.getTracks().find((track) => track.kind === "subtitle")?.label).toBe("French");
+});
+
+const forcedMetadata = () => [{
+  number: 4,
+  type: "TEXT" as const,
+  name: "Forced",
+  language: "fre",
+  forced: true,
+}];
+
+test("late Matroska names preserve saved track identities without restarting paused playback", async () => {
+  let finish!: (value: ReturnType<typeof forcedMetadata>) => void;
+  matroskaMock.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  av.getTotalTrackInfo = () => [{ index: 3, type: "TEXT", extra_info: "{}" }];
+  player.play(finiteRequest("http://example.invalid/movie.mkv"));
+  av.prepared?.ok();
+  const identity = player.getTracks()[0].identity;
+  expect(player.pause()).toBe(true);
+  const calls = [...av.calls];
+  finish(forcedMetadata());
+  await Promise.resolve();
+  expect(player.getTracks()[0]).toMatchObject({
+    label: "Forced", language: "fre", identity, engineIndex: 3,
+  });
+  expect(av.calls).toEqual(calls);
+});
+
+test("replacing a Movie aborts its metadata request and ignores a late header", async () => {
+  let finish!: (value: ReturnType<typeof forcedMetadata>) => void;
+  matroskaMock.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  const total = vi.spyOn(av, "getTotalTrackInfo").mockReturnValue([
+    { index: 3, type: "TEXT", extra_info: "{}" },
+  ]);
+  player.play(finiteRequest("http://example.invalid/old.mkv"));
+  av.prepared?.ok();
+  const signal = matroskaMock.fetch.mock.calls[0][1] as AbortSignal;
+  player.play(finiteRequest("http://example.invalid/new.mp4"));
+  av.prepared?.ok();
+  expect(signal.aborted).toBe(true);
+  const reads = total.mock.calls.length;
+  finish(forcedMetadata());
+  await Promise.resolve();
+  expect(total).toHaveBeenCalledTimes(reads);
+  expect(player.getTracks()[0].label).toBe("Subtitle 1");
+});
+
+test.each([
+  { kind: "audio" as const, index: 1 },
+  { kind: "subtitle" as const, index: 3 },
+  { kind: "subtitle" as const, index: null },
+])("a disabled track gate prevents $kind decoder mutations", ({ kind, index }) => {
+  let decoding = true;
+  const pause = av.pause;
+  av.pause = () => {
+    decoding = false;
+    return pause();
+  };
+  const select = av.setSelectTrack;
+  av.setSelectTrack = (type, target) => {
+    decoding = true;
+    return select(type, target);
+  };
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  expect(player.pause()).toBe(true);
+  player.setTrackChangesAllowed(false);
+  const calls = [...av.calls];
+  expect(player.selectTrack(kind, index)).toBe(false);
+  expect(av.calls).toEqual(calls);
+  expect(decoding).toBe(false);
+  player.setTrackChangesAllowed(true);
+  expect(player.resumePlayback()).toBe(true);
+  expect(player.selectTrack(kind, index)).toBe(true);
+});
+
+test("paused track policy also blocks automatic audio fallback", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  av.getCurrentStreamInfo = () => [];
+  const select = vi.spyOn(av, "setSelectTrack");
+  player.setTrackChangesAllowed(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(select).not.toHaveBeenCalled();
+});
+
+test("one unsupported AVPlay metric does not suppress the remaining current measurements", () => {
+  const property = av.getStreamingProperty;
+  av.getStreamingProperty = (key) => {
+    if (key === "CURRENT_LEVEL") throw new Error("NotSupportedError");
+    return property(key);
+  };
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(player.getStats()).toMatchObject({
+    width: 1920, height: 1080, bufferSeconds: 5.5,
+    frameRate: 49.9, totalFrames: 100, droppedFrames: 2,
+  });
+});
+
+test("browser metadata follows adaptive video and audio codecs while rejecting old sessions", async () => {
+  delete window.webapis;
+  hlsMock.supported = true;
+  const video = document.createElement("video");
+  let width = 640;
+  let height = 360;
+  Object.defineProperties(video, {
+    videoWidth: { get: () => width },
+    videoHeight: { get: () => height },
+  });
+  player.attach(video);
+  player.play(liveRequest());
+  await vi.advanceTimersByTimeAsync(0);
+  const hls = hlsMock.instance!;
+  hls.currentLevel = 0;
+  hls.emit("bufferCodecs", { video: { codec: "avc1.42e01e" }, audio: { codec: "mp4a.40.2" } });
+  expect(player.getStats()).toMatchObject({
+    width: 640, height: 360, videoCodec: "avc1.42e01e", audioCodec: "mp4a.40.2",
+  });
+  width = 1920;
+  height = 1080;
+  hls.currentLevel = 2;
+  hls.emit("levelSwitch", { level: 2 });
+  hls.emit("bufferCodecs", { video: { codec: "hvc1.2.4.L150.B0" }, audio: { codec: "ec-3" } });
+  hls.audioTracks = [
+    { name: "English", lang: "en", default: false },
+    { name: "French", lang: "fr", default: false },
+  ];
+  hls.audioTrack = 1;
+  hls.emit("audioTrackSwitched", {});
+  expect(player.getStats()).toMatchObject({
+    width: 1920, height: 1080, videoCodec: "hvc1.2.4.L150.B0",
+    audioCodec: "ec-3", dynamicRange: "HDR10+",
+  });
+  expect(player.getTracks().find((track) => track.kind === "audio" && track.selected)?.language)
+    .toBe("fr");
+  player.play(liveRequest("http://example.invalid/another.m3u8"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(player.getStats().audioCodec).toBe("mp4a.40.2");
+  hls.emit("bufferCodecs", { audio: { codec: "ac-3" } });
+  expect(player.getStats().audioCodec).toBe("mp4a.40.2");
+});
+
 test("muting audio leaves AVPlay running and restores the prior TV mute state", () => {
   player.play(liveRequest());
   av.prepared?.ok();
@@ -1540,12 +1749,21 @@ test("pause support follows legal AVPlay states and a rejection does not tear pl
   expect(av.calls).not.toContain("stop");
 });
 
-test("reapplying paused intent leaves an already paused AVPlay decoder alone", () => {
+test("reapplying Pause stops decoding even when AVPlay's PAUSED state is stale", () => {
+  let decoding = true;
+  const pause = av.pause;
+  av.pause = () => {
+    decoding = false;
+    return pause();
+  };
   player.play(liveRequest());
   av.prepared?.ok();
   expect(player.pause()).toBe(true);
+  decoding = true;
+  expect(av.getState()).toBe("PAUSED");
   expect(player.pause()).toBe(true);
-  expect(av.calls.filter((call) => call === "pause")).toHaveLength(1);
+  expect(decoding).toBe(false);
+  expect(av.calls.filter((call) => call === "pause")).toHaveLength(2);
 });
 
 test("an absolute AVPlay seek resolves from delayed callbacks", async () => {

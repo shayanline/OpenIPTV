@@ -74,6 +74,25 @@ test("removing a playlist keeps other choices and reset cancels pending writes",
   expect(localStorage.getItem("openiptv.playback-tracks")).toBeNull();
 });
 
+test("the selected duplicate's unique id survives a reload independently for each kind", async () => {
+  const movie = target("duplicates");
+  rememberPlaybackTrackChoice(movie, "audio", {
+    identity: "audio|en|english|",
+    trackId: "audio|en|english||1",
+  });
+  rememberPlaybackTrackChoice(movie, "subtitle", {
+    identity: "subtitle|en|english|",
+    trackId: "subtitle|en|english||0",
+  });
+  flushPlaybackTrackChoices();
+  vi.resetModules();
+  const reloaded = await import("../src/services/playbackTrackChoices");
+  expect(reloaded.playbackTrackChoices(movie)).toEqual({
+    audio: { identity: "audio|en|english|", trackId: "audio|en|english||1" },
+    subtitle: { identity: "subtitle|en|english|", trackId: "subtitle|en|english||0" },
+  });
+});
+
 test("remembered choices remain bounded while recent items stay available", () => {
   for (let index = 0; index <= 200; index += 1) {
     rememberPlaybackTrackChoice(target(String(index)), "audio", { identity: "main" });

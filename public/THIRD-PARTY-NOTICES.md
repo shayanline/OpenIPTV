@@ -6,6 +6,8 @@ This file lives in `public/` because Vite copies it and the licence texts into `
 
 ## Shipped inside the application
 
+**Language names** come from the IANA Language Subtag Registry under the Creative Commons CC0 1.0 dedication, with ISO 639-2 aliases from the Library of Congress. The complete lookup ships with the shared application so every TV can display the same English reference names without contacting a registry. Its sources and terms are in [licenses/language-registry.md](licenses/language-registry.md), with the dedication in [licenses/CC0-1.0.txt](licenses/CC0-1.0.txt).
+
 **hls.js**, version 1.7.4, Apache License 2.0, Copyright 2017 Dailymotion. The shared build ships its separate UMD script and loads it on demand when HTML video needs MSE or compatibility repair. Samsung AVPlay and preferred native HLS avoid loading it. Parts derive from videojs-contrib-hls, Copyright 2013 to 2015 Brightcove, under the same licence. Both notices are in [licenses/hls.js.txt](licenses/hls.js.txt) exactly as published, with the full licence in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
 **Lucide Icons**, SVG icon geometry from the Lucide project, ISC License, Copyright 2026 Lucide Icons and Contributors. Some icons derive from Feather Icons under the MIT License, Copyright 2013-present Cole Bemis. The application embeds the selected SVG paths directly without the Lucide runtime package. The licence texts and attribution are in [licenses/lucide.txt](licenses/lucide.txt).

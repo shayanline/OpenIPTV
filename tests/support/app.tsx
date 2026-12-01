@@ -291,6 +291,7 @@ export async function mountApp(
       detach() {}
       stop() {}
       confirmPlayback() {}
+      setTrackChangesAllowed() {}
       holdPreparation() {}
       hide() {}
       show() {}

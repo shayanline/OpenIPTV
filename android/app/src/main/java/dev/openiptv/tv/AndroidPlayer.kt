@@ -130,7 +130,9 @@ internal class AndroidPlayer(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                if (player === owned) publishTracks(tracks)
+                if (player !== owned) return
+                publishTracks(tracks)
+                publishState()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -201,6 +203,14 @@ internal class AndroidPlayer(
                 if (previousFormat != null && previousFormat != format) switches += 1
                 previousFormat = format
                 publishState()
+            }
+
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?,
+            ) {
+                if (player === owned) publishState()
             }
         })
         // Controller commands take the same route as remote keys so React stays authoritative.
@@ -387,6 +397,9 @@ internal class AndroidPlayer(
             if (format.bitrate > 0) stats.put("bitrate", format.bitrate)
             if (format.frameRate > 0) stats.put("frameRate", format.frameRate.toDouble())
             stats.put("videoCodec", format.codecs ?: format.sampleMimeType)
+            playbackDynamicRange(format)?.let { range ->
+                stats.put("dynamicRange", range).put("dynamicRangeSource", "engine")
+            }
         }
         val size = current.videoSize
         if (size.width > 0 && size.height > 0) {

@@ -191,7 +191,89 @@ test("subtitle options begin with Off and add Automatic for one language match",
     />,
   );
   const labels = [...document.querySelectorAll(".track-option")].map((row) => row.textContent);
-  assert.deepEqual(labels, ["Off", "Automatic", "English", "Deutsch"]);
+  assert.deepEqual(labels, ["Off", "Automatic", "English", "German (Deutsch)"]);
+});
+
+test.each(["audio", "subtitle"] as const)(
+  "%s duplicate metadata marks only the actual selected track and labels each choice",
+  (kind) => {
+    const first = track(kind, 2, "en", "English");
+    const second = track(kind, 7, "en", "English", true);
+    const onSelect = vi.fn(() => true);
+    const { rerender } = renderPicker({ kind, onSelect }, [first, second]);
+    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+    expect(screen.getByRole("option", { name: "English (2)" }).getAttribute("aria-selected"))
+      .toBe("true");
+    fireEvent.click(screen.getByRole("option", { name: "English (1)" }));
+    expect(onSelect).toHaveBeenCalledWith(2, first.identity, undefined);
+    rerender(
+      <TrackPicker
+        kind={kind}
+        tracks={[{ ...first, selected: true }, { ...second, selected: false }]}
+        selectedIdentity={first.identity}
+        deviceLanguage="en"
+        onSelect={onSelect}
+      />,
+    );
+    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+    expect(screen.getByRole("option", { name: "English (1)" }).getAttribute("aria-selected"))
+      .toBe("true");
+  },
+);
+
+test("a remembered duplicate breaks stale selection flag ties without checking both rows", () => {
+  const tracks = [
+    track("audio", 2, "en", "English", true),
+    track("audio", 7, "en", "English", true),
+  ];
+  renderPicker({ selectedTrackId: tracks[1].id }, tracks);
+  expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "English (2)" }).getAttribute("aria-selected"))
+    .toBe("true");
+});
+
+test("Automatic and the matching manual subtitle never appear selected together", () => {
+  const selected = track("subtitle", 2, "en", "English", true);
+  const props = {
+    kind: "subtitle" as const,
+    tracks: [selected],
+    selectedIdentity: selected.identity,
+    deviceLanguage: "en",
+    onSelect: vi.fn(() => true),
+  };
+  const { rerender } = render(<TrackPicker {...props} automaticSelected />);
+  expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "Automatic" }).getAttribute("aria-selected"))
+    .toBe("true");
+  rerender(<TrackPicker {...props} automaticSelected={false} />);
+  expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "English" }).getAttribute("aria-selected"))
+    .toBe("true");
+});
+
+test("a queued duplicate marks the requested row without marking the still active decoder track", () => {
+  const tracks = [
+    track("audio", 2, "en", "English", true),
+    track("audio", 7, "en", "English", false),
+  ];
+  renderPicker({
+    queuedSelection: { identity: tracks[1].identity, trackId: tracks[1].id },
+  }, tracks);
+  expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "English (2)" }).getAttribute("aria-selected"))
+    .toBe("true");
+  expect(tracks[0].selected).toBe(true);
+  expect(tracks[1].selected).toBe(false);
+});
+
+test("queued Off excludes the active manual subtitle until playback resumes", () => {
+  renderPicker({
+    kind: "subtitle",
+    queuedSelection: { identity: null },
+  }, [track("subtitle", 3, "en", "English", true)]);
+  expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: "Off" }).getAttribute("aria-selected"))
+    .toBe("true");
 });
 
 test("Automatic is omitted when the device language matches twice or not at all", () => {
@@ -330,7 +412,7 @@ test.each([
       expect(screen.getByRole("listbox", { name: label })).toBeTruthy();
       expect(drawer.querySelector(".playback-drawer-footer")).toBeTruthy();
       expect(document.querySelector(".playback-deck")).toBeNull();
-      const choice = screen.getByRole("option", { name: "Deutsch" });
+      const choice = screen.getByRole("option", { name: "German (Deutsch)" });
       fireEvent.click(choice);
       expect(choice.getAttribute("aria-selected")).toBe("true");
       expect(choice.getAttribute("data-selected")).toBe("true");

@@ -3042,6 +3042,8 @@ export function LiveScreen({
                 playback.capabilities.audioTracks.find((track) => track.selected)?.identity ??
                 null
               }
+              selectedTrackId={playback.trackChoices?.audio?.trackId}
+              queuedSelection={playback.queuedTrackChoices?.audio}
               deviceLanguage={navigator.language}
               inputEnabled={inputEnabled && !closingRail}
               onSelect={(engineIndex, identity) => {
@@ -3058,6 +3060,9 @@ export function LiveScreen({
                 playback.capabilities.subtitleTracks.find((track) => track.selected)
                   ?.identity ?? null
               }
+              selectedTrackId={playback.trackChoices?.subtitle?.trackId}
+              automaticSelected={playback.trackChoices?.subtitle?.automatic === true}
+              queuedSelection={playback.queuedTrackChoices?.subtitle}
               deviceLanguage={navigator.language}
               inputEnabled={inputEnabled && !closingRail}
               onSelect={(engineIndex, identity, automatic) => {

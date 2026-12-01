@@ -148,6 +148,10 @@ The port shares M3U and Xtream setup, browsing, search, favourites, settings, tr
 
 Media3 reports supported audio and subtitle tracks to the shared playback controls after discovery and whenever selection changes. The controls retain the app's saved language choices and subtitle Off setting. Text cues use the shared caption layer, while bitmap subtitles retain Media3's native renderer. Android 8 and newer also include the software audio fallback described below.
 
+Track drawers use the shared offline language registry to show full English reference names and sort by language and track label. ISO 639 aliases such as `en` and `eng` identify the same language, while regional tags retain their qualifiers. Provider names such as Forced and SDH remain visible. Presentation does not change native selection indices or saved track identities.
+
+Playback information reads the current formats as adaptive quality or audio selection changes. Media3 reports SDR, PQ, HDR10, HLG or Dolby Vision when the current format provides the corresponding transfer, static HDR data or codec information. Missing metadata remains unreported instead of retaining an earlier format's value. These values describe the video format and do not establish whether the connected display is outputting HDR.
+
 ## Software audio decoding
 
 Native audio decoding remains preferred. On Android 8 or newer, the Media3 FFmpeg audio renderer can decode supported formats such as EAC3 when the platform has no suitable decoder. Video remains on the normal Media3 video path. Android 6 and 7 keep their native audio path because the optional JNI library requires API 26. The manifest override preserves the app's API 23 minimum, while `PlaybackRenderers.kt` prevents the optional renderer from loading below API 26.
@@ -212,7 +216,8 @@ In the running emulator, check the following:
 10. Play a fixture with alternate audio and subtitle tracks. Switch its audio language, enable subtitles and turn them off. Confirm that replacing the stream removes its old choices and cues.
 11. Select Auto and play narrower Live content, then a widescreen finite video. Confirm that Live fills the screen without cropping, while the entire finite frame remains visible. Repeat with explicit Fit, Fill and Stretch overrides.
 12. With playback controls hidden, hold Left or Right and confirm that only the preview moves until release. Seek again while buffering, including on a Live fixture with a DVR window, and confirm that the latest position wins.
-13. Open details for a poster already visible in the grid. Confirm that the cached image remains visible while its larger version loads, and that a provider rate limit does not trigger a rapid series of image retries.
+13. Resume a Movie or Series from a saved position and request Pause while loading. Confirm that the picture and playback clock stop after loading, then commit a seek and confirm that playback resumes unless Pause is pressed again.
+14. Open details for a poster already visible in the grid. Confirm that the cached image remains visible while its larger version loads, and that a provider rate limit does not trigger a rapid series of image retries.
 
 The debug APK enables WebView inspection through [Chrome remote debugging](https://developer.chrome.com/docs/devtools/remote-debugging/webviews). Playlist addresses and provider credentials can appear in network requests, so redact them before sharing screenshots or logs.
 

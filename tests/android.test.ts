@@ -256,6 +256,31 @@ test("Auto updates Media3 framing from dimensions and preserves finite video", (
   expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fill" });
 });
 
+test("Media3 state replaces resolution, HDR and audio metadata without retaining old fields", () => {
+  const player = makePlayer();
+  player.play(request("https://provider.invalid/live.m3u8"));
+  const session = latestPlay().session;
+  receive({ type: "state", session, stats: {
+    width: 640, height: 360, videoCodec: "avc1", audioCodec: "mp4a",
+    dynamicRange: "SDR", dynamicRangeSource: "engine", switches: 0,
+  } });
+  expect(player.getStats()).toMatchObject({ width: 640, dynamicRange: "SDR", audioCodec: "mp4a" });
+  receive({ type: "state", session, stats: {
+    width: 3840, height: 2160, videoCodec: "hvc1", audioCodec: "ec-3",
+    dynamicRange: "HDR10", dynamicRangeSource: "engine", switches: 1,
+  } });
+  expect(player.getStats()).toMatchObject({
+    width: 3840, height: 2160, videoCodec: "hvc1", audioCodec: "ec-3", dynamicRange: "HDR10",
+  });
+  receive({ type: "state", session, stats: { width: 1920, height: 1080, switches: 2 } });
+  expect(player.getStats()).toMatchObject({ width: 1920, height: 1080 });
+  expect(player.getStats().dynamicRange).toBeUndefined();
+  expect(player.getStats().audioCodec).toBeUndefined();
+  player.play(request("https://provider.invalid/next.m3u8"));
+  receive({ type: "state", session, stats: { width: 640, dynamicRange: "SDR" } });
+  expect(player.getStats().width).toBeUndefined();
+});
+
 test("Media3 reports a Live window and accepts replacement seeks without losing it", async () => {
   const player = makePlayer();
   player.play(request("https://provider.invalid/live.m3u8"));

@@ -6,6 +6,7 @@ import { readJSON, remove, write } from "./store";
 export interface TrackSelection {
   identity: string | null;
   automatic?: boolean;
+  trackId?: string;
 }
 
 export interface PlaybackTrackChoices {
@@ -31,9 +32,14 @@ const selectionFrom = (value: unknown): TrackSelection | null => {
     (typeof choice.identity !== "string" || choice.identity.length > 2048)
   )
     return null;
+  if (
+    choice.trackId !== undefined &&
+    (typeof choice.trackId !== "string" || choice.trackId.length > 4096)
+  ) return null;
   return {
     identity: choice.identity as string | null,
     ...(choice.automatic === true ? { automatic: true } : {}),
+    ...(typeof choice.trackId === "string" ? { trackId: choice.trackId } : {}),
   };
 };
 

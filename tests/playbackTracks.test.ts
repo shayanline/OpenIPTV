@@ -79,6 +79,39 @@ test("AVPlay tracks normalize labels, languages, selection and malformed metadat
   ]);
 });
 
+test("Samsung subtitle metadata objects retain the same names and identities as JSON", () => {
+  const metadata = { track_lang: "EN", track_name: "English SDH" };
+  const json = normalizeAvPlayTracks([text(7, JSON.stringify(metadata))]);
+  const structured = normalizeAvPlayTracks([
+    { index: 7, type: "TEXT", extra_info: metadata },
+  ]);
+  expect(structured).toEqual(json);
+  expect(structured[0]).toMatchObject({
+    engineIndex: 7,
+    label: "English SDH",
+    language: "en",
+    accessibility: "sdh",
+  });
+});
+
+test("blank Samsung metadata fields do not hide a later name or language", () => {
+  const tracks = normalizeAvPlayTracks([
+    text(3, JSON.stringify({ language: " ", lang: null, track_lang: "FR" })),
+    text(7, JSON.stringify({
+      language: null,
+      track_language: "EN",
+      label: " ",
+      title: null,
+      name: "",
+      track_name: "  English   SDH ",
+    })),
+  ]);
+  expect(tracks[0]).toMatchObject({ label: "fr", language: "fr", engineIndex: 3 });
+  expect(tracks[1]).toMatchObject({
+    label: "English SDH", language: "en", engineIndex: 7, accessibility: "sdh",
+  });
+});
+
 test("duplicate metadata receives stable occurrence ids while retaining engine indices", () => {
   const tracks = normalizeAvPlayTracks([
     audio(2, JSON.stringify({ language: "en", label: "Main" })),
