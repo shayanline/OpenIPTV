@@ -2,7 +2,7 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.1.0
 
 - Android TV gains an experimental app with native playback, direct phone pairing, emulator installation and unsigned release APKs.
 - Playback information and track choices follow adaptive quality and format changes.
