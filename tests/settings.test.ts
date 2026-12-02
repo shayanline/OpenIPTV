@@ -70,6 +70,12 @@ beforeEach(() => {
   personalDisk.clear.mockReset().mockResolvedValue();
 });
 
+test.each(["auto", "fit", "fill", "stretch"])("a saved %s framing choice survives the Auto default", async (aspectId) => {
+  localStorage.setItem(KEY, JSON.stringify({ aspectId }));
+  const { useSettings } = await load();
+  expect(useSettings.getState().aspectId).toBe(aspectId);
+});
+
 test("a file written by an older version keeps working, and gains the new defaults", async () => {
   // No aspectId, no panelTimeout: a release before either existed.
   localStorage.setItem(KEY, JSON.stringify({ showClock: false, resumeLast: false }));
@@ -78,7 +84,7 @@ test("a file written by an older version keeps working, and gains the new defaul
 
   assert.equal(s.showClock, false, "what was saved is kept");
   assert.equal(s.resumeLast, false);
-  assert.equal(s.aspectId, "fit", "new preferences preserve the whole picture");
+  assert.equal(s.aspectId, "auto", "new preferences use Auto framing");
   assert.equal(s.continuousReconnect, false, "continuous reconnect stays opt in");
   assert.equal(s.showPlaybackStats, false, "the restored setting arrives at its default");
   assert.equal(s.hideEmptyCategories, true, "empty categories stay hidden by default");

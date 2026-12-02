@@ -263,6 +263,8 @@ export default {
   "settings.fill": "画面いっぱい",
   "settings.fillHint": "映像の端を切り取って画面いっぱいに表示",
   "settings.fit": "合わせる",
+  "settings.auto": "自動",
+  "settings.autoHint": "自動モードは幅の狭いライブ映像を切り取らずに拡大し、映画やシリーズの縦横比を維持します。",
   "settings.fitHint": "画面に収まらない場合はバーを表示して映像全体を表示",
   "settings.stretch": "引き伸ばす",
   "settings.stretchHint": "映像を変形して画面いっぱいに表示",
@@ -626,6 +628,9 @@ export default {
   "exit.confirm": "アプリを終了",
   "exit.stay": "アプリを開いたままにする",
   "exit.body": "アプリの列からもう一度開けます。",
+  "exit.browserBody": "ブラウザーが許可する場合、現在のタブを閉じます。",
+  "exit.browserBlocked":
+    "ブラウザーはこのタブを閉じませんでした。ブラウザーのタブ操作で閉じてください。",
   "lineup.playlistSettings": "プレイリスト設定",
   "lineup.categoryVisibility": "カテゴリの表示",
   "lineup.channelVisibility": "チャンネルの表示",

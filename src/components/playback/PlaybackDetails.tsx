@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../../hooks/useLocale";
 import { pointerOnly } from "../../hooks/usePointerAwake";
-import { KEY } from "../../hooks/useRemote";
+import { KEY, remoteKeyCode } from "../../hooks/useRemote";
 import {
   artworkOf,
   displayArtworkBox,
@@ -273,7 +273,7 @@ function PlaybackDetailsContent({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!inputEnabled || event.defaultPrevented) return;
-      const code = event.keyCode;
+      const code = remoteKeyCode(event);
       const vertical = code === KEY.UP || code === KEY.DOWN;
       const horizontal = code === KEY.LEFT || code === KEY.RIGHT;
       const dismiss = code === KEY.BACK || code === KEY.ESC;

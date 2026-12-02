@@ -3,7 +3,9 @@
 Two different things are called publishing here, and it is worth separating them before anything
 else.
 
-**A GitHub release** is fully automated. Tag a version, and `.github/workflows/release.yml` runs the checks, builds the unsigned widget and attaches it alongside a checksum. The workflow also deploys the browser demo to GitHub Pages. It needs no signing certificates or Tizen SDK.
+**A GitHub release** is fully automated. Tag a version, and `.github/workflows/release.yml` runs the checks, builds the unsigned widget and attaches it alongside a checksum. It also builds the unsigned Android TV release APK, packages the [separate TV candidates](tv-platforms.md), exercises their release ZIPs and deploys the browser demo to GitHub Pages. LG packaging uses the official webOS CLI installed by the workflow. Android compilation uses JDK 21 and Android SDK Platform 36. It needs no signing certificates or Tizen SDK.
+
+The new TV artifacts remain candidates until their device acceptance evidence exists. Android TV currently has an emulator evaluation route, while its unsigned release APK requires local signing. VIDAA and VIZIO require partner integration, while Vega requires an SDK project and a VPKG build. The [TV platform guide](tv-platforms.md#release-and-official-distribution) owns device acceptance and promotion. The [Android guide](android.md#release-apks-and-signing) covers APK signing, updates and the remaining distribution limits. The store submission instructions on this page cover Samsung.
 
 **A Samsung store release** is not, and cannot be. The TV Seller Office has no API, no CLI and no
 supported automation of any kind: Samsung publishes a real publishing API, but only for the Galaxy
@@ -65,7 +67,13 @@ versions before 2.0.73, so an old Tizen Studio may simply refuse.
 
 Keep the `release` environment for release approval rules. Enable GitHub Pages with GitHub Actions as its source and use the `github-pages` environment for deployments. The workflow uses the built in GitHub token and needs no additional secrets.
 
-Manual runs produce an `OpenIPTV` artifact containing the unsigned widget and checksum. They skip public deployment by default. Clear `dry-run` to redeploy the browser demo from the selected ref without creating a release.
+Manual runs produce an `OpenIPTV` artifact containing the unsigned Samsung widget and checksum, an `OpenIPTV-TV-ports` artifact containing the web candidates and their release index, and an `OpenIPTV-Android` artifact containing the unsigned APK, checksum and Android release metadata. Extract the outer Actions archive before choosing a platform file. These artifacts are available only after the corresponding build and checks succeed.
+
+The Android release uses `package.json` for its displayed version and the release workflow run number for its numeric version code. A rerun keeps that run's version code. If the workflow is replaced or releases are built elsewhere, choose a code greater than the last distributed Android build through `OPENIPTV_ANDROID_VERSION_CODE`. The value must be between 1 and 2100000000. Debug and local builds default to 1 when no value is provided.
+
+The workflow never signs an Android APK or publishes to Google Play. Do not attach an ephemeral CI debug key as a substitute for a maintained release identity. Keep Android signing keys and passwords outside the repository and Actions artifacts. Sign locally using the [Android release instructions](android.md#release-apks-and-signing) when evaluating the release package.
+
+Manual runs skip public deployment by default. Clear `dry-run` to redeploy the browser demo from the selected ref without creating a release. The workflow does not deploy hosted TV candidates to production URLs or submit anything to a vendor store. Use the [candidate release rehearsal](tv-platforms.md#release-and-official-distribution) and obtain approval before changing a launch URL or submitting a listing.
 
 ## Signing a store submission
 

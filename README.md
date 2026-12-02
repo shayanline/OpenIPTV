@@ -6,11 +6,13 @@
 [![Licence](https://img.shields.io/github/license/shayanline/OpenIPTV)](LICENSE)
 [![Tizen](https://img.shields.io/badge/Tizen-5.5%2B-00a4ef)](https://developer.samsung.com/smarttv/develop/specifications/tv-model-groups.html)
 
-OpenIPTV is an open source IPTV player for Samsung Tizen TVs. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
+OpenIPTV is an open source IPTV player for Samsung Tizen TVs, with an experimental Android TV app. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
 
-Use your TV remote to browse, search and organise channels. You can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
+Use your TV remote to browse, search and organise channels. On Samsung and Android TVs, you can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
 
 Your playlists, preferences and favourites stay on your device. No OpenIPTV account is required, and the app has no advertising, analytics or project operated service.
+
+To try Android TV, follow [Android TV setup](#try-android-tv). For LG webOS, Titan OS, VIDAA, VIZIO or Amazon Vega, see [Other TV platforms](#other-tv-platforms) for experimental installation routes and their current limits.
 
 > [!TIP]
 > [Try OpenIPTV in your browser](https://shayanline.github.io/OpenIPTV) using the arrow keys and Enter as the directional pad and OK button. To try a sample, copy the address of the [demo playlist](https://shayanline.github.io/OpenIPTV/demo/nasa.m3u) into the playlist field. Some providers work only in the TV app because of [browser limitations](#browser-limitations).
@@ -42,6 +44,8 @@ Your playlists, preferences and favourites stay on your device. No OpenIPTV acco
 
 ### Remote access on a phone
 
+The phone interface currently requires the Samsung TV build.
+
 <details>
 <summary>Phone management and Smart Remote screenshots</summary>
 
@@ -63,6 +67,8 @@ Your playlists, preferences and favourites stay on your device. No OpenIPTV acco
 - Choose from 17 interface languages, including complete right to left layouts for Arabic and Persian.
 
 OpenIPTV does not provide recording management or provider administration.
+
+Screen fit defaults to Auto, which expands narrower Live pictures without cropping and preserves Movie and Series proportions. Genuine 4:3 Live content can appear stretched. Choose Fit to retain its proportions, or use the other screen fit options in Playback settings. Existing saved choices remain unchanged.
 
 ## Install on a Samsung TV
 
@@ -87,6 +93,40 @@ Apps2Samsung signs the package for your TV because retail TVs require a signatur
 
 You can also install through the Apps2Samsung Android app. When installing from a phone, enter the phone's IP address in Developer mode instead of the computer's.
 
+## Try Android TV
+
+The Android TV app shares the interface and playlists with the Samsung app, while Android Media3 plays the video. It is available for emulator evaluation. Physical Android TV compatibility and Play Store distribution remain unvalidated.
+
+Android 8 and newer can use software audio decoding when the device cannot decode a supported format such as Dolby Digital Plus. Older Android versions rely on their native audio decoders.
+
+Prepare Android Studio and an Android TV virtual device using the [Android setup guide](docs/android.md). From a source checkout with the Node version in [`.nvmrc`](.nvmrc), run:
+
+```bash
+npm ci
+npm run android:run
+```
+
+The command builds an installable debug APK, selects a running TV emulator and opens the app. It will not select a phone or physical device. The [Android guide](docs/android.md) covers playlist entry, controls, updates and troubleshooting.
+
+Releases that include this port also offer `OpenIPTV-android-unsigned.apk` with its checksum and release metadata. This APK requires [local signing before installation](docs/android.md#release-apks-and-signing). It is separate from the debug APK used by the emulator command.
+
+## Other TV platforms
+
+These targets share the application source, but they remain experimental. They require real TV validation, and their official store distribution has not been completed.
+
+| Your platform | Release artifact | Installation route and current limit |
+|:--|:--|:--|
+| Android TV | `OpenIPTV-android-unsigned.apk` | Follow the [Android guide](docs/android.md) to sign the release APK or build a debug APK for the TV emulator. Physical device acceptance remains pending. |
+| LG webOS | `OpenIPTV-webos.ipk` | Use [LG Developer Mode](docs/tv-platforms.md#install-on-lg-webos), which requires an active development session. |
+| Titan OS | `OpenIPTV-titan.zip` | Host the extracted app and launch it through [Titan DevView](docs/tv-platforms.md#try-titan-os), which requires portal access and a paired TV. |
+| VIDAA | `OpenIPTV-vidaa-candidate.zip` | Complete the [VIDAA partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
+| VIZIO | `OpenIPTV-vizio-candidate.zip` | Complete the [VIZIO partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
+| Amazon Vega | `OpenIPTV-vega-kit.zip` | Use the [SDK integration kit](docs/tv-platforms.md#amazon-vega-integration-kit) to build a VPKG. The ZIP itself cannot be installed on Fire TV. |
+
+Check the [release assets](https://github.com/shayanline/OpenIPTV/releases) for your platform's download. Earlier releases may contain only Samsung's `OpenIPTV.wgt`, which cannot be installed on other platforms.
+
+The [TV installation guide](docs/tv-platforms.md) covers updates, provider networking restrictions and troubleshooting. The [browser demo](https://shayanline.github.io/OpenIPTV) remains the quickest way to explore the interface.
+
 ## Add playlists
 
 On first launch, choose M3U playlist or Xtream login and enter the details below. To add another playlist later, open Settings, then Playlists.
@@ -102,11 +142,15 @@ For Xtream sources, choose Live, Movies or Series from the navigation. You can s
 
 ## Remote access
 
+Remote access is available on Samsung Tizen and the experimental Android TV app. Other TV targets do not currently offer direct pairing. See the [direct pairing support matrix](docs/tv-platforms.md#direct-pairing-and-the-management-dashboard) for platform restrictions.
+
 Open Remote access from the first run screen or from Settings. Keep OpenIPTV running and connect your phone or tablet to the same trusted local network, then scan the QR code or enter the displayed address and pairing code.
 
 From a paired device, you can manage playlists, settings, application data and authorised devices. You can also control playback or rename, number, hide and reorder channels. The TV and phone use the same saved channel organisation, which leaves the provider playlist unchanged.
 
 The TV serves the interface at its private network address, with no hosted relay or cloud copy. Provider credentials and stream addresses remain on the TV. Pair devices only on a trusted local network.
+
+On Android, keep the app open while using the dashboard. Dashboard connections close when you press Home, but paired devices can reconnect when you return. When using an emulator, follow the [Android port forwarding instructions](docs/android.md#pair-a-browser-with-the-android-app) because its virtual network address is not directly reachable from your phone.
 
 The [Smart Remote](#remote-button-reference) includes navigation, number, colour, channel, volume and playback controls.
 
@@ -190,6 +234,8 @@ Browsers can also support fewer codecs and containers than the TV's Samsung AVPl
 
 Embedded audio and subtitle tracks may be unavailable to the browser even when the TV can select them. Use a provider HLS source with alternate tracks when one is available.
 
+Exit app asks the browser to close the current tab. Browsers can refuse this for tabs they did not open through a script. If the app reports that the tab stayed open, close it using the browser's tab controls.
+
 ### Common issues
 
 <details>
@@ -199,7 +245,7 @@ Embedded audio and subtitle tracks may be unavailable to the browser even when t
 - **Installation reports certificate error 118 or -12.** The package was not signed for your TV. [Apps2Samsung](#install-with-apps2samsung) signs it for the connected set on every supported version. [TizenBrew](#install-with-tizenbrew) does so from Tizen 7 onwards. Otherwise, follow [Build and sign manually](#build-and-sign-manually).
 - **Installation reports that the author certificate does not match.** The existing copy and the replacement use different author certificates. Follow [Update an installed copy](#update-an-installed-copy), including its warning about saved data.
 - **A playlist address is refused.** Check the supported source details under [Add playlists](#add-playlists).
-- **An Xtream stream will not play.** Try the other live stream format under [Add playlists](#add-playlists). The packaged TV app retries eligible HTTPS connection failures once over HTTP. The hosted HTTPS demo cannot do this because browsers block mixed content. See the [design notes](docs/design.md) and [testing notes](docs/testing.md) for development and simulator behaviour.
+- **An Xtream stream will not play.** Try the other live stream format under [Add playlists](#add-playlists). The packaged Samsung app retries eligible HTTPS connection failures once over HTTP. The hosted HTTPS demo cannot do this because browsers block mixed content. Android keeps the configured provider protocol and validates HTTPS certificates. See the [design notes](docs/design.md) and [testing notes](docs/testing.md) for development and simulator behaviour.
 - **A channel shows one frame and stops.** Turn on Compatibility mode under Settings, then Playback.
 - **A remote key does nothing.** Open Settings, About, Support, Diagnostics, then Remote buttons. Compare the result with the [remote button reference](#remote-button-reference).
 - **Logos are slow to appear.** Turn Show channel logos off under Settings, then Appearance.

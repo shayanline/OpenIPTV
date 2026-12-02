@@ -9,7 +9,7 @@ import {
 import { useLocale } from "../hooks/useLocale";
 import { useSettings } from "../stores/settings";
 import { useSetup } from "../stores/setup";
-import { KEY, useRemote } from "../hooks/useRemote";
+import { KEY, remoteKeyCode, useRemote } from "../hooks/useRemote";
 import { isEditingTextInput } from "../services/inputEditing";
 import { verticalFormTargets } from "../services/formNavigation";
 import { useSpatialNav } from "../hooks/useSpatialNav";
@@ -183,23 +183,25 @@ export function Onboarding({
   };
 
   const captureWelcomeVertical = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.keyCode !== KEY.UP && event.keyCode !== KEY.DOWN) return;
+    const code = remoteKeyCode(event);
+    if (code !== KEY.UP && code !== KEY.DOWN) return;
     event.preventDefault();
     event.stopPropagation();
-    moveWelcomeVertical(event.keyCode);
+    moveWelcomeVertical(code);
   };
 
   const moveFromSource = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const code = remoteKeyCode(event);
     const inlineStart = direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
     const inlineEnd = direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
-    if (event.keyCode === inlineStart || event.keyCode === inlineEnd) {
+    if (code === inlineStart || code === inlineEnd) {
       event.preventDefault();
       event.stopPropagation();
-      if (event.keyCode === inlineStart) m3uButton.current?.focus();
+      if (code === inlineStart) m3uButton.current?.focus();
       else xtreamButton.current?.focus();
       return;
     }
-    if (event.keyCode === KEY.DOWN) {
+    if (code === KEY.DOWN) {
       event.preventDefault();
       event.stopPropagation();
       moveWelcomeVertical(KEY.DOWN);

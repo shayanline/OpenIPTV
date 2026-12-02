@@ -265,6 +265,8 @@ export default {
   "settings.fill": "Remplir",
   "settings.fillHint": "Remplit l’écran en rognant les bords de l’image",
   "settings.fit": "Ajuster",
+  "settings.auto": "Automatique",
+  "settings.autoHint": "Le mode automatique élargit les vidéos en direct étroites sans recadrage et préserve les proportions des films et séries.",
   "settings.fitHint": "Affiche toute l’image, avec des bandes si elle ne remplit pas l’écran",
   "settings.stretch": "Étirer",
   "settings.stretchHint": "Remplit l’écran en déformant l’image",
@@ -644,6 +646,9 @@ export default {
   "exit.confirm": "Quitter l’application",
   "exit.stay": "Garder l’application ouverte",
   "exit.body": "Vous pourrez le rouvrir depuis la rangée des applications.",
+  "exit.browserBody": "L'onglet actuel se fermera si votre navigateur l'autorise.",
+  "exit.browserBlocked":
+    "Votre navigateur n'a pas fermé cet onglet. Fermez-le à l'aide des commandes d'onglet du navigateur.",
   "lineup.playlistSettings": "Réglages de la playlist",
   "lineup.categoryVisibility": "Visibilité des catégories",
   "lineup.channelVisibility": "Visibilité des chaînes",

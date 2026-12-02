@@ -2,6 +2,23 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.1.0
+
+- Android TV gains an experimental app with native playback, direct phone pairing, emulator installation and unsigned release APKs.
+- Playback information and track choices follow adaptive quality and format changes.
+- Audio and subtitle choices use full language names across TV platforms and keep duplicate tracks distinct. Samsung recovers missing subtitle labels from Matroska metadata when available.
+- TV inputs keep focus separate from editing, while Search opens the keyboard on entry and submits queries on Done or Enter.
+- Android playback controls discover alternate audio and subtitle tracks and restore saved choices.
+- Android 8 and newer can play supported audio formats through a software decoder when native decoding is unavailable.
+- Auto becomes the default screen fit for new preferences, expanding narrower Live pictures without cropping while preserving Movie and Series proportions.
+- Held seeking waits for release and remains available while Movies, Series and seekable Live channels buffer.
+- Pause remains in effect during loading, including saved Movie and Series positions. Audio and subtitle changes made while paused wait for Play. Committed seeks resume unless a later Pause overrides them.
+- Detail posters reuse cached grid images, while image loading respects provider retry delays.
+- Exit confirmation accepts Android remote input, while browser exit attempts to close the tab and explains when manual closure is required.
+- LG webOS gains experimental IPK packaging and a helper for installation through Developer Mode.
+- Titan OS gains a hosted application candidate. VIDAA and VIZIO candidates require partner integration, while the Amazon Vega kit requires an official SDK project.
+- TV candidate downloads include installation guidance and checksums. Real TV validation and official store approval remain pending.
+
 ## 2.0.0
 
 - Movies and Series offer redesigned catalogue browsing and search, with Favourites and Continue watching.

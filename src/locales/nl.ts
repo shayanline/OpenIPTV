@@ -265,6 +265,8 @@ export default {
   "settings.fill": "Vullen",
   "settings.fillHint": "Vult het scherm en snijdt de randen van het beeld af",
   "settings.fit": "Passend",
+  "settings.auto": "Automatisch",
+  "settings.autoHint": "Automatisch verbreedt smalle livebeelden zonder bijsnijden en behoudt de verhoudingen van films en series.",
   "settings.fitHint": "Het volledige beeld, met balken als het scherm niet wordt gevuld",
   "settings.stretch": "Uitrekken",
   "settings.stretchHint": "Vult het scherm door het beeld te vervormen",
@@ -639,6 +641,9 @@ export default {
   "exit.confirm": "App afsluiten",
   "exit.stay": "App openhouden",
   "exit.body": "Je kunt het opnieuw openen vanuit de rij met apps.",
+  "exit.browserBody": "Dit sluit het huidige browsertabblad als je browser dat toestaat.",
+  "exit.browserBlocked":
+    "Je browser heeft dit tabblad niet gesloten. Sluit het via de tabbladknoppen van je browser.",
   "lineup.playlistSettings": "Afspeellijstinstellingen",
   "lineup.categoryVisibility": "Zichtbaarheid van categorieën",
   "lineup.channelVisibility": "Zichtbaarheid van zenders",

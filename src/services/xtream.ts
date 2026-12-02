@@ -1,4 +1,5 @@
 import type { Channel } from "../types";
+import { networkUrl, onAndroid } from "./android";
 import type { XtreamOutput, XtreamSource } from "./playlistUrl";
 import { SEARCH_LIMIT, searchVodItems, type SearchResults } from "./search";
 
@@ -297,7 +298,7 @@ export function normalizeXtreamRating(rating: unknown, rating5Based?: unknown): 
 }
 
 const browserUsesHttps = () =>
-  typeof window !== "undefined" && window.location.protocol === "https:";
+  !onAndroid() && typeof window !== "undefined" && window.location.protocol === "https:";
 
 const applyBrowserTransport = (url: URL): URL => {
   if (browserUsesHttps() && url.protocol === "http:") url.protocol = "https:";
@@ -474,7 +475,7 @@ async function requestXtreamJson(url: string, options: XtreamRequestOptions): Pr
   const tooLarge = () => new XtreamRequestError("too-large");
   try {
     const response = await Promise.race([
-      fetch(url, { cache: "no-cache", signal: controller.signal }),
+      fetch(networkUrl(url), { cache: "no-cache", signal: controller.signal }),
       aborted,
     ]);
     if (!response.ok) throw new XtreamRequestError("http", response.status);

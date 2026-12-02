@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pointerInputActive, pointerOnly } from "../hooks/usePointerAwake";
-import { KEY } from "../hooks/useRemote";
+import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { Icon } from "./Icon";
 
 export interface PickerOption<T extends string> {
@@ -177,13 +177,14 @@ export function OptionPicker<T extends string>({
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const { open, choose, close } = latest.current;
+      const code = remoteKeyCode(event);
       const active = document.activeElement;
       if (
         !(active instanceof HTMLElement) ||
         (!pickerRef.current?.contains(active) && !listRef.current?.contains(active))
       )
         return;
-      if (event.keyCode === KEY.BACK || event.keyCode === KEY.ESC) {
+      if (code === KEY.BACK || code === KEY.ESC) {
         if (!open) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -196,14 +197,14 @@ export function OptionPicker<T extends string>({
          it, and the next press moves. */
       if (
         open &&
-        (event.key === "Tab" || event.keyCode === KEY.LEFT || event.keyCode === KEY.RIGHT)
+        (event.key === "Tab" || code === KEY.LEFT || code === KEY.RIGHT)
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
         close();
         return;
       }
-      if (open && (event.keyCode === KEY.UP || event.keyCode === KEY.DOWN)) {
+      if (open && (code === KEY.UP || code === KEY.DOWN)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         const options = Array.from(
@@ -221,14 +222,14 @@ export function OptionPicker<T extends string>({
           return;
         }
         const next =
-          event.keyCode === KEY.DOWN
+          code === KEY.DOWN
             ? Math.min(options.length - 1, at + 1)
             : Math.max(0, at - 1);
         options[next].focus({ preventScroll: true });
         if (listRef.current) revealOption(listRef.current, options[next]);
         return;
       }
-      if (event.keyCode !== KEY.ENTER) return;
+      if (code !== KEY.ENTER) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;

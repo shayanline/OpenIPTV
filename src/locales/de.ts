@@ -266,6 +266,8 @@ export default {
   "settings.fill": "Füllen",
   "settings.fillHint": "Füllt den Bildschirm und schneidet die Bildränder ab",
   "settings.fit": "Anpassen",
+  "settings.auto": "Automatisch",
+  "settings.autoHint": "Automatisch verbreitert schmale Livebilder ohne Beschnitt und erhält die Proportionen von Filmen und Serien.",
   "settings.fitHint":
     "Das vollständige Bild, mit Balken, wenn es den Bildschirm nicht ausfüllt",
   "settings.stretch": "Strecken",
@@ -654,6 +656,9 @@ export default {
   "exit.confirm": "App beenden",
   "exit.stay": "App geöffnet lassen",
   "exit.body": "Sie können die App erneut aus der App-Leiste öffnen.",
+  "exit.browserBody": "Der aktuelle Tab wird geschlossen, wenn Ihr Browser dies erlaubt.",
+  "exit.browserBlocked":
+    "Ihr Browser hat diesen Tab nicht geschlossen. Schließen Sie ihn über die Tabsteuerung des Browsers.",
   "lineup.playlistSettings": "Playlist-Einstellungen",
   "lineup.categoryVisibility": "Kategorie-Sichtbarkeit",
   "lineup.channelVisibility": "Kanal-Sichtbarkeit",

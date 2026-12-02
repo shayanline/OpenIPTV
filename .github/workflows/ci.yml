@@ -60,7 +60,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run-checks == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -69,12 +69,36 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
       - run: npm ci
 
       # The build includes the typecheck. Formatting remains optional.
       - run: npm run lint
       - run: npm test
-      - run: npm run build
+
+      - name: Prepare the Android SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"'
+
+      # Gradle builds the shared web app, which the remaining TV gates reuse.
+      - run: npm run android:build
+      - name: Check the Android host
+        working-directory: android
+        run: ./gradlew --console=plain :app:lintDebug :app:testDebugUnitTest
+
+      - name: Install the LG packaging tool
+        run: |
+          npm install --global @webos-tools/cli@3.2.6
+          ares-config --profile tv
+
+      - name: Package and exercise the TV release candidates
+        run: |
+          npm run ports:package
+          npm run ports:smoke
 
       - name: Validate the widget manifest
         run: python3 -c "from xml.dom.minidom import parse; parse('public/config.xml')"

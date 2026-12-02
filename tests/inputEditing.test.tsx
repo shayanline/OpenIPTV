@@ -4,10 +4,65 @@ import { TextInput } from "../src/components/TextInput";
 import { SearchField } from "../src/components/SearchField";
 import { KEY, useRemote } from "../src/hooks/useRemote";
 import { isEditingTextInput } from "../src/services/inputEditing";
+import { TV_TARGETS } from "../src/services/tvTargets";
 
 afterEach(() => {
   cleanup();
+  document.querySelectorAll("meta[data-input-test-platform]").forEach((meta) => {
+    meta.remove();
+  });
   vi.unstubAllGlobals();
+});
+
+function selectTV(target: string) {
+  vi.stubGlobal("webapis", undefined);
+  if (target === "android") {
+    vi.stubGlobal("OpenIPTVAndroid", { postMessage: vi.fn() });
+    return;
+  }
+  const meta = document.createElement("meta");
+  meta.name = "openiptv-platform";
+  meta.content = target;
+  meta.dataset.inputTestPlatform = "";
+  document.head.appendChild(meta);
+}
+
+const otherTVs = ["android", ...Object.keys(TV_TARGETS)];
+
+test.each(otherTVs)("%s separates field focus from editing and retains the confirmation key", (target) => {
+  selectTV(target);
+  const onScreenKey = vi.fn();
+  const onEditingChange = vi.fn();
+  render(<Screen shown onScreenKey={onScreenKey} onEditingChange={onEditingChange} />);
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  act(() => input.focus());
+  expect(isEditingTextInput(input)).toBe(false);
+  fireEvent.keyDown(window, { keyCode: KEY.ENTER });
+  expect(isEditingTextInput(input)).toBe(true);
+  fireEvent.keyDown(window, { keyCode: KEY.BACK });
+  expect(isEditingTextInput(input)).toBe(false);
+  expect(document.activeElement).toBe(input);
+  expect(onScreenKey).not.toHaveBeenCalled();
+});
+
+test.each(otherTVs)("%s Search opens its editor automatically and confirms once", (target) => {
+  selectTV(target);
+  const onSubmit = vi.fn();
+  const props = { value: "Draft", shown: 0, total: 0, onChange: vi.fn(), onSubmit };
+  const view = render(<SearchField {...props} focused />);
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  expect(isEditingTextInput(input)).toBe(true);
+  fireEvent.change(input, { target: { value: "New query" } });
+  expect(onSubmit).not.toHaveBeenCalled();
+  view.rerender(<SearchField {...props} value="New query" focused />);
+  fireEvent.keyDown(window, { keyCode: KEY.IME_DONE, isComposing: true });
+  expect(onSubmit).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { keyCode: KEY.IME_DONE });
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("New query");
+  expect(isEditingTextInput(input)).toBe(false);
+  fireEvent.keyDown(window, { keyCode: KEY.IME_DONE });
+  expect(onSubmit).toHaveBeenCalledOnce();
 });
 
 function Screen({

@@ -138,6 +138,7 @@ describe("remote command parsing", () => {
       { type: "setting", key: "showNumbers", value: false },
       { type: "setting", key: "showLogos", value: false },
       { type: "setting", key: "aspectId", value: "fit" },
+      { type: "setting", key: "aspectId", value: "auto" },
       { type: "setting", key: "showClock", value: false },
       { type: "setting", key: "showPlaybackStats", value: true },
       { type: "setting", key: "resumeLast", value: false },

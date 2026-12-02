@@ -526,7 +526,8 @@ test.each(playbackModes)(
     const control = document.querySelector<HTMLButtonElement>('[data-control="play-pause"]')!;
     expect(control.disabled).toBe(false);
     expect(document.activeElement).toBe(control);
-    expect(document.querySelector(".seekbar.disabled")).toBeTruthy();
+    expect(document.querySelector(".seekbar")?.getAttribute("aria-disabled") === "true")
+      .toBe(mode.label === "Live TV");
     expect(control.querySelector(".icon-pause")).toBeTruthy();
     expect(deckSpinnerVisible()).toBe(true);
     press(KEY.PAUSE);
@@ -603,7 +604,7 @@ test("Live DVR keeps seek focus and Play/Pause available while its buffer refill
   press(KEY.UP);
   const slider = screen.getByRole("slider");
   emitPlayback({ type: "buffering-start" });
-  expect(slider.getAttribute("aria-disabled")).toBe("true");
+  expect(slider.getAttribute("aria-disabled")).not.toBe("true");
   expect(slider.getAttribute("data-selected")).toBe("true");
   expect(document.activeElement).toBe(slider);
   expect(
@@ -643,6 +644,7 @@ test.each([
   "%s arrow keys leave controls hidden until seeking is available",
   async (_kind, play) => {
     await mountVod({ slowPicture: 5000 });
+    setPlaybackTime(0, 0);
     await play();
     for (const code of [KEY.LEFT, KEY.RIGHT]) {
       press(code);
@@ -673,7 +675,7 @@ test("paused playback returning from buffering keeps an already focused seek bar
   expect(slider.getAttribute("data-selected")).toBe("true");
   emitPlayback({ type: "buffering-start" });
   expect(screen.getByRole("slider")).toBe(slider);
-  expect(slider.getAttribute("aria-disabled")).toBe("true");
+  expect(slider.getAttribute("aria-disabled")).not.toBe("true");
   expect(document.activeElement).toBe(slider);
   emitPlayback({ type: "paused" });
   expect(screen.getByRole("slider")).toBe(slider);

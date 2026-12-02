@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { handleTextInputRemote } from "../services/inputEditing";
+import { platform } from "../services/tvPlatform";
 
 /**
  * Samsung remote key codes. The arrows and Enter match a desktop keyboard, so the whole
@@ -51,6 +52,54 @@ export const KEY = {
   PREV: 10232,
   NEXT: 10233,
 } as const;
+
+const NAMED_KEYS: Record<string, number> = {
+  Enter: KEY.ENTER,
+  ArrowLeft: KEY.LEFT,
+  ArrowRight: KEY.RIGHT,
+  ArrowUp: KEY.UP,
+  ArrowDown: KEY.DOWN,
+  MediaPlay: KEY.PLAY,
+  MediaPause: KEY.PAUSE,
+  MediaPlayPause: KEY.PLAY_PAUSE,
+  MediaStop: KEY.STOP,
+  MediaRewind: KEY.REWIND,
+  MediaFastForward: KEY.FORWARD,
+  ChannelUp: KEY.CH_UP,
+  ChannelDown: KEY.CH_DOWN,
+};
+
+export function remoteKeyCode(event: {
+  keyCode: number;
+  key?: string;
+  target?: EventTarget | null;
+}): number {
+  const target = platform();
+  const code = event.keyCode;
+  if (target === "browser" || target === "tizen") return code;
+  const element = event.target;
+  const editing =
+    element instanceof HTMLElement &&
+    (element.isContentEditable || /^(INPUT|TEXTAREA)$/.test(element.tagName));
+  // Backspace belongs to the keyboard while the viewer is editing text.
+  if (editing && (code === 8 || (code === 0 && event.key === "Backspace"))) return code;
+  if (
+    event.key === "GoBack" ||
+    event.key === "BrowserBack" ||
+    (target === "webos" && code === 461) ||
+    (target === "vega" && code === 27)
+  )
+    return KEY.BACK;
+  if (target === "titan") {
+    const keys = window as unknown as { VK_BACK?: number; VK_BACK_SPACE?: number };
+    if (code === 8 || code === keys.VK_BACK || code === keys.VK_BACK_SPACE) return KEY.BACK;
+    if (code === 33) return KEY.CH_UP;
+    if (code === 34) return KEY.CH_DOWN;
+    if (code === 179) return KEY.PLAY_PAUSE;
+  }
+  const named = NAMED_KEYS[event.key ?? ""];
+  return typeof named === "number" ? named : code;
+}
 
 /**
  * The remote keys the app asks Tizen to deliver.
@@ -171,7 +220,7 @@ export function useRemote(
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || handleTextInputRemote(e))
         return;
-      current.current(e.keyCode, e);
+      current.current(remoteKeyCode(e), e);
     };
     window.addEventListener("keydown", onKey, capture);
     return () => window.removeEventListener("keydown", onKey, capture);

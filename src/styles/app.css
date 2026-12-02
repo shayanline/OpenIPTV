@@ -615,7 +615,11 @@ html[dir="rtl"] .app-navigation.expanded .app-navigation-brand-label {
 html.tizen,
 html.tizen body,
 html.tizen #root,
-html.tizen .app {
+html.tizen .app,
+html.android,
+html.android body,
+html.android #root,
+html.android .app {
   background: transparent;
 }
 

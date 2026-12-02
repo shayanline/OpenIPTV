@@ -250,6 +250,8 @@ export default {
   "settings.fill": "ملء",
   "settings.fillHint": "ملء الشاشة مع قص حواف الصورة",
   "settings.fit": "ملاءمة",
+  "settings.auto": "تلقائي",
+  "settings.autoHint": "يوسع الوضع التلقائي صورة البث المباشر الضيقة دون قص ويحافظ على أبعاد الأفلام والمسلسلات.",
   "settings.fitHint": "الصورة كاملة مع أشرطة إذا لم تملأ الشاشة",
   "settings.stretch": "تمديد",
   "settings.stretchHint": "ملء الشاشة بتشويه الصورة",
@@ -607,6 +609,9 @@ export default {
   "exit.confirm": "الخروج من التطبيق",
   "exit.stay": "إبقاء التطبيق مفتوحًا",
   "exit.body": "يمكنك فتحه مرة أخرى من صف التطبيقات.",
+  "exit.browserBody": "سيؤدي هذا إلى إغلاق علامة تبويب المتصفح الحالية إذا سمح المتصفح بذلك.",
+  "exit.browserBlocked":
+    "لم يغلق المتصفح علامة التبويب هذه. أغلقها باستخدام أدوات علامات التبويب في المتصفح.",
   "lineup.playlistSettings": "إعدادات قائمة التشغيل",
   "lineup.categoryVisibility": "ظهور الفئات",
   "lineup.channelVisibility": "ظهور القنوات",

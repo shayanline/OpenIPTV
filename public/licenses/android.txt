@@ -1,0 +1,20 @@
+Additional software in the Android application
+
+AndroidX Activity, AndroidX WebKit, AndroidX Media3 and AndroidX support libraries
+Copyright The Android Open Source Project
+
+Kotlin and kotlinx.coroutines
+Copyright JetBrains s.r.o. and Kotlin Programming Language contributors
+
+Guava and failureaccess
+Copyright Google LLC
+
+JSpecify
+Copyright The JSpecify Authors
+
+These projects are licensed under the Apache License, Version 2.0.
+A complete copy is included beside this file as Apache-2.0.txt.
+
+The Android build retains upstream META-INF resources except where the Android
+packaging tools apply their standard exclusions. This attribution accompanies
+the application independently of those resources.

@@ -256,6 +256,8 @@ export default {
   "settings.fill": "Isi",
   "settings.fillHint": "Memenuhi layar dengan memotong tepi gambar",
   "settings.fit": "Sesuaikan",
+  "settings.auto": "Otomatis",
+  "settings.autoHint": "Mode otomatis melebarkan video siaran langsung yang sempit tanpa memotong dan mempertahankan proporsi film serta serial.",
   "settings.fitHint": "Menampilkan seluruh gambar, dengan bilah jika tidak memenuhi layar",
   "settings.stretch": "Regangkan",
   "settings.stretchHint": "Memenuhi layar dengan mengubah bentuk gambar",
@@ -623,6 +625,9 @@ export default {
   "exit.confirm": "Keluar dari aplikasi",
   "exit.stay": "Biarkan aplikasi terbuka",
   "exit.body": "Anda dapat membukanya lagi dari baris Aplikasi.",
+  "exit.browserBody": "Tab browser saat ini akan ditutup jika browser Anda mengizinkannya.",
+  "exit.browserBlocked":
+    "Browser Anda tidak menutup tab ini. Tutup menggunakan kontrol tab browser.",
   "lineup.playlistSettings": "Pengaturan playlist",
   "lineup.categoryVisibility": "Visibilitas kategori",
   "lineup.channelVisibility": "Visibilitas saluran",

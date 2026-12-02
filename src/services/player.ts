@@ -1,5 +1,7 @@
 import type HlsType from "hls.js";
 import type { MediaTrack } from "../types";
+import { onAndroid } from "./android";
+import { AndroidPlayer } from "./androidPlayer";
 import { createRepairingPlaylistLoader } from "./browserRepair";
 import { loadHlsLibrary } from "./hlsLoader";
 import {
@@ -8,6 +10,15 @@ import {
   type AVPlayStreamInfo,
 } from "./playbackTracks";
 import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
+import { prefersNativeHls } from "./tvPlatform";
+import { pixelAspectRatio, resolveFit, type Fit, type ResolvedFit } from "./playbackFit";
+import {
+  fetchMatroskaTracks,
+  supplementMatroskaTracks,
+  type MatroskaTrack,
+} from "./matroskaTracks";
+
+export type { Fit } from "./playbackFit";
 
 /**
  * hls.js is fetched only when something is actually going to use it.
@@ -17,12 +28,13 @@ import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
  * at all, so a static import spent the parse and the heap of a software player on a set that
  * has a hardware one and 120 MB to live in.
  *
- * The classic widget bundle loads the library's separate script through hlsLoader.
+ * The classic bundle loads the library's separate script through hlsLoader. Other TV
+ * candidates prefer native HLS when available, except when repair needs the HLS loader.
  */
 const loadHls = loadHlsLibrary;
 
 /**
- * One play/stop interface over two very different engines.
+ * One play/stop interface over native TV players and browser video.
  *
  * On the TV, webapis.avplay drives the hardware decoder directly. That matters beyond
  * performance: it is markedly more tolerant of awkward manifests than the browser engine
@@ -31,6 +43,8 @@ const loadHls = loadHlsLibrary;
  *
  * In a desktop browser there is no AVPlay, so hls.js drives a plain <video>. Safari plays
  * HLS natively and needs neither.
+ *
+ * Android TV uses Media3 through the host bridge and does not create a browser video element.
  */
 
 interface AVPlayListener {
@@ -111,18 +125,15 @@ interface TVAudioControl {
  * Named after what the viewer sees rather than after either engine's vocabulary, since the
  * two disagree: the TV calls them display methods and a browser calls them object fits.
  */
-export type Fit = "fit" | "fill" | "stretch";
-
-const AVPLAY_MODE: Record<Fit, string> = {
+const AVPLAY_MODE: Record<ResolvedFit, string> = {
   fit: "PLAYER_DISPLAY_MODE_LETTER_BOX",
   fill: "PLAYER_DISPLAY_MODE_FULL_SCREEN",
-  // Nothing in AVPlay distorts on purpose, so the closest it offers is to fill the rect and
-  // let the aspect information decide, which for a stream that misreports its shape is the
-  // behaviour someone reaching for Stretch is after.
+  // Preserve the existing metadata based Stretch mode. Auto explicitly chooses fullscreen
+  // expansion when a narrower Live picture needs it.
   stretch: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO",
 };
 
-const OBJECT_FIT: Record<Fit, string> = { fit: "contain", fill: "cover", stretch: "fill" };
+const OBJECT_FIT: Record<ResolvedFit, string> = { fit: "contain", fill: "cover", stretch: "fill" };
 
 declare global {
   interface Window {
@@ -170,9 +181,10 @@ export type PlaybackDynamicRange =
   | "Dolby Vision";
 
 export interface PlaybackStats {
-  engine: "AVPlay" | "hls.js" | "Native HLS" | "Native video";
+  engine: "AVPlay" | "hls.js" | "Native HLS" | "Native video" | "Media3";
   width?: number;
   height?: number;
+  pixelAspectRatio?: number;
   dynamicRange?: PlaybackDynamicRange;
   dynamicRangeSource?: "engine" | "manifest";
   scan?: "progressive" | "interlaced";
@@ -263,9 +275,9 @@ const nonNegative = (value: unknown): number | undefined => {
   return Number.isFinite(number) && number >= 0 ? number : undefined;
 };
 
-const streamInfo = (value: string): Record<string, unknown> => {
+const streamInfo = (value: unknown): Record<string, unknown> => {
   try {
-    const parsed = JSON.parse(value);
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const normalized: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(parsed)) {
@@ -418,12 +430,14 @@ const manifestDynamicRange = (
 };
 
 export class Player {
+  private android: AndroidPlayer | null = null;
+  private androidHidden = false;
   private hls: InstanceType<typeof HlsType> | null = null;
   private video: HTMLVideoElement | null = null;
   private gesture: (() => void) | null = null;
   /** Whether this attempt has already reported why it failed. */
   private failed = false;
-  private fit: Fit = "fit";
+  private fit: Fit = "auto";
   private sink: (e: PlayerEvent) => void;
   /** Whether the pause in force when the app went off screen was the viewer's own. */
   private pausedByViewer = false;
@@ -436,6 +450,7 @@ export class Player {
   private switches = 0;
   private lastBitrate = "";
   private lastLevel = -1;
+  private browserCodecs: { audio?: string; video?: string } = {};
   private frameSample: { total: number; at: number } | null = null;
   private generation = 0;
   private tracks: MediaTrack[] = [];
@@ -455,6 +470,7 @@ export class Player {
     canPause: boolean;
   } | null = null;
   private nativeDeferred = new Map<string, { generation: number; run: () => void }>();
+  private trackChangesAllowed = true;
   private nativeClock: PlaybackClock | null = null;
   private nativeStats: PlaybackStats | null = null;
   private nativeReleasePending = false;
@@ -462,9 +478,19 @@ export class Player {
   private manifestVariants: HlsRange[] = [];
   private manifestProbe: AbortController | null = null;
   private manifestProbed = false;
+  private trackMetadataProbe: AbortController | null = null;
+  private trackMetadataProbed = false;
+  private trackMetadataCache: { url: string; tracks: MatroskaTrack[] } | null = null;
 
   constructor(emit: (e: PlayerEvent) => void) {
     this.sink = emit;
+    if (onAndroid()) {
+      this.android = new AndroidPlayer((event) => {
+        if (event.type === "error") this.fail(event.code);
+        else if (event.type === "tracks") this.setTracks(event.tracks);
+        else this.emit(event);
+      }, () => this.setFit(this.fit));
+    }
   }
 
   private emit(e: PlayerEvent) {
@@ -473,6 +499,7 @@ export class Player {
 
   /** Where the playhead is, in seconds, or null when neither engine will say. */
   getPosition(): number | null {
+    if (this.android) return this.android.getPosition();
     if (this.nativeSeek) return this.nativeClock?.position ?? null;
     if (onTizen()) {
       try {
@@ -495,6 +522,7 @@ export class Player {
   }
 
   getDuration(): number | null {
+    if (this.android) return this.android.getDuration();
     if (this.nativeSeek) return this.nativeClock?.duration ?? null;
     if (onTizen()) {
       try {
@@ -513,6 +541,7 @@ export class Player {
   }
 
   getClock(): PlaybackClock {
+    if (this.android) return this.android.getClock();
     if (this.nativeSeek) {
       return (
         this.nativeClock ?? {
@@ -563,7 +592,17 @@ export class Player {
     return clock;
   }
 
+  /** The controller's intent wins over SDK state and already queued native switches. */
+  setTrackChangesAllowed(allowed: boolean): void {
+    this.trackChangesAllowed = allowed;
+    if (!allowed) {
+      this.nativeDeferred.delete("track:audio");
+      this.nativeDeferred.delete("track:subtitle");
+    }
+  }
+
   canPause(): boolean {
+    if (this.android) return this.android.isActive();
     if (!onTizen()) return !!this.video;
     if (this.nativeSeek)
       return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
@@ -607,6 +646,9 @@ export class Player {
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("ended", this.onEnded);
     video.addEventListener("error", this.onMediaError);
+    video.addEventListener("loadedmetadata", this.refreshFit);
+    video.addEventListener("resize", this.refreshFit);
+    this.refreshFit();
   }
 
   detach() {
@@ -616,10 +658,13 @@ export class Player {
     this.video.removeEventListener("waiting", this.onWaiting);
     this.video.removeEventListener("ended", this.onEnded);
     this.video.removeEventListener("error", this.onMediaError);
+    this.video.removeEventListener("loadedmetadata", this.refreshFit);
+    this.video.removeEventListener("resize", this.refreshFit);
     this.video = null;
   }
 
   private onPlaying = () => {
+    this.refreshFit();
     this.failed = false;
     this.nativeCorsFallback = null;
     this.emit({ type: "playing" });
@@ -658,6 +703,7 @@ export class Player {
     this.teardown(false);
     const generation = this.generation;
     this.failed = false;
+    this.androidHidden = false;
     this.held = false;
     this.mode = mode;
     this.resumeLimitation = "";
@@ -669,6 +715,7 @@ export class Player {
     this.lastLevel = -1;
     this.frameSample = null;
     this.sourceUrl = url;
+    window.addEventListener("resize", this.refreshFit);
 
     // A hard bound on how long a channel may sit there doing nothing.
     /*
@@ -678,7 +725,10 @@ export class Player {
      * thirty seconds on a connection failure. Deciding when silence counts as failure is
      * the coordinator's job, so this method only starts the attempt.
      */
-    if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
+    if (this.android) {
+      this.android.play(url, this.effectiveFit(), mode, startSeconds);
+      this.android.command("mute", { muted: this.muted });
+    } else if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
     else void this.playBrowser(url, browserRepair, startSeconds, generation);
   }
 
@@ -780,7 +830,7 @@ export class Player {
       // The rect is always in a 1920x1080 space whatever the panel or the app resolution,
       // and letterbox keeps a channel of any aspect from being stretched to fill it.
       av.setDisplayRect(0, 0, 1920, 1080);
-      av.setDisplayMethod?.(AVPLAY_MODE[this.fit]);
+      this.refreshFit();
 
       /*
        * IDLE only. Joining on the lowest rendition puts a picture up quickly and the
@@ -890,6 +940,11 @@ export class Player {
             if (this.lastBitrate && this.lastBitrate !== value) this.switches += 1;
             this.lastBitrate = value;
           }
+          if (
+            event === "PLAYER_MSG_RESOLUTION_CHANGED" ||
+            event === "PLAYER_MSG_BITRATE_CHANGE" ||
+            event === "PLAYER_SPARSE_TRACK_DETECT"
+          ) this.queueAvPlayAudio(av, generation);
         },
         /*
          * onerrormsg where the firmware sends one, onerror otherwise, and never both: they
@@ -912,6 +967,7 @@ export class Player {
             if (!current() || this.held) return;
             if (this.deferAVPlay("transport", startPlayback)) return;
             try {
+              this.refreshFit();
               this.readAvPlayTracks(av);
               this.applySubtitleSilence(av);
               if (!current() || this.held) return;
@@ -951,23 +1007,70 @@ export class Player {
    * Both engines accept this mid playback, which is what makes it worth having as a setting
    * rather than something that only takes effect on the next channel.
    */
+  private effectiveFit(): ResolvedFit {
+    if (this.fit !== "auto") return this.fit;
+    if (this.mode === "finite") return "fit";
+    if (this.android) return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
+    if (onTizen()) {
+      try {
+        const av = window.webapis?.avplay;
+        const state = av?.getState();
+        if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state)) return "fit";
+        const track = av?.getCurrentStreamInfo?.()
+          .find((item) => item.type === "VIDEO");
+        const info = track ? streamInfo(track.extra_info) : {};
+        return resolveFit(this.fit, this.mode, {
+          width: finite(info.width),
+          height: finite(info.height),
+          pixelAspectRatio: pixelAspectRatio(info.pixelaspectratio ?? info.par ?? info.sar),
+        });
+      } catch {
+        return resolveFit(this.fit, this.mode, {});
+      }
+    }
+    return resolveFit(this.fit, this.mode, {
+      width: this.video?.videoWidth,
+      height: this.video?.videoHeight,
+    }, this.screenAspect());
+  }
+
+  private screenAspect(): number {
+    const width = this.video?.clientWidth || window.innerWidth;
+    const height = this.video?.clientHeight || window.innerHeight;
+    return width > 0 && height > 0 ? width / height : 16 / 9;
+  }
+
+  private refreshFit = () => this.setFit(this.fit);
+
   setFit(fit: Fit) {
     this.fit = fit;
+    const effective = this.effectiveFit();
+    if (this.android) {
+      this.android.command("fit", { fit: effective });
+      return;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("fit", () => this.setFit(fit))) return;
       try {
-        window.webapis?.avplay?.setDisplayMethod?.(AVPLAY_MODE[fit]);
+        window.webapis?.avplay?.setDisplayMethod?.(
+          fit === "auto" && effective === "stretch"
+            ? "PLAYER_DISPLAY_MODE_FULL_SCREEN" : AVPLAY_MODE[effective],
+        );
       } catch {
         /* older firmware, or not playing yet: the next open applies it */
       }
       return;
     }
-    if (this.video) this.video.style.objectFit = OBJECT_FIT[fit];
+    if (this.video) this.video.style.objectFit = OBJECT_FIT[effective];
   }
 
   /** Temporarily silence the audio without changing the live playback clock. */
   setMuted(muted: boolean) {
     this.muted = muted;
+    if (this.android) {
+      this.android.command("mute", { muted });
+      return;
+    }
     if (!onTizen()) {
       if (this.video) this.video.muted = muted;
       return;
@@ -990,6 +1093,10 @@ export class Player {
 
   /** Change audio level without touching the live playback pipeline. */
   adjustVolume(delta: number) {
+    if (this.android) {
+      this.android.command("volume", { delta });
+      return;
+    }
     if (onTizen()) {
       const audio = window.tizen?.tvaudiocontrol;
       try {
@@ -1020,6 +1127,14 @@ export class Player {
    * out, the first of which appeared to do nothing.
    */
   hide() {
+    if (this.android) {
+      if (!this.android.isActive() || this.androidHidden) return;
+      this.androidHidden = true;
+      this.pausedByViewer = this.held;
+      this.held = true;
+      this.android.command("suspend");
+      return;
+    }
     if (!onTizen()) {
       this.pausedByViewer = !!this.video?.paused;
       this.video?.pause();
@@ -1036,6 +1151,13 @@ export class Player {
   }
 
   show() {
+    if (this.android) {
+      if (!this.androidHidden) return;
+      this.androidHidden = false;
+      this.held = this.pausedByViewer;
+      this.android.command("restore");
+      return;
+    }
     if (!onTizen()) {
       if (!this.pausedByViewer && this.video) this.tryPlay(this.video);
       return;
@@ -1084,6 +1206,15 @@ export class Player {
 
     const extension = extensionOf(url);
     if (this.mode === "finite" && extension !== "m3u8") {
+      this.playNative(video, url, startSeconds, generation);
+      return;
+    }
+
+    if (
+      !browserRepair &&
+      prefersNativeHls() &&
+      video.canPlayType("application/vnd.apple.mpegurl")
+    ) {
       this.playNative(video, url, startSeconds, generation);
       return;
     }
@@ -1172,6 +1303,11 @@ export class Player {
       if (this.lastLevel >= 0 && this.lastLevel !== data.level) this.switches += 1;
       this.lastLevel = data.level;
     });
+    hls.on(Hls.Events.BUFFER_CODECS, (_event, data) => {
+      if (generation !== this.generation) return;
+      if (data.audio) this.browserCodecs.audio = data.audio.codec || data.audio.levelCodec;
+      if (data.video) this.browserCodecs.video = data.video.codec || data.video.levelCodec;
+    });
     hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
       if (generation !== this.generation) return;
       const details = data.details;
@@ -1196,7 +1332,16 @@ export class Player {
       if (generation !== this.generation) return;
       this.readHlsTracks(hls);
     });
+    hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => {
+      if (generation !== this.generation) return;
+      this.readHlsTracks(hls);
+    });
     hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+      if (generation !== this.generation) return;
+      this.readHlsTracks(hls);
+      this.watchTextTracks(video);
+    });
+    hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, () => {
       if (generation !== this.generation) return;
       this.readHlsTracks(hls);
       this.watchTextTracks(video);
@@ -1269,7 +1414,49 @@ export class Player {
     try {
       const state = av.getState();
       if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") return;
-      const tracks = normalizeAvPlayTracks(av.getTotalTrackInfo?.() ?? []);
+      const native = av.getTotalTrackInfo?.() ?? [];
+      let tracks = normalizeAvPlayTracks(native);
+      if (this.trackMetadataCache?.url === this.sourceUrl) {
+        tracks = supplementMatroskaTracks(tracks, native, this.trackMetadataCache.tracks);
+      } else if (
+        !this.trackMetadataProbed &&
+        this.mode === "finite" &&
+        /\.(mkv|webm)(?:$|[?#])/i.test(this.sourceUrl) &&
+        tracks.some((track) => !track.language)
+      ) {
+        this.trackMetadataProbed = true;
+        const generation = this.generation;
+        const controller = new AbortController();
+        this.trackMetadataProbe = controller;
+        void fetchMatroskaTracks(this.sourceUrl, controller.signal).then((metadata) => {
+          if (generation !== this.generation || controller.signal.aborted) return;
+          if (metadata.length) {
+            this.trackMetadataCache = { url: this.sourceUrl, tracks: metadata };
+            if (!this.deferAVPlay("track-metadata", () => this.readAvPlayTracks(av))) {
+              this.readAvPlayTracks(av);
+            }
+          }
+          if (this.trackMetadataProbe === controller) this.trackMetadataProbe = null;
+        });
+      }
+      // Total track metadata can retain old selection flags after a track switch.
+      let selected: AVPlayStreamInfo[] | undefined;
+      try {
+        selected = av.getCurrentStreamInfo?.();
+      } catch {}
+      for (const track of tracks) {
+        const type = track.kind === "audio" ? "AUDIO" : "TEXT";
+        const active = selected?.filter((item) => item.type === type);
+        if (track.kind === "subtitle" && !this.subtitlesEnabled) track.selected = false;
+        else if (active?.length) {
+          track.selected = active.some((item) => item.index === track.engineIndex);
+        } else if (!tracks.some((item) => item.kind === track.kind && item.selected)) {
+          const previous = this.tracks.find(
+            (item) => item.kind === track.kind && item.engineIndex === track.engineIndex,
+          );
+          track.selected = previous?.selected ?? false;
+        }
+      }
       if (JSON.stringify(tracks) !== JSON.stringify(this.tracks)) this.setTracks(tracks);
     } catch {}
   }
@@ -1284,7 +1471,7 @@ export class Player {
   }
 
   private refreshAvPlayAudio(av: AVPlay, generation: number, attempt = 0): void {
-    if (generation !== this.generation || this.held) return;
+    if (generation !== this.generation || this.held || !this.trackChangesAllowed) return;
     if (
       this.deferAVPlay("audio-discovery", () =>
         this.refreshAvPlayAudio(av, generation, attempt),
@@ -1296,12 +1483,17 @@ export class Player {
     try {
       const state = av.getState();
       if (state !== "PLAYING" && state !== "PAUSED") return;
+      if (this.fit === "auto") this.refreshFit();
       this.readAvPlayTracks(av);
-      if (generation !== this.generation || this.held) return;
+      if (generation !== this.generation || this.held || !this.trackChangesAllowed) return;
       const selected = av.getCurrentStreamInfo?.();
       const audio = this.tracks.find((track) => track.kind === "audio");
       const hasAudio = selected?.some((track) => track.type === "AUDIO");
-      if (hasAudio && audio) return;
+      // Subtitle names can arrive after audio discovery has already succeeded.
+      const missingLabels = this.tracks.some(
+        (track) => !track.language && /^(Audio|Subtitle) \d+$/.test(track.label),
+      );
+      if (hasAudio && audio && (!missingLabels || attempt >= 4)) return;
       if (selected && !hasAudio && audio && !this.triedUnselectedAudio && av.setSelectTrack) {
         try {
           av.setSelectTrack("AUDIO", audio.engineIndex);
@@ -1433,6 +1625,7 @@ export class Player {
   }
 
   selectTrack(kind: "audio" | "subtitle", engineIndex: number | null): boolean {
+    if (!this.trackChangesAllowed) return false;
     if (kind === "audio" && engineIndex === null) return false;
     if (
       engineIndex !== null &&
@@ -1444,6 +1637,12 @@ export class Player {
       this.subtitlesEnabled = engineIndex !== null;
       if (engineIndex === null) this.emit({ type: "subtitle", text: "", durationMs: 0 });
     };
+
+    if (this.android) {
+      if (!this.android.selectTrack(kind, engineIndex)) return false;
+      updateSubtitleOutput();
+      return true;
+    }
 
     if (onTizen()) {
       if (this.deferAVPlay(`track:${kind}`, () => this.selectTrack(kind, engineIndex)))
@@ -1601,6 +1800,7 @@ export class Player {
   }
 
   getStats(): PlaybackStats {
+    if (this.android) return this.android.getStats();
     if (onTizen()) {
       if (this.nativeSeek)
         return this.nativeStats ?? { engine: "AVPlay", switches: this.switches };
@@ -1655,21 +1855,26 @@ export class Player {
         this.probeManifestDynamicRange();
       }
 
-      try {
-        stats.bandwidth = finite(av.getStreamingProperty?.("CURRENT_BANDWIDTH"));
-        const available = av.getStreamingProperty?.("AVAILABLE_BITRATE") ?? "";
-        const levels = available
-          .split(/[|,]/)
-          .filter((value) => finite(value) !== undefined).length;
-        if (levels) stats.levels = levels;
-        stats.level = finite(av.getStreamingProperty?.("CURRENT_LEVEL"));
-        stats.bufferSeconds = finite(av.getStreamingProperty?.("BUFFER_AHEAD"));
-        stats.frameRate = finite(av.getStreamingProperty?.("FRAME_RATE")) ?? stats.frameRate;
-        const totalFrames = av.getStreamingProperty?.("TOTAL_FRAMES");
-        const droppedFrames = av.getStreamingProperty?.("DROPPED_FRAMES");
-        if (totalFrames) stats.totalFrames = nonNegative(totalFrames);
-        if (droppedFrames) stats.droppedFrames = nonNegative(droppedFrames);
-      } catch {}
+      const property = (key: string): string | undefined => {
+        try {
+          return av.getStreamingProperty?.(key);
+        } catch {
+          return undefined;
+        }
+      };
+      stats.bandwidth = finite(property("CURRENT_BANDWIDTH"));
+      const available = property("AVAILABLE_BITRATE") ?? "";
+      const levels = available
+        .split(/[|,]/)
+        .filter((value) => finite(value) !== undefined).length;
+      if (levels) stats.levels = levels;
+      stats.level = finite(property("CURRENT_LEVEL"));
+      stats.bufferSeconds = finite(property("BUFFER_AHEAD"));
+      stats.frameRate = finite(property("FRAME_RATE")) ?? stats.frameRate;
+      const totalFrames = property("TOTAL_FRAMES");
+      const droppedFrames = property("DROPPED_FRAMES");
+      if (totalFrames) stats.totalFrames = nonNegative(totalFrames);
+      if (droppedFrames) stats.droppedFrames = nonNegative(droppedFrames);
       try {
         const scan = av.getVideoSeamlessInfo?.().scan_type;
         if (scan === 0) stats.scan = "interlaced";
@@ -1694,8 +1899,8 @@ export class Player {
     if (hls?.levels.length) stats.levels = hls.levels.length;
     stats.width = finite(video?.videoWidth) ?? finite(level?.width);
     stats.height = finite(video?.videoHeight) ?? finite(level?.height);
-    stats.videoCodec = level?.videoCodec || undefined;
-    stats.audioCodec = level?.audioCodec || undefined;
+    stats.videoCodec = this.browserCodecs.video || level?.videoCodec || undefined;
+    stats.audioCodec = this.browserCodecs.audio || level?.audioCodec || undefined;
     stats.dynamicRange = hlsDynamicRange(
       level?.videoRange,
       level?.attrs?.CODECS,
@@ -1768,6 +1973,11 @@ export class Player {
     const generation = this.generation;
     const finish = (success: boolean) => success && generation === this.generation;
 
+    if (this.android) {
+      if (!this.android.isActive()) return false;
+      this.android.seek(target);
+      return true;
+    }
     if (!onTizen()) {
       if (!this.video) return finish(false);
       try {
@@ -1906,6 +2116,7 @@ export class Player {
   holdPreparation(): void {
     this.held = true;
     this.ungate();
+    if (this.android?.isActive()) this.android.command("pause");
     this.video?.pause();
   }
 
@@ -1915,16 +2126,26 @@ export class Player {
     // A viewer who has paused is not waiting for permission to start, so the gesture the
     // browser was holding out for is no longer wanted.
     this.ungate();
+    if (this.android) {
+      this.android.command("pause");
+      return true;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.pause())) return true;
       try {
         const av = window.webapis!.avplay!;
-        if (av.getState() === "PAUSED") return true;
+        const reportedPaused = av.getState() === "PAUSED";
         if (!av.pause) {
+          if (reportedPaused) return true;
           this.held = false;
           return false;
         }
-        av.pause();
+        try {
+          // Track and restore operations can leave this state stale while frames advance.
+          av.pause();
+        } catch (error) {
+          if (!reportedPaused) throw error;
+        }
       } catch {
         this.held = false;
         return false;
@@ -1950,6 +2171,11 @@ export class Player {
    */
   resumePlayback(): boolean {
     this.held = false;
+    if (this.android) {
+      if (!this.android.isActive()) return false;
+      this.android.command("resume");
+      return true;
+    }
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.resumePlayback())) return true;
       try {
@@ -1985,8 +2211,12 @@ export class Player {
    */
   private teardown(release: boolean) {
     this.generation += 1;
+    window.removeEventListener("resize", this.refreshFit);
+    this.android?.stop();
+    this.androidHidden = false;
     this.nativeClock = null;
     this.nativeStats = null;
+    this.browserCodecs = {};
     window.clearTimeout(this.nativeTrackTimer);
     this.nativeTrackTimer = undefined;
     this.triedUnselectedAudio = false;
@@ -2003,6 +2233,9 @@ export class Player {
     this.nativeTrackCleanup = null;
     this.manifestProbe?.abort();
     this.manifestProbe = null;
+    this.trackMetadataProbe?.abort();
+    this.trackMetadataProbe = null;
+    this.trackMetadataProbed = false;
     this.sourceUrl = "";
     this.manifestVariants = [];
     this.manifestProbed = false;

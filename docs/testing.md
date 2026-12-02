@@ -20,9 +20,17 @@ Builds and packaging do not require approval, including native compilation, gene
 | Launch work, interaction paths, rendering volume, windowing, caching, or other performance behavior | Run related behavior tests. Select `npm run tv:bench` or targeted profiling only when desktop diagnostics can answer a specific question. Validate performance claims on a real set. There is no simulated TV performance gate. |
 | `wasm/`, `public/wasm/`, its worker, the checksums, or the repair integration | `npm run wasm:check`. It needs no application build unless runtime assets or wiring also require one. |
 | `public/config.xml` | `python3 -c "from xml.dom.minidom import parse; parse('public/config.xml')"`. No application build is needed unless something else justifies one. |
+| Android host, resources, manifest or Gradle configuration | Build `:app:assembleDebug` and run `:app:lintDebug` from `android/`, then exercise the changed behaviour in an Android TV emulator using the [Android guide](android.md#final-verification). Select `:app:assembleRelease` and `:app:lintRelease` when release configuration changes. The Gradle build includes `npm run build`, so reuse its web output for any selected TV gates. |
+| Direct pairing transports or the Android management HTTP boundary | Run `tests/remoteServer.test.ts`, `tests/androidRemote.test.ts` and the related pairing and dashboard behavior tests. Run `:app:testDebugUnitTest` for the native parser and request limits. Check browser pairing, authentication and listener shutdown in the TV emulator without clearing existing app data. |
+| Android release artifact packaging | Run `tests/androidRelease.test.ts`, then `npm run android:release` to exercise the real unsigned APK, checksum and metadata boundary. Do not replace this with the web candidate smoke gate. |
 | Test files only | Lint the changed test files and run the related tests. No production typecheck or build is needed unless shared types, configuration, fixtures or contracts require it. |
+| TV candidate packaging, platform identity or remote adapters | Run the related platform, packaging, playback and remote behavior tests. After building, run `npm run ports:package` and `npm run ports:smoke`. Install the documented webOS CLI for IPK packaging. Select `tv:engines` when shared runtime behavior changes. Real TV installation and playback remain separate device acceptance checks. |
 | A broad change, an impact that cannot be mapped safely, or an explicit request for everything | Run `npm run check` when no build is needed. When a build is justified, run `npm run lint`, `npm test` and `npm run build` once each. Add only the TV gates justified by the rows above. |
 | Benchmark or test harness code | The check or checks that exercise the changed harness, not the whole suite by default. |
+
+### TV candidate artifacts
+
+`npm run ports:package` consumes the existing shared build and creates candidate ZIP files, an LG IPK and checksum metadata. `npm run ports:smoke` opens each actual ZIP without Samsung API shims or the development proxy, checking identity, packaged resources and navigation. It does not certify native media playback, the Vega SDK wrapper or any vendor store integration. Device acceptance requirements are in [TV platform candidates](tv-platforms.md).
 
 ### Reusing results
 
@@ -100,7 +108,7 @@ Profiling and the optional `--commits=true` React diagnostic add overhead. Add `
 
 ### What CI does
 
-CI runs the full set on code changes. One job installs dependencies and runs `npm run lint`, `npm test`, `npm run build`, the `public/config.xml` validation, the WebAssembly checks and `npm run tv:gap`. The build includes the typecheck. The engines job installs and builds independently. There is no performance budget job. Documentation pushes skip CI. Every pull request reports a `changes` check, which skips application jobs when all current and previous paths are Markdown, under `docs/`, or issue templates. `workflow_dispatch` still runs the jobs deliberately.
+CI runs the full set on code changes. One job installs dependencies and runs `npm run lint`, `npm test`, `npm run build`, the `public/config.xml` validation, the WebAssembly checks and `npm run tv:gap`. It also installs the documented webOS CLI, packages the TV candidates and runs `npm run ports:smoke`. The build includes the typecheck. The engines job installs and builds independently. There is no performance budget job. Documentation pushes skip CI. Every pull request reports a `changes` check, which skips application jobs when all current and previous paths are Markdown, under `docs/`, or issue templates. `workflow_dispatch` still runs the jobs deliberately.
 
 Dependabot patch and minor updates use native GitHub auto merge. A grouped update qualifies only when every dependency has an eligible update type. Only a single verified Dependabot commit is eligible because the pinned metadata action reads the first commit. Major updates, manually changed pull requests, and unavailable metadata remain available for manual review. Before setting the repository variable `DEPENDABOT_AUTO_MERGE_ENABLED` to `true`, protect `master` with required GitHub Actions checks `changes`, `check`, `engines`, `dependencies`, and `dependabot-auto-merge`. The automation uses the built in token without approving pull requests or checking out their code.
 

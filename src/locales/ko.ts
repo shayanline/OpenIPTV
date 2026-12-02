@@ -257,6 +257,8 @@ export default {
   "settings.fill": "채우기",
   "settings.fillHint": "화면 가장자리를 잘라 화면을 채웁니다",
   "settings.fit": "맞추기",
+  "settings.auto": "자동",
+  "settings.autoHint": "자동 모드는 좁은 라이브 영상을 자르지 않고 넓히며 영화와 시리즈의 비율을 유지합니다.",
   "settings.fitHint": "화면을 채우지 못하면 막대를 표시하며 전체 화면을 보여 줍니다",
   "settings.stretch": "늘이기",
   "settings.stretchHint": "화면을 왜곡하여 화면을 채웁니다",
@@ -612,6 +614,9 @@ export default {
   "exit.confirm": "앱 종료",
   "exit.stay": "앱을 열린 상태로 유지",
   "exit.body": "앱 행에서 다시 열 수 있습니다.",
+  "exit.browserBody": "브라우저가 허용하면 현재 브라우저 탭을 닫습니다.",
+  "exit.browserBlocked":
+    "브라우저에서 이 탭을 닫지 못했습니다. 브라우저의 탭 닫기 기능을 사용해 닫으세요.",
   "lineup.playlistSettings": "재생목록 설정",
   "lineup.categoryVisibility": "카테고리 표시 여부",
   "lineup.channelVisibility": "채널 표시 여부",

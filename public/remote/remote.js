@@ -329,6 +329,7 @@
     keepM3u: "Keep M3U",
     useXtream: "Use Xtream",
     screenFit: "Screen fit",
+    auto: "Auto",
     fill: "Fill",
     fit: "Fit",
     stretch: "Stretch",
@@ -8149,7 +8150,7 @@
           settingSelect("fontSizeId", l.textSize, [["s", l.small], ["m", l.medium], ["l", l.large], ["xl", l.extraLarge]]) +
           settingToggle("showNumbers", l.showNumbers) + settingToggle("showLogos", l.showLogos) +
           settingToggle("showClock", l.showClock)
-        : settingSelect("aspectId", l.screenFit, [["fill", l.fill], ["fit", l.fit], ["stretch", l.stretch]]) +
+        : settingSelect("aspectId", l.screenFit, [["auto", l.auto], ["fit", l.fit], ["fill", l.fill], ["stretch", l.stretch]]) +
           settingToggle("resumeLast", l.resumeLast) + settingToggle("compatibility", l.compatibility) +
           settingToggle("showPlaybackStats", l.playbackInfo) +
           settingToggle("continuousReconnect", l.continuousReconnect);

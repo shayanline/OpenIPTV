@@ -1,6 +1,6 @@
 name: Release
 
-# Tags publish an unsigned widget and the browser demo. Store signing stays local.
+# Tags publish the widget, unsigned Android APK, TV candidates and browser demo.
 on:
   push:
     tags: ["[0-9]*"]
@@ -18,7 +18,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     environment: release
 
@@ -34,6 +34,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
 
       - name: Validate the version
         run: |
@@ -73,13 +79,51 @@ jobs:
 
           The attached widget is unsigned. The README covers installation through Apps2Samsung,
           TizenBrew and local signing with the Tizen CLI.
+
+          The separate TV artifacts are experimental candidates. `OpenIPTV-webos.ipk` is the LG
+          Developer Mode package. The Titan ZIP is a hosted app candidate. VIDAA and VIZIO ZIPs
+          require partner integration, and the Vega ZIP is an SDK integration kit rather than a
+          VPKG. These artifacts do not establish real TV compatibility or store approval.
+          [Installation and publishing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/tv-platforms.md)
+          explain each route. `OpenIPTV-ports.json` identifies the versions and checksums.
+
+          `OpenIPTV-android-unsigned.apk` is an experimental Android TV release build.
+          It must be signed before installation and is not a Play Store release.
+          `OpenIPTV-android.json` records its version code and checksum.
+          `OpenIPTV-android-ffmpeg-source.tar.xz` supplies the corresponding software audio decoder source.
+          [Android installation and signing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md)
+          also explain how to build an installable debug APK for the TV emulator.
           MD
 
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - run: npm run build
+      - name: Prepare the Android SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"'
+
+      # The native build supplies dist/ for the widget and other TV packages.
+      - name: Build the unsigned Android release and shared web app
+        run: npm run android:release
+        env:
+          OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
+
+      - name: Check the Android release host
+        working-directory: android
+        run: ./gradlew --console=plain :app:lintRelease :app:testDebugUnitTest -PandroidVersionCode="$OPENIPTV_ANDROID_VERSION_CODE"
+        env:
+          OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
+
       - run: npm run tv:gap
+
+      - name: Install the LG packaging tool
+        run: |
+          npm install --global @webos-tools/cli@3.2.6
+          ares-config --profile tv
+
+      - name: Package and exercise the TV release candidates
+        run: |
+          npm run ports:package
+          npm run ports:smoke
 
       - name: Check the committed WebAssembly
         run: |
@@ -107,6 +151,20 @@ jobs:
             build/OpenIPTV.wgt.sha256
           if-no-files-found: error
 
+      - name: Upload the separate TV candidates
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenIPTV-TV-ports
+          path: build/ports/OpenIPTV-*
+          if-no-files-found: error
+
+      - name: Upload the unsigned Android release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenIPTV-Android
+          path: build/android/OpenIPTV-android*
+          if-no-files-found: error
+
       - name: Attach it to the release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -114,6 +172,8 @@ jobs:
           files: |
             build/OpenIPTV.wgt
             build/OpenIPTV.wgt.sha256
+            build/ports/OpenIPTV-*
+            build/android/OpenIPTV-android*
           fail_on_unmatched_files: true
           body_path: release-notes.md
 

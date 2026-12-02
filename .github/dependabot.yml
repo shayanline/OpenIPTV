@@ -17,3 +17,12 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+
+  - package-ecosystem: gradle
+    directory: "/android"
+    schedule:
+      interval: weekly
+    groups:
+      android:
+        patterns: ["androidx.*", "com.android.*", "org.jetbrains.kotlin*"]
+        update-types: [minor, patch]

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { KEY } from "../../hooks/useRemote";
+import { KEY, remoteKeyCode } from "../../hooks/useRemote";
 import { Icon, type IconName } from "../Icon";
 import { NavigationGuide } from "../KeyGuide";
 import type { PlaybackDeckFocus } from "./PlaybackDeck";
@@ -44,9 +44,10 @@ export function PlaybackDrawer({
 }: PlaybackDrawerProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const code = remoteKeyCode(event);
       if (
         event.defaultPrevented ||
-        (event.keyCode !== KEY.BACK && event.keyCode !== KEY.ESC && event.keyCode !== KEY.LEFT)
+        (code !== KEY.BACK && code !== KEY.ESC && code !== KEY.LEFT)
       )
         return;
       event.preventDefault();

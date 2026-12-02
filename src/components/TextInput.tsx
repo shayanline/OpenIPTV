@@ -8,9 +8,9 @@ import {
   useState,
   type InputHTMLAttributes,
 } from "react";
-import { KEY } from "../hooks/useRemote";
+import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { handleTextInputRemote, registerTextInput } from "../services/inputEditing";
-import { onTizen } from "../services/player";
+import { isTV } from "../services/tvPlatform";
 
 export type TextInputExit = "start" | "end" | "up" | "down";
 
@@ -75,7 +75,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   ref,
 ) {
   const field = useRef<HTMLInputElement>(null);
-  const nativeKeyboard = onTizen();
+  const nativeKeyboard = isTV();
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
   const switchingFocus = useRef(false);
@@ -95,7 +95,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     input.readOnly = latest.current.readOnly || !next;
     setEditing(next);
     if (refocus && document.activeElement === input) {
-      // Samsung opens its keyboard on an editable focus transition.
+      // TV runtimes open their keyboard on an editable focus transition.
       switchingFocus.current = true;
       try {
         input.blur();
@@ -111,11 +111,10 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     const input = field.current;
     if (!nativeKeyboard || !input) return;
     return registerTextInput(input, (event) => {
-      const confirm = event.keyCode === KEY.ENTER || event.keyCode === KEY.IME_DONE;
+      const code = remoteKeyCode(event);
+      const confirm = code === KEY.ENTER || code === KEY.IME_DONE;
       const cancel =
-        event.keyCode === KEY.BACK ||
-        event.keyCode === KEY.ESC ||
-        event.keyCode === KEY.IME_CANCEL;
+        code === KEY.BACK || code === KEY.ESC || code === KEY.IME_CANCEL;
       if (
         event.isComposing ||
         latest.current.disabled ||
@@ -127,7 +126,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       event.stopImmediatePropagation();
       if (!event.repeat) {
         const completed = confirm && editingRef.current;
-        changeEditing(confirm && event.keyCode === KEY.ENTER && !editingRef.current);
+        changeEditing(confirm && code === KEY.ENTER && !editingRef.current);
         if (completed) latest.current.onEditingComplete?.(input.value);
       }
       return true;
@@ -156,6 +155,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
         ref={field}
         disabled={disabled}
         readOnly={readOnly || (nativeKeyboard && !editing)}
+        enterKeyHint={props.enterKeyHint ?? (nativeKeyboard ? "done" : undefined)}
         data-tv-text-input={nativeKeyboard || undefined}
         aria-invalid={invalid || !!problem || undefined}
         aria-describedby={description}
@@ -168,7 +168,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
           }
           onKeyDown?.(event);
           if (event.defaultPrevented) return;
-          const exit = textInputExit(event.currentTarget, event.keyCode);
+          const code = remoteKeyCode(event);
+          const exit = textInputExit(event.currentTarget, code);
           const leave =
             exit === "start"
               ? onExitStart
@@ -183,7 +184,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
             event.preventDefault();
             event.stopPropagation();
             leave();
-          } else if (!exit && (event.keyCode === KEY.LEFT || event.keyCode === KEY.RIGHT)) {
+          } else if (!exit && (code === KEY.LEFT || code === KEY.RIGHT)) {
             event.stopPropagation();
           }
         }}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { remoteKeyCode } from "./useRemote";
 
 export interface LongPressOptions {
   code: number;
@@ -51,7 +52,8 @@ export function useLongPress({
       longPressRef.current();
     };
     const onDown = (event: KeyboardEvent) => {
-      if (event.keyCode !== code || (!pressedRef.current && !enabledRef.current)) return;
+      if (remoteKeyCode(event) !== code || (!pressedRef.current && !enabledRef.current))
+        return;
       event.preventDefault();
       event.stopImmediatePropagation();
       pressedRef.current = true;
@@ -66,7 +68,7 @@ export function useLongPress({
       }
     };
     const onUp = (event: KeyboardEvent) => {
-      if (event.keyCode !== code || !pressedRef.current) return;
+      if (remoteKeyCode(event) !== code || !pressedRef.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const short = timerRef.current !== undefined && !longRef.current && enabledRef.current;

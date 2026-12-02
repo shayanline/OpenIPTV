@@ -268,6 +268,8 @@ export default {
   "settings.fill": "Rellenar",
   "settings.fillHint": "Rellena la pantalla recortando los bordes de la imagen",
   "settings.fit": "Ajustar",
+  "settings.auto": "Automático",
+  "settings.autoHint": "El modo automático amplía el vídeo en directo estrecho sin recortar y conserva las proporciones de películas y series.",
   "settings.fitHint": "La imagen completa, con barras si no llena la pantalla",
   "settings.stretch": "Estirar",
   "settings.stretchHint": "Rellena la pantalla deformando la imagen",
@@ -645,6 +647,9 @@ export default {
   "exit.confirm": "Salir de la aplicación",
   "exit.stay": "Mantener la aplicación abierta",
   "exit.body": "Puedes volver a abrirlo desde la fila de aplicaciones.",
+  "exit.browserBody": "Esta acción cerrará la pestaña actual si el navegador lo permite.",
+  "exit.browserBlocked":
+    "El navegador no ha cerrado esta pestaña. Ciérrala usando los controles de pestañas del navegador.",
   "lineup.playlistSettings": "Ajustes de la lista",
   "lineup.categoryVisibility": "Visibilidad de categorías",
   "lineup.channelVisibility": "Visibilidad de canales",

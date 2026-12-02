@@ -43,7 +43,7 @@ import { whenIdle } from "./services/idle";
 import { applyDocumentLocale, type MessageKey } from "./services/locale";
 import { onTizen } from "./services/player";
 import { PlaylistEntryFeedbackError } from "./services/playlistEntry";
-import { developmentRemoteAccess } from "./services/remoteServer";
+import { developmentRemoteAccess, directRemoteAccessSupported } from "./services/remoteServer";
 import { read, write } from "./services/store";
 import {
   type AppMode,
@@ -101,7 +101,7 @@ export default function App() {
   const { locale } = useLocale();
   const [settingsVisible, setSettingsVisible] = useState(false);
   const developmentRemoteAccessEnabled = developmentRemoteAccess();
-  const remoteAccessSupported = onTizen() || developmentRemoteAccessEnabled;
+  const remoteAccessSupported = directRemoteAccessSupported() || developmentRemoteAccessEnabled;
   const hasRemoteDevices = useSyncExternalStore(
     subscribePairedDevices,
     hasPairedDevices,

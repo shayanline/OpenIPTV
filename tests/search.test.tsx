@@ -89,6 +89,26 @@ test("submitting Live Search applies the query without waiting for its debounce"
   expect(rows()).toEqual(["Gamma Sport"]);
 });
 
+test("TV Live Search keeps the draft unapplied until the keyboard confirms it", async () => {
+  await mountApp(PLAYLIST);
+  const meta = document.createElement("meta");
+  meta.name = "openiptv-platform";
+  meta.content = "webos";
+  document.head.appendChild(meta);
+  try {
+    await openSearch();
+    const previous = rows();
+    fireEvent.change(field()!, { target: { value: "Gamma" } });
+    await settle(1_000);
+    expect(rows()).toEqual(previous);
+    fieldKey(KEY.IME_DONE);
+    await settle(0);
+    expect(rows()).toEqual(["Gamma Sport"]);
+  } finally {
+    meta.remove();
+  }
+});
+
 afterEach(() => {
   cleanup();
   document.documentElement.dir = "ltr";

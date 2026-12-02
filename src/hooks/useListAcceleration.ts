@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { KEY } from "./useRemote";
+import { KEY, remoteKeyCode } from "./useRemote";
 
 export const MAX_LIST_STEP = 25;
 
@@ -53,10 +53,11 @@ export function useListAcceleration(enabled: boolean) {
     reset();
     if (!enabled) return;
     const release = (event: KeyboardEvent) => {
-      if (event.keyCode === hold.current.code) reset();
+      if (remoteKeyCode(event) === hold.current.code) reset();
     };
     const interrupt = (event: KeyboardEvent) => {
-      if (event.keyCode !== KEY.UP && event.keyCode !== KEY.DOWN) reset();
+      const code = remoteKeyCode(event);
+      if (code !== KEY.UP && code !== KEY.DOWN) reset();
     };
     window.addEventListener("keyup", release, true);
     window.addEventListener("keydown", interrupt, true);

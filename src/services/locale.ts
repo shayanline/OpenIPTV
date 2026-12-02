@@ -441,6 +441,8 @@ const ENGLISH = {
   "settings.fill": "Fill",
   "settings.fillHint": "Fills the screen, cropping the edges of the picture",
   "settings.fit": "Fit",
+  "settings.auto": "Auto",
+  "settings.autoHint": "Auto expands narrower Live video without cropping and preserves Movie and Series proportions.",
   "settings.fitHint": "The whole picture, with bars if it does not fill the screen",
   "settings.stretch": "Stretch",
   "settings.stretchHint": "Fills the screen by distorting the picture",
@@ -769,6 +771,9 @@ const ENGLISH = {
   "exit.confirm": "Exit app",
   "exit.stay": "Keep app open",
   "exit.body": "You can open it again from the Apps row.",
+  "exit.browserBody": "This will close the current browser tab if your browser allows it.",
+  "exit.browserBlocked":
+    "Your browser did not close this tab. Close it using the browser's tab controls.",
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof ENGLISH;
@@ -1097,6 +1102,8 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "settings.fill": "پر کردن",
   "settings.fillHint": "پر کردن صفحه با بریدن لبه‌های تصویر",
   "settings.fit": "اندازه کامل",
+  "settings.auto": "خودکار",
+  "settings.autoHint": "حالت خودکار تصویر باریک پخش زنده را بدون برش گسترش می‌دهد و نسبت تصویر فیلم‌ها و سریال‌ها را حفظ می‌کند.",
   "settings.fitHint": "نمایش کامل تصویر با نوارهای کناری در صورت نیاز",
   "settings.stretch": "کشیدن",
   "settings.stretchHint": "پر کردن صفحه با تغییر شکل تصویر",
@@ -1428,6 +1435,9 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "exit.confirm": "خروج از برنامه",
   "exit.stay": "باز نگه داشتن برنامه",
   "exit.body": "می‌توانید آن را دوباره از ردیف برنامه‌ها باز کنید.",
+  "exit.browserBody": "اگر مرورگر اجازه دهد، زبانهٔ فعلی مرورگر بسته می‌شود.",
+  "exit.browserBlocked":
+    "مرورگر این زبانه را نبست. آن را با کنترل‌های زبانه در مرورگر ببندید.",
 };
 
 const completedCatalog = (

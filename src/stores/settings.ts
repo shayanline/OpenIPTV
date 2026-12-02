@@ -35,6 +35,11 @@ import type { LineupOrderMode } from "../services/lineup";
  */
 export const ASPECTS = [
   {
+    id: "auto",
+    label: "Auto",
+    note: "Auto expands narrower Live video without cropping and preserves Movie and Series proportions.",
+  },
+  {
     id: "fit",
     label: "Fit",
     note: "The whole picture, with bars if it does not fill the screen",
@@ -150,7 +155,7 @@ const DEFAULTS = {
   activePlaylistId: "",
   showNumbers: true,
   showLogos: true,
-  aspectId: "fit" as AspectId,
+  aspectId: "auto" as AspectId,
   showClock: true,
   showPlaybackStats: false,
   hideEmptyCategories: true,

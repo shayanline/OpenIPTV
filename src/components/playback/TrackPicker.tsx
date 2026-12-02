@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pointerInputActive, pointerOnly } from "../../hooks/usePointerAwake";
 import { useLocale } from "../../hooks/useLocale";
-import { KEY } from "../../hooks/useRemote";
-import { automaticTrack } from "../../services/playbackTracks";
+import { KEY, remoteKeyCode } from "../../hooks/useRemote";
+import { automaticTrack, trackForSelection } from "../../services/playbackTracks";
+import type { TrackSelection } from "../../services/playbackTrackChoices";
+import { sortedTracks, trackLabel } from "../../services/trackPresentation";
 import type { MediaTrack } from "../../types";
 import { Icon } from "../Icon";
 
@@ -19,10 +21,13 @@ export interface TrackPickerProps {
   tracks: readonly MediaTrack[];
   /** The normalized identity of the selected track, or null when nothing is on. */
   selectedIdentity: string | null;
+  selectedTrackId?: string;
+  automaticSelected?: boolean;
+  queuedSelection?: TrackSelection | null;
   deviceLanguage: string;
   inputEnabled?: boolean;
   /**
-   * Apply a choice now and report whether the engine took it. `automatic` marks the
+   * Accept a choice for immediate application or for the next resume. `automatic` marks the
    * device language row so the choice can follow the language rather than pinning a track.
    */
   onSelect(engineIndex: number | null, identity: string | null, automatic?: boolean): boolean;
@@ -30,15 +35,17 @@ export interface TrackPickerProps {
 
 /**
  * The option list inside an Audio or Subtitles drawer. It owns its own directional focus,
- * clamped at both ends like every focus list, and applies a choice the moment it is made:
- * the row stays focused and the viewer hears the result immediately. A selection the engine
- * refuses leaves the previously selected row marked, because the prop still says what is
- * actually on and this component keeps no optimistic state of its own.
+ * clamped at both ends like every focus list. Queued choices show a Play icon until the
+ * viewer resumes. The controller owns both actual and queued selection, so a refused
+ * choice leaves the previously selected row marked.
  */
 export function TrackPicker({
   kind,
   tracks,
   selectedIdentity,
+  selectedTrackId,
+  automaticSelected = false,
+  queuedSelection,
   deviceLanguage,
   inputEnabled = true,
   onSelect,
@@ -49,38 +56,56 @@ export function TrackPicker({
 
   const options = useMemo<TrackPickerOption[]>(() => {
     const rows: TrackPickerOption[] = [];
+    const matches = tracks.filter((track) => track.identity === selectedIdentity);
+    const current = matches.find((track) => track.selected && track.id === selectedTrackId) ??
+      matches.find((track) => track.selected) ??
+      (matches.length === 1 ? matches[0] : undefined);
+    const queuedTrack = queuedSelection
+      ? trackForSelection(tracks, queuedSelection, deviceLanguage)
+      : null;
+    const queuedOff = !!queuedSelection &&
+      queuedSelection.identity === null && !queuedSelection.automatic;
+    const active = queuedOff ? null : queuedTrack ?? current;
+    const automatic = kind === "subtitle" ? automaticTrack(tracks, deviceLanguage) : null;
+    const automaticActive = (queuedSelection ? queuedSelection.automatic === true : automaticSelected) &&
+      !!automatic && automatic.id === active?.id;
     if (kind === "subtitle") {
       rows.push({
         id: "off",
         label: t("deck.off"),
-        selected: selectedIdentity === null,
+        selected: queuedSelection ? queuedOff : selectedIdentity === null,
         engineIndex: null,
       });
       /*
        * Automatic exists only when exactly one track speaks the device language: two
        * matches are a guess and zero is a lie.
        */
-      const automatic = automaticTrack(tracks, deviceLanguage);
       if (automatic) {
         rows.push({
           id: "automatic",
           label: t("deck.automatic"),
-          selected: automatic.identity === selectedIdentity,
+          selected: automaticActive,
           engineIndex: automatic.engineIndex,
           automatic: true,
         });
       }
     }
-    for (const track of tracks) {
+    const presented = sortedTracks(tracks).map((track) => ({ track, label: trackLabel(track) }));
+    const counts = new Map<string, number>();
+    const occurrences = new Map<string, number>();
+    for (const { label } of presented) counts.set(label, (counts.get(label) ?? 0) + 1);
+    for (const { track, label } of presented) {
+      const occurrence = (occurrences.get(label) ?? 0) + 1;
+      occurrences.set(label, occurrence);
       rows.push({
         id: track.id,
-        label: track.label || track.language || track.id,
-        selected: track.identity === selectedIdentity,
+        label: (counts.get(label) ?? 0) > 1 ? `${label} (${occurrence})` : label,
+        selected: !automaticActive && track.id === active?.id,
         engineIndex: track.engineIndex,
       });
     }
     return rows;
-  }, [kind, tracks, selectedIdentity, deviceLanguage, t]);
+  }, [kind, tracks, selectedIdentity, selectedTrackId, automaticSelected, queuedSelection, deviceLanguage, t]);
 
   const [focus, setFocus] = useState(() => {
     const at = options.findIndex((option) => option.selected);
@@ -135,7 +160,7 @@ export function TrackPicker({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      const code = event.keyCode;
+      const code = remoteKeyCode(event);
       if (![KEY.UP, KEY.DOWN, KEY.ENTER].includes(code as never)) return;
       event.preventDefault();
       if (!inputEnabled) return;
@@ -178,7 +203,7 @@ export function TrackPicker({
         >
           <span className="track-option-label">{option.label}</span>
           <span className="track-option-check" aria-hidden="true">
-            {option.selected && <Icon name="check" />}
+            {option.selected && <Icon name={queuedSelection ? "play" : "check"} />}
           </span>
         </button>
       ))}

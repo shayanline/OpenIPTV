@@ -6,6 +6,7 @@ import {
   safeLiveTarget,
 } from "../src/services/playbackRange";
 import type { PlaybackClock, PlayerEvent } from "../src/services/player";
+import { ANDROID_VISIBILITY_EVENT } from "../src/services/android";
 import {
   clearPlaybackTrackChoices,
   playbackTrackChoices,
@@ -21,8 +22,10 @@ const playerMock = vi.hoisted(() => ({
     attach: ReturnType<typeof vi.fn>;
     detach: ReturnType<typeof vi.fn>;
     pause: ReturnType<typeof vi.fn>;
+    canPause: ReturnType<typeof vi.fn>;
     holdPreparation: ReturnType<typeof vi.fn>;
     confirmPlayback: ReturnType<typeof vi.fn>;
+    setTrackChangesAllowed: ReturnType<typeof vi.fn>;
     resumePlayback: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     seekTo: ReturnType<typeof vi.fn>;
@@ -51,6 +54,7 @@ vi.mock("../src/services/player", () => ({
     pause = vi.fn(() => true);
     holdPreparation = vi.fn();
     confirmPlayback = vi.fn();
+    setTrackChangesAllowed = vi.fn();
     resumePlayback = vi.fn(() => true);
     stop = vi.fn();
     seekTo = vi.fn().mockResolvedValue(true);
@@ -71,9 +75,7 @@ vi.mock("../src/services/player", () => ({
     setFit() {}
     setMuted() {}
     adjustVolume() {}
-    canPause() {
-      return true;
-    }
+    canPause = vi.fn(() => true);
     getTracks = vi.fn(() => [] as MediaTrack[]);
     selectTrack = vi.fn(() => false);
     getStats() {
@@ -102,7 +104,11 @@ vi.mock("../src/services/repair", () => ({
   stopRepair: repairMock.stopRepair,
 }));
 
-import { httpFallback, usePlaybackController } from "../src/hooks/usePlaybackController";
+import {
+  canUseHttpFallback,
+  httpFallback,
+  usePlaybackController,
+} from "../src/hooks/usePlaybackController";
 
 const live: PlaybackTarget = {
   id: "live-1",
@@ -628,6 +634,246 @@ test.each([live, movie, episode])(
   },
 );
 
+test.each([movie, episode])(
+  "$kind defers saved tracks until loading Pause is manually resumed",
+  (target) => {
+    rememberPlaybackTrackChoice(target, "audio", { identity: "audio-en" });
+    rememberPlaybackTrackChoice(target, "subtitle", { identity: "subtitle-en" });
+    const { result } = mount();
+    const engine = playerMock.instances[0];
+    const tracks: MediaTrack[] = (["audio", "subtitle"] as const).map((kind, index) => ({
+      id: `${kind}-en`,
+      identity: `${kind}-en`,
+      engineIndex: index + 1,
+      kind,
+      language: "en",
+      label: "English",
+      selected: true,
+    }));
+    engine.getTracks.mockReturnValue(tracks);
+    let decodingPaused = false;
+    engine.pause.mockImplementation(() => {
+      decodingPaused = true;
+      return true;
+    });
+    engine.selectTrack.mockImplementation(() => {
+      // AVPlay can restart decoding without changing its reported PAUSED state.
+      decodingPaused = false;
+      return true;
+    });
+    act(() => result.current.start({ ...target, resumeAt: 85 }));
+    act(() => result.current.setPlaying(false));
+    act(() => engine.emit({ type: "playing" }));
+    expect(engine.selectTrack).not.toHaveBeenCalled();
+    expect(result.current.snapshot).toMatchObject({ phase: "paused", paused: true });
+    expect(decodingPaused).toBe(true);
+    act(() => result.current.setPlaying(true));
+    expect(engine.selectTrack).toHaveBeenCalledWith("audio", 1);
+    expect(engine.selectTrack).toHaveBeenCalledWith("subtitle", 2);
+    expect(result.current.snapshot.paused).toBe(false);
+  },
+);
+
+test.each(["audio", "subtitle"] as const)(
+  "paused %s changes queue only the latest duplicate and use current native indices on resume",
+  (kind) => {
+    const { result } = mount();
+    const engine = playerMock.instances[0];
+    const tracks: MediaTrack[] = [0, 1, 2].map((index) => ({
+      id: `${kind}-${index}`,
+      identity: `${kind}-english`,
+      kind,
+      engineIndex: 2 + index * 5,
+      language: "en",
+      label: "English",
+      selected: index === 0,
+    }));
+    engine.getTracks.mockReturnValue(tracks);
+    engine.selectTrack.mockReturnValue(true);
+    act(() => result.current.start(movie));
+    act(() => engine.emit({ type: "playing" }));
+    act(() => result.current.setPlaying(false));
+    engine.selectTrack.mockClear();
+    act(() => {
+      expect(result.current.selectTrack(kind, 7)).toBe(true);
+      expect(result.current.selectTrack(kind, 12)).toBe(true);
+    });
+    const renumbered = tracks.map((track) => ({
+      ...track,
+      engineIndex: track.engineIndex + 20,
+    }));
+    engine.getTracks.mockReturnValue(renumbered);
+    act(() => engine.emit({ type: "tracks", tracks: renumbered }));
+    act(() => engine.emit({ type: "buffering-complete" }));
+    act(() => engine.emit({ type: "playing" }));
+    expect(engine.selectTrack).not.toHaveBeenCalled();
+    expect(engine.setTrackChangesAllowed).toHaveBeenLastCalledWith(false);
+    expect(result.current.snapshot.paused).toBe(true);
+    expect(result.current.queuedTrackChoices?.[kind]?.trackId).toBe(tracks[2].id);
+    expect(playbackTrackChoices(movie)[kind]?.trackId).toBe(tracks[2].id);
+    act(() => result.current.setPlaying(true));
+    expect(engine.selectTrack.mock.calls).toEqual([[kind, 32]]);
+    expect(engine.setTrackChangesAllowed).toHaveBeenLastCalledWith(true);
+    expect(result.current.queuedTrackChoices?.[kind]).toBeNull();
+  },
+);
+
+test("subtitle Off queues without touching the decoder until Play", () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  const tracks: MediaTrack[] = [{
+    id: "english",
+    identity: "english",
+    engineIndex: 3,
+    kind: "subtitle",
+    language: "en",
+    label: "English",
+    selected: true,
+  }];
+  engine.getTracks.mockReturnValue(tracks);
+  engine.selectTrack.mockReturnValue(true);
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  act(() => result.current.selectTrack("subtitle", null));
+  act(() => engine.emit({ type: "tracks", tracks }));
+  expect(engine.selectTrack).not.toHaveBeenCalled();
+  expect(result.current.queuedTrackChoices?.subtitle).toEqual({ identity: null });
+  act(() => result.current.setPlaying(true));
+  expect(engine.selectTrack.mock.calls).toEqual([["subtitle", null]]);
+});
+
+test("a paused return waits for Play before restoring the decoder or queued tracks", () => {
+  const setHidden = mockPageVisibility();
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  const tracks: MediaTrack[] = [1, 2].map((index) => ({
+    id: `audio-${index}`,
+    identity: `audio-${index}`,
+    engineIndex: index,
+    kind: "audio",
+    language: index === 1 ? "en" : "fr",
+    label: index === 1 ? "English" : "French",
+    selected: index === 1,
+  }));
+  engine.getTracks.mockReturnValue(tracks);
+  engine.selectTrack.mockReturnValue(true);
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  act(() => result.current.selectTrack("audio", 2));
+  engine.resumePlayback.mockClear();
+  setHidden(true);
+  setHidden(false);
+  expect(engine.show).not.toHaveBeenCalled();
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  expect(engine.selectTrack).not.toHaveBeenCalled();
+  expect(result.current.snapshot.paused).toBe(true);
+  act(() => result.current.setPlaying(true));
+  expect(engine.show).toHaveBeenCalledOnce();
+  expect(engine.resumePlayback).toHaveBeenCalledOnce();
+  expect(engine.selectTrack).toHaveBeenCalledWith("audio", 2);
+});
+
+test("Play requested while a paused video buffers reaches the decoder on readiness", () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  act(() => engine.emit({ type: "buffering-start" }));
+  engine.resumePlayback.mockClear();
+  act(() => result.current.setPlaying(true));
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  act(() => engine.emit({ type: "buffering-complete" }));
+  expect(engine.resumePlayback).toHaveBeenCalledOnce();
+  expect(result.current.snapshot).toMatchObject({ phase: "playing", paused: false });
+});
+
+test("a paused playback error cannot trigger recovery playback before Play", async () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  engine.clock.position = 27;
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  engine.play.mockClear();
+  engine.resumePlayback.mockClear();
+  act(() => engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" }));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(engine.play).not.toHaveBeenCalled();
+  expect(engine.warmRecover).not.toHaveBeenCalled();
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  expect(result.current.snapshot.paused).toBe(true);
+  act(() => result.current.setPlaying(true));
+  expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({ startSeconds: 27 }));
+});
+
+test("duplicate audio and subtitle choices restore independently after native indices change", () => {
+  const tracks: MediaTrack[] = (["audio", "subtitle"] as const).flatMap((kind, group) =>
+    [0, 1].map((occurrence) => ({
+      id: `${kind}|en|english||${occurrence}`,
+      identity: `${kind}|en|english|`,
+      engineIndex: (group === 0 ? 2 : 3) + occurrence * 5,
+      kind,
+      label: "English",
+      language: "en",
+      selected: occurrence === 0,
+    })),
+  );
+  const first = mount();
+  act(() => first.result.current.start(movie));
+  const original = playerMock.instances[0];
+  original.getTracks.mockReturnValue(tracks);
+  original.selectTrack.mockReturnValue(true);
+  act(() => original.emit({ type: "playing" }));
+  act(() => first.result.current.selectTrack("audio", 7, { identity: tracks[1].identity }));
+  act(() => original.emit({ type: "subtitle", text: "Previous caption", durationMs: 5000 }));
+  expect(first.result.current.subtitleCue).toBe("Previous caption");
+  act(() => first.result.current.selectTrack("subtitle", 8, { identity: tracks[3].identity }));
+  expect(first.result.current.subtitleCue).toBe("");
+  expect(playbackTrackChoices(movie)).toEqual({
+    audio: { identity: tracks[1].identity, trackId: tracks[1].id },
+    subtitle: { identity: tracks[3].identity, trackId: tracks[3].id },
+  });
+  act(() => first.result.current.stop());
+  first.unmount();
+
+  const reopened = mount();
+  act(() => reopened.result.current.start(movie));
+  const engine = playerMock.instances[1];
+  const renumbered = tracks.map((track) => ({ ...track, engineIndex: track.engineIndex + 20 }));
+  engine.getTracks.mockReturnValue(renumbered);
+  engine.selectTrack.mockReturnValue(true);
+  act(() => engine.emit({ type: "playing" }));
+  expect(engine.selectTrack.mock.calls).toEqual([["audio", 27], ["subtitle", 28]]);
+
+  engine.selectTrack.mockClear();
+  const partial = renumbered.filter((track) => track.selected);
+  engine.getTracks.mockReturnValue(partial);
+  act(() => engine.emit({ type: "tracks", tracks: partial }));
+  expect(engine.selectTrack).not.toHaveBeenCalled();
+});
+
+test("an ambiguous legacy saved identity does not select a different duplicate by guesswork", () => {
+  rememberPlaybackTrackChoice(movie, "audio", { identity: "audio|en|english|" });
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  const engine = playerMock.instances[0];
+  engine.getTracks.mockReturnValue([0, 1].map((index) => ({
+    id: `duplicate-${index}`,
+    identity: "audio|en|english|",
+    engineIndex: index + 1,
+    kind: "audio",
+    label: "English",
+    language: "en",
+    selected: index === 0,
+  })));
+  engine.selectTrack.mockReturnValue(true);
+  act(() => engine.emit({ type: "playing" }));
+  expect(engine.selectTrack).not.toHaveBeenCalled();
+});
+
 test("saved subtitle Off silences output even when AVPlay reports no selection flags", () => {
   rememberPlaybackTrackChoice(movie, "subtitle", { identity: null });
   const { result } = mount();
@@ -655,6 +901,16 @@ test("saved subtitle Off silences output even when AVPlay reports no selection f
 test("a rejected track selection cannot replace the saved choice", () => {
   const { result } = mount();
   act(() => result.current.start(live));
+  playerMock.instances[0].getTracks.mockReturnValue([1, 2].map((index) => ({
+    id: String(index),
+    identity: index === 1 ? "accepted" : "rejected",
+    engineIndex: index,
+    kind: "audio",
+    language: "en",
+    label: String(index),
+    selected: index === 1,
+  })));
+  act(() => playerMock.instances[0].emit({ type: "playing" }));
   playerMock.instances[0].selectTrack.mockReturnValue(true);
   act(() => result.current.selectTrack("audio", 1, { identity: "accepted" }));
   playerMock.instances[0].selectTrack.mockReturnValue(false);
@@ -948,9 +1204,12 @@ test.each([live, movie, episode])(
     expect(result.current.snapshot.paused).toBe(true);
     expect(["connecting", "recovering"]).toContain(result.current.snapshot.phase);
     expect(engine.pause).not.toHaveBeenCalled();
+    const opens = engine.play.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(4000));
     expect(engine.play.mock.calls.length).toBeGreaterThan(1);
+    expect(engine.play).toHaveBeenCalledTimes(opens);
     expect(result.current.snapshot.paused).toBe(true);
+    engine.pause.mockClear();
     act(() => engine.emit({ type: "playing" }));
     expect(result.current.snapshot).toMatchObject({ phase: "paused", paused: true });
     expect(engine.pause).toHaveBeenCalledOnce();
@@ -995,6 +1254,46 @@ test("an engine that rejects a deferred pause reports the existing pause availab
   expect(result.current.snapshot).toMatchObject({ phase: "playing", paused: false });
   expect(options.onMessage).toHaveBeenCalledWith("deck.pauseUnavailable");
 });
+
+test.each([live, movie, episode])(
+  "$kind retains a loading Pause until the ready engine accepts it",
+  (target) => {
+    const { result, options } = mount(false);
+    const engine = playerMock.instances[0];
+    act(() => result.current.start(target));
+    engine.canPause.mockReturnValue(false);
+    act(() => result.current.setPlaying(false));
+    act(() => engine.emit({ type: "playing" }));
+    expect(result.current.snapshot.paused).toBe(true);
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(options.onMessage).not.toHaveBeenCalledWith("deck.pauseUnavailable");
+    engine.canPause.mockReturnValue(true);
+    act(() => vi.advanceTimersByTime(target.mode === "live" ? 2000 : 1000));
+    expect(engine.pause).toHaveBeenCalledOnce();
+    expect(result.current.snapshot).toMatchObject({ phase: "paused", paused: true });
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["resume", "replacement"] as const)(
+  "%s cancels a Pause waiting for native readiness",
+  (action) => {
+    const { result } = mount(false);
+    const engine = playerMock.instances[0];
+    act(() => result.current.start(movie));
+    engine.canPause.mockReturnValue(false);
+    act(() => result.current.setPlaying(false));
+    act(() => engine.emit({ type: "playing" }));
+    expect(result.current.snapshot.paused).toBe(true);
+    engine.canPause.mockReturnValue(true);
+    if (action === "resume") act(() => result.current.setPlaying(true));
+    else act(() => result.current.start(episode));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(result.current.snapshot.paused).toBe(false);
+    expect(result.current.snapshot.phase).toBe(action === "resume" ? "playing" : "connecting");
+  },
+);
 
 test("target equality includes playlist and URL and clears a pending preview", async () => {
   const { result } = mount();
@@ -1396,6 +1695,21 @@ test("packaged TV fallback stays direct because no local relay exists", () => {
   expect(httpFallback("http://provider.example/movie.mp4", "file:", "null")).toBe("");
 });
 
+test.each(["webos", "titan", "vidaa", "vizio", "vega"])(
+  "%s does not try the development relay when hosted over HTTP",
+  (target) => {
+    const marker = document.createElement("meta");
+    marker.name = "openiptv-platform";
+    marker.content = target;
+    document.head.append(marker);
+    try {
+      expect(canUseHttpFallback()).toBe(false);
+    } finally {
+      marker.remove();
+    }
+  },
+);
+
 test("an undecodable format is terminal and is never retried", async () => {
   const { result } = mount();
   act(() => result.current.start(movie));
@@ -1446,8 +1760,8 @@ test("a held seek stays a preview until release settles the final target", async
   act(() => result.current.start(movie));
   const engine = playerMock.instances[0];
   act(() => engine.emit({ type: "playing" }));
-  act(() => result.current.seekTo(10, true));
-  await act(async () => vi.advanceTimersByTimeAsync(800));
+  act(() => result.current.seekBy(10, true));
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(engine.seekTo).not.toHaveBeenCalled();
   expect(engine.pause).not.toHaveBeenCalled();
   act(() => result.current.seekTo(30, true));
@@ -1456,6 +1770,40 @@ test("a held seek stays a preview until release settles the final target", async
   expect(engine.seekTo).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(30);
+});
+
+test.each([movie, live])("a known $kind range accepts a new seek while buffering", async (target) => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  engine.clock = {
+    ...engine.clock, position: 60, duration: target.mode === "finite" ? 1200 : null,
+    seekableStart: 0, seekableEnd: 1200, engineLiveEdge: 1200,
+  };
+  act(() => result.current.start(target));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.seekTo(90));
+  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+  act(() => engine.emit({ type: "buffering-start" }));
+  expect(result.current.snapshot.seekRange).toBeTruthy();
+  act(() => result.current.seekTo(120));
+  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+  expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual([90, 120]);
+});
+
+test("a replacement native finite seek retains its known timeline during preparation", () => {
+  playerMock.tizen = true;
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  engine.clock = { ...engine.clock, position: 60, duration: 1200 };
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => { result.current.seekTo(300); result.current.flushSeek(); });
+  engine.clock = { ...engine.clock, position: null, duration: null };
+  act(() => engine.emit({ type: "buffering-start" }));
+  expect(result.current.snapshot.seekRange?.endSeconds).toBe(1200);
+  expect(result.current.snapshot.position).toBe(300);
+  act(() => { result.current.seekTo(360); result.current.flushSeek(); });
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 360 }));
 });
 
 test.each([
@@ -1523,7 +1871,7 @@ test.each([
   },
 );
 
-test("an originally paused seek updates its preview and stays paused after settling", async () => {
+test("an originally paused seek keeps its preview paused and resumes after settling", async () => {
   const { result } = mount();
   const engine = playerMock.instances[0];
   engine.clock = { ...engine.clock, position: 60, duration: 1200 };
@@ -1552,9 +1900,9 @@ test("an originally paused seek updates its preview and stays paused after settl
   await act(async () => vi.advanceTimersByTimeAsync(1));
 
   expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(60);
-  expect(engine.pause).toHaveBeenCalledOnce();
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
-  expect(result.current.snapshot.phase).toBe("paused");
+  expect(engine.pause).not.toHaveBeenCalled();
+  expect(engine.resumePlayback).toHaveBeenCalledOnce();
+  expect(result.current.snapshot).toMatchObject({ phase: "playing", paused: false });
   expect(result.current.quickSeek).toBeNull();
 });
 
@@ -1737,6 +2085,40 @@ test("going off screen suspends the engine and returning coordinates one restore
     else Reflect.deleteProperty(document, "hidden");
   }
   act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(engine.show).toHaveBeenCalledOnce();
+});
+
+test("Android ignores a saved Samsung compatibility preference", () => {
+  window.OpenIPTVAndroid = { postMessage: vi.fn() };
+  try {
+    const { result } = mount(true);
+    act(() => result.current.start(live));
+    expect(repairMock.prepare).not.toHaveBeenCalled();
+    expect(playerMock.instances[0].play).toHaveBeenCalledWith(
+      expect.objectContaining({ url: live.url, browserRepair: false }),
+    );
+  } finally {
+    delete window.OpenIPTVAndroid;
+  }
+});
+
+test("Android lifecycle messages suspend once without relying on DOM visibility", () => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { result } = mount();
+  act(() => result.current.start(live));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "playing" }));
+  const visibility = (hidden: boolean) =>
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ANDROID_VISIBILITY_EVENT, { detail: { hidden } }));
+    });
+  visibility(true);
+  visibility(true);
+  expect(engine.hide).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(60_000));
+  expect(engine.play).toHaveBeenCalledOnce();
+  visibility(false);
+  visibility(false);
   expect(engine.show).toHaveBeenCalledOnce();
 });
 
@@ -1987,17 +2369,17 @@ test.each([
 );
 
 test.each([false, true])(
-  "a native finite seek cancels pending decoder preparation when hidden and preserves paused intent: %s",
+  "a native finite seek cancels hidden preparation and retains Pause requested after commit: %s",
   (paused) => {
     const setHidden = mockPageVisibility();
     playerMock.tizen = true;
     const { result, engine } = mountSeekable();
-    if (paused) act(() => result.current.setPlaying(false));
     engine.play.mockClear();
     engine.pause.mockClear();
     engine.stop.mockClear();
     act(() => result.current.seekTo(125));
     act(() => result.current.flushSeek());
+    if (paused) act(() => result.current.setPlaying(false));
     expect(engine.play).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ startSeconds: 125 }),
     );
@@ -2037,11 +2419,11 @@ test("hiding a finite recovery attempt retains its adjusted resume position", as
 });
 
 test.each([false, true])(
-  "native finite seeking reopens a released decoder and preserves paused intent: %s",
-  (paused) => {
+  "native finite seeking resumes unless Pause is pressed after commit: %s",
+  (pauseAfterCommit) => {
     playerMock.tizen = true;
     const { result, engine } = mountSeekable();
-    if (paused) act(() => result.current.setPlaying(false));
+    act(() => result.current.setPlaying(false));
     engine.pause.mockClear();
     engine.play.mockClear();
     engine.stop.mockClear();
@@ -2058,16 +2440,17 @@ test.each([false, true])(
     );
     expect(result.current.snapshot.target?.resumeAt).toBe(70);
     expect(result.current.snapshot.phase).toBe("connecting");
-    expect(result.current.snapshot.paused).toBe(paused);
+    expect(result.current.snapshot.paused).toBe(false);
+    if (pauseAfterCommit) act(() => result.current.setPlaying(false));
     engine.clock.position = 70;
     act(() => engine.emit({ type: "playing" }));
-    expect(result.current.snapshot.phase).toBe(paused ? "paused" : "playing");
+    expect(result.current.snapshot.phase).toBe(pauseAfterCommit ? "paused" : "playing");
     expect(result.current.snapshot.position).toBe(70);
-    expect(engine.pause).toHaveBeenCalledTimes(paused ? 1 : 0);
+    expect(engine.pause).toHaveBeenCalledTimes(pauseAfterCommit ? 1 : 0);
   },
 );
 
-test("native finite seeking commits only the newest preview and ignores input while reopening", () => {
+test("native finite seeking replaces the opening target with the newest committed preview", () => {
   playerMock.tizen = true;
   const { result, engine } = mountSeekable();
   engine.play.mockClear();
@@ -2080,15 +2463,16 @@ test("native finite seeking commits only the newest preview and ignores input wh
   );
   act(() => result.current.seekBy(30));
   act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenCalledTimes(1);
-  expect(engine.stop).toHaveBeenCalledTimes(1);
+  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 120 }));
+  expect(engine.stop).toHaveBeenCalledTimes(2);
   expect(engine.seekTo).not.toHaveBeenCalled();
-  engine.clock.position = 90;
+  engine.clock.position = 120;
   act(() => engine.emit({ type: "playing" }));
   act(() => result.current.seekBy(15));
   act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 105 }));
-  expect(engine.play).toHaveBeenCalledTimes(2);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 135 }));
+  expect(engine.play).toHaveBeenCalledTimes(3);
 });
 
 test("flushSeek commits a pending seek immediately and clears the overlay", async () => {
@@ -2112,7 +2496,7 @@ test("flushSeek does nothing without a pending seek", () => {
   expect(engine.seekTo).not.toHaveBeenCalled();
 });
 
-test("an already paused playback stays paused after a flushed seek", async () => {
+test("an already paused playback resumes after a flushed seek", async () => {
   const { result, engine } = mountSeekable();
   act(() => result.current.setPlaying(false));
   engine.pause.mockClear();
@@ -2122,16 +2506,16 @@ test("an already paused playback stays paused after a flushed seek", async () =>
   act(() => result.current.flushSeek());
   await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
-  expect(result.current.snapshot.phase).toBe("paused");
+  expect(engine.resumePlayback).toHaveBeenCalledOnce();
+  expect(result.current.snapshot).toMatchObject({ phase: "playing", paused: false });
 });
 
 test("pausing during a pending seek suppresses the resume when it lands", async () => {
   const { result, engine } = mountSeekable();
   act(() => result.current.seekBy(10));
+  act(() => result.current.flushSeek());
   act(() => result.current.setPlaying(false));
   expect(result.current.snapshot.paused).toBe(true);
-  act(() => result.current.flushSeek());
   await act(async () => vi.advanceTimersByTimeAsync(0));
   expect(engine.seekTo).toHaveBeenCalledOnce();
   expect(engine.resumePlayback).not.toHaveBeenCalled();
@@ -2194,8 +2578,10 @@ test("seeking stays true until the last operation settles", async () => {
   expect(result.current.seeking).toBe(false);
 });
 
-test("a seek whose range disappears before commit leaves playback running", async () => {
+test("finite seeking retains a known duration when buffering withdraws clock metadata", async () => {
   const { result, engine } = mountSeekable();
+  const knownRange = result.current.snapshot.seekRange;
+  expect(knownRange).not.toBeNull();
   /*
    * The next clock tick must observe the missing range before the preview settles.
    */
@@ -2211,20 +2597,18 @@ test("a seek whose range disappears before commit leaves playback running", asyn
     engineLiveEdge: null,
   };
   await act(async () => vi.advanceTimersByTimeAsync(500));
-  expect(result.current.snapshot.seekRange).toBeNull();
+  expect(result.current.snapshot.seekRange).toEqual(knownRange);
 
   act(() => result.current.flushSeek());
   await act(async () => vi.advanceTimersByTimeAsync(0));
-  /* No engine call is owed: the seek released its flags and gave the temporary pause
-     back rather than leaving the coordinator seeking for ever. */
-  expect(engine.seekTo).not.toHaveBeenCalled();
+  expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
   expect(engine.resumePlayback).toHaveBeenCalledOnce();
   expect(result.current.seeking).toBe(false);
   expect(result.current.snapshot.phase).toBe("playing");
 
   /* The spent debounce stays dead: nothing arrives when its window would have ended. */
   await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
-  expect(engine.seekTo).not.toHaveBeenCalled();
+  expect(engine.seekTo).toHaveBeenCalledTimes(1);
 });
 
 /*
@@ -2297,6 +2681,7 @@ test("pausing during an active seek and across its queued replacement stays paus
   /* The press updates the intent on both the running session and the queued one rather
      than toggling the engine underneath the seek. */
   act(() => result.current.setPlaying(false));
+  act(() => result.current.flushSeek());
   await act(async () => {
     pending[0](true);
     await Promise.resolve();

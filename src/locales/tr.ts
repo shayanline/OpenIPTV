@@ -259,6 +259,8 @@ export default {
   "settings.fill": "Doldur",
   "settings.fillHint": "Görüntünün kenarlarını kırparak ekranı doldurur",
   "settings.fit": "Sığdır",
+  "settings.auto": "Otomatik",
+  "settings.autoHint": "Otomatik mod dar canlı videoyu kırpmadan genişletir ve film ile dizilerin oranlarını korur.",
   "settings.fitHint": "Ekranı doldurmadığında çubuklarla birlikte görüntünün tamamını gösterir",
   "settings.stretch": "Uzat",
   "settings.stretchHint": "Görüntüyü bozarak ekranı doldurur",
@@ -621,6 +623,9 @@ export default {
   "exit.confirm": "Uygulamadan çık",
   "exit.stay": "Uygulamayı açık tut",
   "exit.body": "Uygulamalar satırından yeniden açabilirsiniz.",
+  "exit.browserBody": "Tarayıcınız izin verirse geçerli tarayıcı sekmesi kapatılır.",
+  "exit.browserBlocked":
+    "Tarayıcınız bu sekmeyi kapatmadı. Tarayıcının sekme kontrollerini kullanarak kapatın.",
   "lineup.playlistSettings": "Çalma listesi ayarları",
   "lineup.categoryVisibility": "Kategori görünürlüğü",
   "lineup.channelVisibility": "Kanal görünürlüğü",

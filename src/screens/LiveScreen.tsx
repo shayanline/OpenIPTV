@@ -7,8 +7,9 @@ import { applyLineupMutation, useLineup } from "../stores/lineup";
 import { usePersonal } from "../stores/personal";
 import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
 import { useSettings } from "../stores/settings";
-import { onTizen } from "../services/player";
+import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
+import { isTV } from "../services/tvPlatform";
 import { type SeekHold, seekStepFromKey } from "../services/playbackRange";
 import { warmChain } from "../services/logos";
 import { cssMs } from "../services/metrics";
@@ -21,7 +22,7 @@ import {
 } from "../services/lineup";
 import { UNCATEGORISED } from "../services/m3u";
 import { searchChannels, searchNamedItems } from "../services/search";
-import { KEY, useRemote } from "../hooks/useRemote";
+import { KEY, remoteKeyCode, useRemote } from "../hooks/useRemote";
 import { useLongPress } from "../hooks/useLongPress";
 import { useListAcceleration } from "../hooks/useListAcceleration";
 import { pointerOnly } from "../hooks/usePointerAwake";
@@ -369,7 +370,7 @@ export function LiveScreen({
    * Two strings rather than one, and the second is the reason this works on a slow set. `query`
    * is what has been typed and is on screen the instant it is typed, because a field that lags
    * the keyboard is unusable. `applied` is what the results were built from, and it follows
-   * 150ms later.
+   * 150ms later in a browser. TV search waits for the keyboard's Done or Enter action.
    *
    * That is the third time this application uses the same shape and the same number, for the
    * same reason: the rail's cursor moves on the press and its column follows, the tuner waits
@@ -605,13 +606,13 @@ export function LiveScreen({
     if (guideChannelId && !guideChannel) setGuideChannelId("");
   }, [guideChannel, guideChannelId, setGuideChannelId]);
   /*
-   * Type, and let the results catch up.
+   * Desktop results settle after typing, while TV queries wait for explicit submission.
    *
    * Cleared on the way out as well as rescheduled on the way in, so a query abandoned by
    * closing search cannot land on an empty column a moment later.
    */
   useEffect(() => {
-    if (!searching) return;
+    if (!searching || isTV()) return;
     window.clearTimeout(queryTimer.current);
     queryTimer.current = window.setTimeout(() => setApplied(query), QUERY_SETTLE_MS);
     return () => window.clearTimeout(queryTimer.current);
@@ -620,8 +621,9 @@ export function LiveScreen({
   const snapshot = playback.snapshot;
   const seekAvailable =
     !!snapshot.seekRange &&
-    snapshot.position !== null &&
-    (snapshot.phase === "playing" || snapshot.phase === "paused");
+    snapshot.phase !== "idle" &&
+    snapshot.phase !== "ended" &&
+    snapshot.phase !== "failed";
   const current = snapshot.target;
   const busy =
     snapshot.phase === "connecting" ||
@@ -1569,7 +1571,7 @@ export function LiveScreen({
   }, [onDeckOpenChange]);
 
   const seekFinite = useCallback(
-    (seconds: number) => playback.seekBy(seconds),
+    (seconds: number) => playback.seekBy(seconds, true),
     [playback.seekBy],
   );
   const seekFiniteFromKey = useCallback(
@@ -1581,21 +1583,22 @@ export function LiveScreen({
   );
   useEffect(() => {
     const resetSeekRepeat = (event: KeyboardEvent) => {
+      const code = remoteKeyCode(event);
       if (
-        event.keyCode === KEY.UP ||
-        event.keyCode === KEY.DOWN ||
-        event.keyCode === KEY.CH_UP ||
-        event.keyCode === KEY.CH_DOWN ||
-        event.keyCode === KEY.PREV ||
-        event.keyCode === KEY.NEXT
+        code === KEY.UP ||
+        code === KEY.DOWN ||
+        code === KEY.CH_UP ||
+        code === KEY.CH_DOWN ||
+        code === KEY.PREV ||
+        code === KEY.NEXT
       ) {
         playback.commitStep();
       }
       if (
-        event.keyCode === KEY.LEFT ||
-        event.keyCode === KEY.RIGHT ||
-        event.keyCode === KEY.REWIND ||
-        event.keyCode === KEY.FORWARD
+        code === KEY.LEFT ||
+        code === KEY.RIGHT ||
+        code === KEY.REWIND ||
+        code === KEY.FORWARD
       ) {
         seekRepeat.current = { direction: 0, startedAt: 0, steppedAt: 0 };
         playback.settleSeek();
@@ -2826,10 +2829,9 @@ export function LiveScreen({
   return (
     <>
       {/* ---- layer 1, the player -------------------------------------------------- */}
-      {/* Only off the TV. AVPlay drives the set's own video plane and never touches this
-          element, so on Tizen it would be an opaque black box sitting on top of the
-          picture for no reason, and one more layer for the compositor to think about. */}
-      {!onTizen() && <video ref={videoRef} className="video" playsInline muted={false} />}
+      {/* Native TV players draw beneath the page, so a browser video element would
+          cover their picture with an opaque black box. */}
+      {!hasNativePlayer() && <video ref={videoRef} className="video" playsInline muted={false} />}
 
       {configured &&
         (loadFailed ||
@@ -2986,6 +2988,7 @@ export function LiveScreen({
       {current && deckVisible && (
         <PlaybackDeck
           snapshot={snapshot}
+          seekPreview={playback.quickSeek?.targetSeconds}
           metadata={deckMetadata}
           focus={deckFocus}
           canPause={playback.capabilities.canPause}
@@ -3039,6 +3042,8 @@ export function LiveScreen({
                 playback.capabilities.audioTracks.find((track) => track.selected)?.identity ??
                 null
               }
+              selectedTrackId={playback.trackChoices?.audio?.trackId}
+              queuedSelection={playback.queuedTrackChoices?.audio}
               deviceLanguage={navigator.language}
               inputEnabled={inputEnabled && !closingRail}
               onSelect={(engineIndex, identity) => {
@@ -3055,6 +3060,9 @@ export function LiveScreen({
                 playback.capabilities.subtitleTracks.find((track) => track.selected)
                   ?.identity ?? null
               }
+              selectedTrackId={playback.trackChoices?.subtitle?.trackId}
+              automaticSelected={playback.trackChoices?.subtitle?.automatic === true}
+              queuedSelection={playback.queuedTrackChoices?.subtitle}
               deviceLanguage={navigator.language}
               inputEnabled={inputEnabled && !closingRail}
               onSelect={(engineIndex, identity, automatic) => {

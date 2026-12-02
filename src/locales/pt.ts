@@ -263,6 +263,8 @@ export default {
   "settings.fill": "Preencher",
   "settings.fillHint": "Preenche o ecrã, cortando as margens da imagem",
   "settings.fit": "Ajustar",
+  "settings.auto": "Automático",
+  "settings.autoHint": "O modo automático alarga vídeos em direto estreitos sem cortar e preserva as proporções de filmes e séries.",
   "settings.fitHint": "A imagem completa, com barras se não preencher o ecrã",
   "settings.stretch": "Esticar",
   "settings.stretchHint": "Preenche o ecrã distorcendo a imagem",
@@ -641,6 +643,9 @@ export default {
   "exit.confirm": "Sair da aplicação",
   "exit.stay": "Manter a aplicação aberta",
   "exit.body": "Pode abri-lo novamente na linha de aplicações.",
+  "exit.browserBody": "Esta ação fecha o separador atual se o navegador o permitir.",
+  "exit.browserBlocked":
+    "O navegador não fechou este separador. Feche-o através dos controlos de separadores do navegador.",
   "lineup.playlistSettings": "Definições da playlist",
   "lineup.categoryVisibility": "Visibilidade das categorias",
   "lineup.channelVisibility": "Visibilidade dos canais",

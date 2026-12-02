@@ -1,3 +1,6 @@
+export const artworkAssetUrl = (url: string): string =>
+  url.replace(/^(https?:\/\/image\.tmdb\.org\/t\/p\/)[^/]+\//, "$1original/");
+
 export function artworkSourceUrl(url: string, width: number): string {
   if (!Number.isFinite(width) || width <= 0) return url;
   const thumbnail = /^(https?:\/\/image\.tmdb\.org\/t\/p\/)w(\d+)\//.exec(url);

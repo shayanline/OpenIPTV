@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { networkUrl, onAndroid } from "../services/android";
 import { useStartup } from "./startup";
 import type { Channel } from "../types";
 import { groupByCategory, parseM3U, UNCATEGORISED } from "../services/m3u";
@@ -154,6 +155,7 @@ const takeValidatedSource = (source: PlaylistSource) => {
 };
 
 const requestUrl = (url: string) => {
+  if (onAndroid()) return networkUrl(url);
   if (window.location.protocol !== "https:") return url;
   const request = new URL(url);
   if (request.protocol === "http:") request.protocol = "https:";
@@ -173,6 +175,7 @@ const failureDetail = (error: unknown, source: PlaylistSource) => {
     return "Failed to fetch";
   }
   if (
+    !onAndroid() &&
     window.location.protocol === "https:" &&
     new URL(address).protocol === "http:" &&
     !/^HTTP \d+$/.test(detail)
@@ -675,6 +678,7 @@ export const useChannels = create<State>((set, get) => {
             : PLAYLIST_ENTRY_MESSAGE[problem];
         const address = source.kind === "xtream" ? source.server : source.url;
         if (
+          !onAndroid() &&
           problem === "network" &&
           window.location.protocol === "https:" &&
           !(error instanceof Error && /^HTTP \d+$/.test(error.message))

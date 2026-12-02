@@ -249,6 +249,8 @@ export default {
   "settings.fill": "भरें",
   "settings.fillHint": "चित्र के किनारों को काटकर स्क्रीन भरता है",
   "settings.fit": "फ़िट",
+  "settings.auto": "स्वचालित",
+  "settings.autoHint": "स्वचालित मोड संकरे लाइव वीडियो को बिना काटे फैलाता है और फ़िल्मों तथा सीरीज़ का अनुपात बनाए रखता है।",
   "settings.fitHint": "पूरा चित्र दिखाता है, स्क्रीन न भरने पर बार दिखाई देते हैं",
   "settings.stretch": "खींचें",
   "settings.stretchHint": "चित्र को विकृत करके स्क्रीन भरता है",
@@ -603,6 +605,9 @@ export default {
   "exit.confirm": "ऐप से बाहर निकलें",
   "exit.stay": "ऐप खुला रखें",
   "exit.body": "आप इसे Apps row से फिर खोल सकते हैं।",
+  "exit.browserBody": "अगर आपका ब्राउज़र अनुमति देता है, तो यह मौजूदा ब्राउज़र टैब बंद कर देगा।",
+  "exit.browserBlocked":
+    "आपके ब्राउज़र ने यह टैब बंद नहीं किया। इसे ब्राउज़र के टैब नियंत्रणों से बंद करें।",
   "lineup.playlistSettings": "प्लेलिस्ट सेटिंग्स",
   "lineup.categoryVisibility": "श्रेणी दृश्यता",
   "lineup.channelVisibility": "चैनल दृश्यता",

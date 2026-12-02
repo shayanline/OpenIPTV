@@ -1543,6 +1543,22 @@ test("the finite seek deck previews reversals immediately and sends only the set
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
 });
 
+test("holding seek from the hidden finite deck preserves its first step and waits for release", async () => {
+  await startMovie();
+  pressDown(KEY.RIGHT);
+  const slider = screen.getByRole("slider");
+  expect(slider.getAttribute("aria-valuenow")).toBe("10");
+  await settle(600);
+  expect(seekChanges).toEqual([]);
+  pressDown(KEY.RIGHT, true);
+  expect(slider.getAttribute("aria-valuenow")).toBe("20");
+  await settle(2000);
+  expect(seekChanges).toEqual([]);
+  release(KEY.RIGHT);
+  await settle(SEEK_SETTLE_MS);
+  expect(seekChanges).toEqual([20]);
+});
+
 test("Play or Pause at the finite picture opens the deck", async () => {
   await startMovie();
 

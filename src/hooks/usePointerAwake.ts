@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { KEY } from "./useRemote";
+import { KEY, remoteKeyCode } from "./useRemote";
 
 /** How long the pointer's pad waits before withdrawing. */
 const POINTER_IDLE_MS = 5000;
@@ -59,7 +59,7 @@ export function usePointerAwake(): boolean {
       wake(event);
     };
     const activateRemote = (event?: KeyboardEvent) => {
-      if (event && !REMOTE_KEY_CODES.has(event.keyCode)) return;
+      if (event && !REMOTE_KEY_CODES.has(remoteKeyCode(event))) return;
       if (root.dataset.inputMode !== "remote") root.dataset.inputMode = "remote";
     };
     activateRemote();

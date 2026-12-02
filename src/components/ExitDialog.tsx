@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useLocale } from "../hooks/useLocale";
+import { closeTVApp, isTV } from "../services/tvPlatform";
 import { Confirm } from "./Confirm";
 
 /**
@@ -6,18 +8,7 @@ import { Confirm } from "./Confirm";
  * application, and recommends confirming first. Without this the app is a place a viewer
  * can enter and not leave with the button that everywhere else means "leave".
  */
-export function exitApp() {
-  const tizen = (
-    window as unknown as {
-      tizen?: { application?: { getCurrentApplication(): { exit(): void } } };
-    }
-  ).tizen;
-  try {
-    tizen?.application?.getCurrentApplication().exit();
-  } catch {
-    // Off the TV there is nothing to exit, so the dialog simply closes.
-  }
-}
+export const exitApp = closeTVApp;
 
 export function ExitDialog({
   onConfirm,
@@ -28,10 +19,11 @@ export function ExitDialog({
   onCancel: () => void;
 }) {
   const { t } = useLocale();
+  const [blocked, setBlocked] = useState(false);
   return (
     <Confirm
       title={t("exit.question")}
-      body={t("exit.body")}
+      body={t(blocked ? "exit.browserBlocked" : isTV() ? "exit.body" : "exit.browserBody")}
       confirmLabel={t("exit.confirm")}
       cancelLabel={t("exit.stay")}
       destructive
@@ -40,6 +32,7 @@ export function ExitDialog({
       onConfirm={() => {
         onConfirm?.();
         exitApp();
+        if (!isTV() && !window.closed) setBlocked(true);
       }}
       onCancel={onCancel}
     />

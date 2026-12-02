@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../hooks/useLocale";
-import { KEY, keyGrants, supportedKeys } from "../../hooks/useRemote";
+import { KEY, keyGrants, remoteKeyCode, supportedKeys } from "../../hooks/useRemote";
 import { supportsFlexGap } from "../../services/capabilities";
+import { platformName } from "../../services/tvPlatform";
+import { onAndroid } from "../../services/android";
 import * as disk from "../../services/disk";
 import { repairState } from "../../services/repair";
 import type { MessageKey } from "../../services/locale";
@@ -141,7 +143,7 @@ export function Diagnostics({
       { label: "diagnostics.app", value: APP_VERSION },
       {
         label: "diagnostics.platform",
-        value: tizen ? t("diagnostics.tizen", { version: tizen }) : t("diagnostics.notSamsung"),
+        value: tizen ? t("diagnostics.tizen", { version: tizen }) : platformName(),
       },
       {
         label: "diagnostics.engine",
@@ -170,7 +172,7 @@ export function Diagnostics({
         label: "diagnostics.keysGranted",
         value: granted.length
           ? `${granted.filter((g) => g.granted).length} of ${granted.length}`
-          : t("diagnostics.noneNotTv"),
+          : t(onAndroid() ? "diagnostics.notReported" : "diagnostics.noneNotTv"),
       },
       ...(granted.some((g) => !g.granted)
         ? [
@@ -218,11 +220,8 @@ export function Diagnostics({
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (
-        event.keyCode === KEY.BACK ||
-        event.keyCode === KEY.ESC ||
-        event.keyCode === KEY.ENTER
-      ) {
+      const code = remoteKeyCode(event);
+      if (code === KEY.BACK || code === KEY.ESC || code === KEY.ENTER) {
         closeTester();
         return;
       }
