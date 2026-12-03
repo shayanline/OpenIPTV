@@ -1,18 +1,19 @@
-# <img src="public/icon.svg" alt="OpenIPTV icon" width="48" align="absmiddle"> OpenIPTV
+# <img src="public/icon.svg" alt="OpenIPTV icon" width="48" align="absmiddle"> OpenIPTV: IPTV for Android TV and Samsung Tizen TVs
 
 [![CI](https://github.com/shayanline/OpenIPTV/actions/workflows/ci.yml/badge.svg)](https://github.com/shayanline/OpenIPTV/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/shayanline/OpenIPTV?label=release)](https://github.com/shayanline/OpenIPTV/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/shayanline/OpenIPTV/total)](https://github.com/shayanline/OpenIPTV/releases)
 [![Licence](https://img.shields.io/github/license/shayanline/OpenIPTV)](LICENSE)
 [![Tizen](https://img.shields.io/badge/Tizen-5.5%2B-00a4ef)](https://developer.samsung.com/smarttv/develop/specifications/tv-model-groups.html)
+[![Android TV](https://img.shields.io/badge/Android_TV-6.0%2B-3ddc84)](docs/android.md)
 
-OpenIPTV is an open source IPTV player for Samsung Tizen TVs, with an experimental Android TV app. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream account to browse the live TV, movies and series your provider offers.
+OpenIPTV is a free, open source IPTV player for Android TV and Samsung Smart TVs running Tizen. Add an [extended M3U playlist](#add-playlists) to watch live channels, or connect an Xtream Codes account to browse the live TV, movies and series your provider offers.
 
 Use your TV remote to browse, search and organise channels. On Samsung and Android TVs, you can also [pair a phone or tablet](#remote-access) on the same local network to manage playlists and control playback.
 
 Your playlists, preferences and favourites stay on your device. No OpenIPTV account is required, and the app has no advertising, analytics or project operated service.
 
-To try Android TV, follow [Android TV setup](#try-android-tv). For LG webOS, Titan OS, VIDAA, VIZIO or Amazon Vega, see [Other TV platforms](#other-tv-platforms) for experimental installation routes and their current limits.
+Start with [Android TV installation](#install-on-android-tv) or [Samsung TV installation](#install-on-a-samsung-tv). The [other TV platforms](#other-tv-platforms), including LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega, have experimental downloads with separate installation requirements.
 
 > [!TIP]
 > [Try OpenIPTV in your browser](https://shayanline.github.io/OpenIPTV) using the arrow keys and Enter as the directional pad and OK button. To try a sample, copy the address of the [demo playlist](https://shayanline.github.io/OpenIPTV/demo/nasa.m3u) into the playlist field. Some providers work only in the TV app because of [browser limitations](#browser-limitations).
@@ -44,7 +45,7 @@ To try Android TV, follow [Android TV setup](#try-android-tv). For LG webOS, Tit
 
 ### Remote access on a phone
 
-The phone interface currently requires the Samsung TV build.
+The phone interface is available on Samsung and Android TV. These screenshots show the Samsung version.
 
 <details>
 <summary>Phone management and Smart Remote screenshots</summary>
@@ -93,9 +94,13 @@ Apps2Samsung signs the package for your TV because retail TVs require a signatur
 
 You can also install through the Apps2Samsung Android app. When installing from a phone, enter the phone's IP address in Developer mode instead of the computer's.
 
-## Try Android TV
+<a id="try-android-tv"></a>
 
-The Android TV app shares the interface and playlists with the Samsung app, while Android Media3 plays the video. It is available for emulator evaluation. Physical Android TV compatibility and Play Store distribution remain unvalidated.
+## Install on Android TV
+
+Download the [Android TV APK](https://github.com/shayanline/OpenIPTV/releases/latest/download/OpenIPTV-android-unsigned.apk) from the latest release, then follow the [signing and installation guide](docs/android.md#release-apks-and-signing). The release APK is unsigned and needs a local signature before installation. OpenIPTV is not distributed through Google Play.
+
+The Android TV app supports Android 6.0 and newer. It shares the interface and playlists with the Samsung app, while Android Media3 plays the video. Physical Android TV compatibility still needs device acceptance testing.
 
 Android 8 and newer can use software audio decoding when the device cannot decode a supported format such as Dolby Digital Plus. Older Android versions rely on their native audio decoders.
 
@@ -112,16 +117,17 @@ Releases that include this port also offer `OpenIPTV-android-unsigned.apk` with 
 
 ## Other TV platforms
 
-These targets share the application source, but they remain experimental. They require real TV validation, and their official store distribution has not been completed.
+Every platform in this section is experimental. These targets share the application source, but they still require real TV validation and official store approval.
+
+New releases include `-experimental` in these filenames. Release `2.1.0` retains its original filenames and checksums, with experimental display labels in the GitHub download list.
 
 | Your platform | Release artifact | Installation route and current limit |
 |:--|:--|:--|
-| Android TV | `OpenIPTV-android-unsigned.apk` | Follow the [Android guide](docs/android.md) to sign the release APK or build a debug APK for the TV emulator. Physical device acceptance remains pending. |
-| LG webOS | `OpenIPTV-webos.ipk` | Use [LG Developer Mode](docs/tv-platforms.md#install-on-lg-webos), which requires an active development session. |
-| Titan OS | `OpenIPTV-titan.zip` | Host the extracted app and launch it through [Titan DevView](docs/tv-platforms.md#try-titan-os), which requires portal access and a paired TV. |
-| VIDAA | `OpenIPTV-vidaa-candidate.zip` | Complete the [VIDAA partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
-| VIZIO | `OpenIPTV-vizio-candidate.zip` | Complete the [VIZIO partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
-| Amazon Vega | `OpenIPTV-vega-kit.zip` | Use the [SDK integration kit](docs/tv-platforms.md#amazon-vega-integration-kit) to build a VPKG. The ZIP itself cannot be installed on Fire TV. |
+| LG webOS (experimental) | `OpenIPTV-webos-experimental.ipk` | Use [LG Developer Mode](docs/tv-platforms.md#install-on-lg-webos), which requires an active development session. |
+| Titan OS (experimental) | `OpenIPTV-titan-experimental.zip` | Host the extracted app and launch it through [Titan DevView](docs/tv-platforms.md#try-titan-os), which requires portal access and a paired TV. |
+| VIDAA (experimental) | `OpenIPTV-vidaa-experimental.zip` | Complete the [VIDAA partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
+| VIZIO (experimental) | `OpenIPTV-vizio-experimental.zip` | Complete the [VIZIO partner integration](docs/tv-platforms.md#vidaa-and-vizio-candidates) before claiming device compatibility. |
+| Amazon Vega (experimental) | `OpenIPTV-vega-experimental-kit.zip` | Use the [SDK integration kit](docs/tv-platforms.md#amazon-vega-integration-kit) to build a VPKG. The ZIP itself cannot be installed on Fire TV. |
 
 Check the [release assets](https://github.com/shayanline/OpenIPTV/releases) for your platform's download. Earlier releases may contain only Samsung's `OpenIPTV.wgt`, which cannot be installed on other platforms.
 
@@ -142,7 +148,7 @@ For Xtream sources, choose Live, Movies or Series from the navigation. You can s
 
 ## Remote access
 
-Remote access is available on Samsung Tizen and the experimental Android TV app. Other TV targets do not currently offer direct pairing. See the [direct pairing support matrix](docs/tv-platforms.md#direct-pairing-and-the-management-dashboard) for platform restrictions.
+Remote access is available on Samsung Tizen and Android TV. Other TV targets do not currently offer direct pairing. See the [direct pairing support matrix](docs/tv-platforms.md#direct-pairing-and-the-management-dashboard) for platform restrictions.
 
 Open Remote access from the first run screen or from Settings. Keep OpenIPTV running and connect your phone or tablet to the same trusted local network, then scan the QR code or enter the displayed address and pairing code.
 

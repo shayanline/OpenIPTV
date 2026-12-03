@@ -1,17 +1,19 @@
-# TV platform candidates
+# TV installation and experimental platform downloads
 
-OpenIPTV keeps its React interface and application logic in one codebase. The new TV targets are experimental candidates until the release checklist in this guide has evidence from real televisions. A downloadable artifact does not establish that a TV model is supported.
+OpenIPTV keeps its React interface and application logic in one codebase. Samsung Tizen and Android TV are the main app downloads. LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega remain experimental until the release checklist in this guide has evidence from real televisions. A downloadable artifact does not establish that a TV model is supported.
 
 | Platform | Release artifact | How to try it | Remaining distribution gate |
 |:--|:--|:--|:--|
 | Android TV | `OpenIPTV-android-unsigned.apk`. | Sign the release APK or build and install a debug APK using the [Android TV guide](android.md). | Validate on physical Android TVs and establish release signing before store distribution. |
-| LG webOS | `OpenIPTV-webos.ipk` and `OpenIPTV-webos.zip`. | Install the IPK through Developer Mode using the steps below. | Validate on real LG TVs, then submit through LG Seller Lounge. |
-| Titan OS | `OpenIPTV-titan.zip`. | Host the extracted files and register the entry URL in Titan DevView. | Obtain portal access, validate on a paired TV and pass Titan QA. |
-| VIDAA | `OpenIPTV-vidaa-candidate.zip`. | Use the hosted candidate through the partner testing process. | Obtain partner documentation, implement any required device integration and pass certification. |
-| VIZIO | `OpenIPTV-vizio-candidate.zip`. | Use the hosted candidate on a device authorised by VIZIO. | Obtain partner documentation, implement any required device integration and pass certification. |
-| Amazon Vega | `OpenIPTV-vega-kit.zip`. | Integrate the shared web bundle and wrapper into an official Vega WebView template. | Build a VPKG with the Vega SDK, validate on hardware and complete Amazon submission. |
+| LG webOS (experimental) | `OpenIPTV-webos-experimental.ipk` and `OpenIPTV-webos-experimental.zip`. | Install the IPK through Developer Mode using the steps below. | Validate on real LG TVs, then submit through LG Seller Lounge. |
+| Titan OS (experimental) | `OpenIPTV-titan-experimental.zip`. | Host the extracted files and register the entry URL in Titan DevView. | Obtain portal access, validate on a paired TV and pass Titan QA. |
+| VIDAA (experimental) | `OpenIPTV-vidaa-experimental.zip`. | Use the hosted candidate through the partner testing process. | Obtain partner documentation, implement any required device integration and pass certification. |
+| VIZIO (experimental) | `OpenIPTV-vizio-experimental.zip`. | Use the hosted candidate on a device authorised by VIZIO. | Obtain partner documentation, implement any required device integration and pass certification. |
+| Amazon Vega (experimental) | `OpenIPTV-vega-experimental-kit.zip`. | Integrate the shared web bundle and wrapper into an official Vega WebView template. | Build a VPKG with the Vega SDK, validate on hardware and complete Amazon submission. |
 
-Each web candidate includes `platform-release.json`, which identifies its target and version. It records hardware validation and store publication as false. The release index, `OpenIPTV-ports.json`, lists those web artifacts and their checksums. The native Android APK has a separate `OpenIPTV-android.json` containing its version, version code, checksum and unsigned status. GitHub release assets are independent of official TV stores.
+Each web candidate includes `platform-release.json`, which identifies its target and version. It marks the package as experimental and records hardware validation and store publication as false. The release index, `OpenIPTV-ports.json`, also marks the artifacts as experimental and lists their checksums. The native Android APK has a separate `OpenIPTV-android.json` containing its version, version code, checksum and unsigned status. GitHub release assets are independent of official TV stores.
+
+Release `2.1.0` retains its original filenames and checksums. Its experimental display labels identify the other TV packages in GitHub without changing their download URLs. The filenames below apply to newer packages. For a `2.1.0` download, use its original filename with the installation and checksum commands.
 
 ## Choose the right download
 
@@ -21,7 +23,7 @@ The LG IPK is the only new artifact that this workflow prepares for direct insta
 
 The Android release APK is unsigned and cannot be installed until it is signed. For emulator evaluation, `npm run android:run` builds a debug APK with a local debug signature and installs it. The [Android signing and update instructions](android.md#release-apks-and-signing) explain why these installations have different update identities.
 
-A manual Actions run provides an `OpenIPTV-TV-ports` artifact instead of publishing a release. Download and extract that outer artifact archive before selecting the platform file inside it. Check the platform file against its accompanying `.sha256` file. Do not compare the checksum of the outer Actions archive with the checksum of an IPK inside it.
+A manual Actions run provides an `OpenIPTV-TV-ports-experimental` artifact instead of publishing a release. Download and extract that outer artifact archive before selecting the platform file inside it. Check the platform file against its accompanying `.sha256` file. Do not compare the checksum of the outer Actions archive with the checksum of an IPK inside it.
 
 The native Android files are in a separate `OpenIPTV-Android` Actions artifact. They are not part of `OpenIPTV-TV-ports` or its web archive smoke checks.
 
@@ -29,7 +31,7 @@ The native Android files are in a separate `OpenIPTV-Android` Actions artifact. 
 
 The initial candidate targets webOS TV 6.0 and later. Earlier versions are outside this port's intended scope. This is an engineering starting point that still requires device validation.
 
-1. Download `OpenIPTV-webos.ipk` and its `.sha256` file from the same [GitHub release](https://github.com/shayanline/OpenIPTV/releases). Check the checksum with `shasum -a 256 -c OpenIPTV-webos.ipk.sha256` in the download directory.
+1. Download `OpenIPTV-webos-experimental.ipk` and its `.sha256` file from the same [GitHub release](https://github.com/shayanline/OpenIPTV/releases). Check the checksum with `shasum -a 256 -c OpenIPTV-webos-experimental.ipk.sha256` in the download directory.
 2. Follow LG's [Developer Mode setup](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app). Install the Developer Mode app on the TV, sign in locally, enable Developer Mode and restart the TV when instructed.
 3. Install the [official webOS CLI](https://www.npmjs.com/package/@webos-tools/cli) on your computer, then register the TV on the same private network.
 
@@ -43,14 +45,14 @@ Choose a device name such as `living-room`. Use the TV address, port `9922` and 
 
 ```sh
 ares-novacom --device living-room --getkey
-ares-install --device living-room /path/to/OpenIPTV-webos.ipk
+ares-install --device living-room /path/to/OpenIPTV-webos-experimental.ipk
 ares-launch --device living-room io.github.shayanline.openiptv
 ```
 
 From a source checkout, the following helper installs and launches the same package.
 
 ```sh
-npm run deploy:webos -- --device=living-room --package=/path/to/OpenIPTV-webos.ipk
+npm run deploy:webos -- --device=living-room --package=/path/to/OpenIPTV-webos-experimental.ipk
 ```
 
 Developer Mode is a development installation route. Its session expires unless extended through LG's supported process, and development apps can be removed when it expires. It is unsuitable as the permanent installation route for ordinary viewers. The eventual consumer route is the LG app store, subject to approval.
@@ -70,7 +72,7 @@ The ZIP contains the packaged web app sources and generated icons. It is useful 
 ## Try Titan OS
 
 1. Obtain a [Titan Partner Portal account](https://www.titanos.tv/partner-portal) and request DevView access.
-2. Extract `OpenIPTV-titan.zip` onto a static HTTPS host that you control. Preserve all relative paths and serve `.js` files as JavaScript, `.css` files as CSS and `.wasm` files as WebAssembly if you add any later.
+2. Extract `OpenIPTV-titan-experimental.zip` onto a static HTTPS host that you control. Preserve all relative paths and serve `.js` files as JavaScript, `.css` files as CSS and `.wasm` files as WebAssembly if you add any later.
 3. Use a dedicated origin for this application. Add its complete `index.html` URL in the portal's DevView sandbox, pair the TV and launch the app through DevView. Follow the [official device testing guide](https://docs.titanos.tv/devviewinstall).
 4. Run the device acceptance checklist below before submitting the URL for [Titan QA](https://docs.titanos.tv/publishing).
 

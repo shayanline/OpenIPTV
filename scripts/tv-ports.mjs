@@ -7,8 +7,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -40,7 +40,9 @@ function prepareTVPage(html, target, version) {
       throw new Error("The browser build is missing or stale. Run npm run build first.");
     }
     if (document.querySelector('meta[name="openiptv-platform"]')) {
-      throw new Error("Use the shared browser build as the source, not another platform package.");
+      throw new Error(
+        "Use the shared browser build as the source, not another platform package.",
+      );
     }
     // Remove actual nodes so malformed markup cannot become a new tag after replacement.
     for (const script of document.querySelectorAll("script[src]")) {
@@ -61,7 +63,8 @@ function prepareTVPage(html, target, version) {
 
 export function stageTVApp({ source, destination, target, version, root = ROOT }) {
   if (!isTVTarget(target)) throw new Error(`Unknown TV target: ${target}`);
-  if (existsSync(destination)) throw new Error(`Staging directory already exists: ${destination}`);
+  if (existsSync(destination))
+    throw new Error(`Staging directory already exists: ${destination}`);
   const html = prepareTVPage(readFileSync(join(source, "index.html"), "utf8"), target, version);
   mkdirSync(destination, { recursive: true });
   for (const entry of readdirSync(source)) {
@@ -87,6 +90,7 @@ export function stageTVApp({ source, destination, target, version, root = ROOT }
         delivery: profile.delivery,
         integration: profile.integration,
         status: "candidate",
+        experimental: true,
         hardwareVerified: false,
         storePublished: false,
       },
@@ -141,7 +145,8 @@ async function webOSIcons(destination, root) {
         expression: "document.documentElement.tagName",
         returnByValue: true,
       });
-      if (result.value !== "svg") throw new Error("The launcher icon source is not a valid SVG.");
+      if (result.value !== "svg")
+        throw new Error("The launcher icon source is not a valid SVG.");
       for (const size of [80, 130, 400]) {
         await cdp.send("Emulation.setDeviceMetricsOverride", {
           width: size,
@@ -175,15 +180,10 @@ export async function packagePorts({
       const app = join(temporary, target);
       stageTVApp({ source, destination: app, target, version, root });
       if (target === "webos") await webOSIcons(app, root);
-      const suffix =
-        TV_TARGETS[target].integration === "partner-required"
-          ? "-candidate"
-          : target === "vega"
-            ? "-kit"
-            : "";
-      const name = `OpenIPTV-${target}${suffix}.zip`;
+      const suffix = target === "vega" ? "-kit" : "";
+      const name = `OpenIPTV-${target}-experimental${suffix}.zip`;
       run("zip", ["-qr", join(temporary, name), "."], { cwd: app });
-      artifacts.push({ target, name, installable: false });
+      artifacts.push({ target, name, installable: false, experimental: true });
 
       if (target === "webos" && ipk) {
         const packages = join(temporary, "ipk");
@@ -191,9 +191,11 @@ export async function packagePorts({
         // Vite already owns minification and hashed module imports.
         run("ares-package", [app, "--no-minify", "--outdir", packages]);
         const files = readdirSync(packages).filter((file) => file.endsWith(".ipk"));
-        if (files.length !== 1) throw new Error("LG packaging did not produce exactly one IPK.");
-        copyFileSync(join(packages, files[0]), join(temporary, "OpenIPTV-webos.ipk"));
-        artifacts.push({ target, name: "OpenIPTV-webos.ipk", installable: true });
+        if (files.length !== 1)
+          throw new Error("LG packaging did not produce exactly one IPK.");
+        const ipkName = "OpenIPTV-webos-experimental.ipk";
+        copyFileSync(join(packages, files[0]), join(temporary, ipkName));
+        artifacts.push({ target, name: ipkName, installable: true, experimental: true });
       }
     }
 
@@ -209,7 +211,11 @@ export async function packagePorts({
     const manifest = "OpenIPTV-ports.json";
     writeFileSync(
       join(temporary, manifest),
-      `${JSON.stringify({ format: 1, version, status: "candidate", artifacts: entries }, null, 2)}\n`,
+      `${JSON.stringify(
+        { format: 1, version, status: "candidate", experimental: true, artifacts: entries },
+        null,
+        2,
+      )}\n`,
     );
     for (const name of [
       ...artifacts.flatMap(({ name }) => [name, `${name}.sha256`]),
@@ -217,7 +223,9 @@ export async function packagePorts({
     ]) {
       renameSync(join(temporary, name), join(output, name));
     }
-    console.log(`Prepared ${targets.length} TV candidates in ${output}. Hardware approval is pending.`);
+    console.log(
+      `Prepared ${targets.length} experimental TV candidates in ${output}. Hardware approval is pending.`,
+    );
     return entries;
   } finally {
     rmSync(temporary, { recursive: true, force: true });
