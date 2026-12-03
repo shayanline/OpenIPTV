@@ -1,8 +1,8 @@
-# Android TV emulator
+# Android TV installation and emulator setup
 
-The experimental Android TV package runs the shared React interface and playlist logic inside a local WebView. Android Media3 plays the video beneath the interface. The APK includes the web assets, so it does not need a Vite server or a hosted website to open. It uses the same playback controller and recovery policy as the other platforms.
+The Android TV package runs the shared React interface and playlist logic inside a local WebView. Android Media3 plays the video beneath the interface. The APK includes the web assets, so it does not need a Vite server or a hosted website to open. It uses the same playback controller and recovery policy as the other platforms.
 
-This port is for emulator evaluation. It does not add a separate React application, a hosted service or a Play Store release.
+For a release APK, start with [release APKs and signing](#release-apks-and-signing). The emulator setup below provides an installable debug build for evaluation. Physical TV compatibility still needs device acceptance testing, and the app is not distributed through Google Play.
 
 ## Prepare Android Studio
 

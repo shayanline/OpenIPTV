@@ -1,6 +1,6 @@
 # Working on OpenIPTV
 
-An IPTV player for Samsung Tizen TVs, and the same build runs in a desktop browser or the experimental Android TV host. Additional TV targets share that application source and remain candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
+An IPTV player for Samsung Tizen TVs and Android TV, with the same shared build available in a desktop browser. Additional TV targets share that application source and remain experimental candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
 
 React 19, TypeScript, zustand, Vite, Biome, Vitest. hls.js is loaded only when the HTML video path needs it. Samsung AVPlay, Android Media3 and native HLS on other TVs avoid it. A runtime dependency is a deliberate decision because a television compiles and runs it whenever the app needs it.
 
