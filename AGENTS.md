@@ -120,7 +120,8 @@ scripts/
   wasm-check.mjs           the committed WebAssembly still holds together, without the toolchain
   present.mjs              the invented playlist, and the server, that both picture scripts share
   store-assets.mjs         the six pictures Samsung's store form asks for, from the real build
-  screenshots.mjs          the six pictures in the README, from the real build
+  screenshots.mjs          capture the README images from the real build
+  screenshots-fixture.mjs  fictional catalogue and original artwork for README captures
   stamp-version.mjs        write package.json's version into config.xml at package time
   tv/                      compatibility checks, desktop diagnostics and real TV tools
   tv/platforms.json        Samsung's engine matrix, the only copy of it

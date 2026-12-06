@@ -1,8 +1,10 @@
 # Android TV installation and emulator setup
 
-The Android TV package runs the shared React interface and playlist logic inside a local WebView. Android Media3 plays the video beneath the interface. The APK includes the web assets, so it does not need a Vite server or a hosted website to open. It uses the same playback controller and recovery policy as the other platforms.
+OpenIPTV for Android TV shares the Samsung app's interface, playlists and viewing features. It targets Android 6.0 and newer. Physical TV compatibility still needs device acceptance testing, and the app is not distributed through Google Play.
 
-For a release APK, start with [release APKs and signing](#release-apks-and-signing). The emulator setup below provides an installable debug build for evaluation. Physical TV compatibility still needs device acceptance testing, and the app is not distributed through Google Play.
+The [release APK](https://github.com/shayanline/OpenIPTV/releases/latest/download/OpenIPTV-android-unsigned.apk) is unsigned, so Android cannot install the downloaded file directly. Follow [release APKs and signing](#release-apks-and-signing) if you already have a signing identity. To build a debug APK for evaluation, start with [Android Studio setup](#prepare-android-studio).
+
+After installation, this guide covers [adding a playlist](#add-a-playlist), [controls](#controls), [phone pairing](#pair-a-browser-with-the-android-app) and [updates](#updates-and-rollback). The later implementation and verification sections are for contributors.
 
 ## Prepare Android Studio
 
@@ -11,7 +13,7 @@ For a release APK, start with [release APKs and signing](#release-apks-and-signi
 3. Open Device Manager and create an Android TV or Google TV virtual device. A 1080p Google TV image on API 36 is a suitable starting point. Choose `arm64-v8a` on Apple Silicon or `x86_64` on an Intel host.
 4. Start the virtual device and wait for its home screen. Update Android System WebView through the emulator's Play Store if the application asks for it.
 
-The build needs Node at the version specified by `.nvmrc` or newer and JDK 17 through 25. The npm commands use Android Studio's bundled JDK when it is in the standard installation location and `JAVA_HOME` is unset. An explicitly configured `JAVA_HOME` takes precedence. The pinned Gradle distribution supports the JDK 25 included with current Android Studio installations. The Gradle wrapper downloads that distribution and checks its published checksum on first use.
+Use the Node.js version pinned in [`.nvmrc`](../.nvmrc). The build accepts JDK 17 through 25. The npm commands use Android Studio's bundled JDK when it is in the standard installation location and `JAVA_HOME` is unset. An explicitly configured `JAVA_HOME` takes precedence. The pinned Gradle distribution supports the JDK 25 included with current Android Studio installations. The Gradle wrapper downloads that distribution and checks its published checksum on first use.
 
 SDK Manager may ask you to accept Android SDK licences. Complete that step yourself before building.
 

@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 /**
- * The ten pictures in the README, taken from the running application at 1920 by 1080.
+ * The fifteen README images, captured from the running application.
  *
- * A README that describes an interface in prose asks the reader to imagine it. These ten let
- * somebody decide quickly whether this is the application they want. They cover first run, browsing,
- * search, favourites, Settings, category management and Playback information in the order a viewer
- * meets them.
+ * A README that describes an interface in prose asks the reader to imagine it. These captures let
+ * somebody decide quickly whether this is the application they want. They cover Live TV, Movies,
+ * Series, Continue watching, setup, settings and the phone dashboard.
  *
  * They are captured rather than drawn, from the built application walking its real screens, so they
  * cannot quietly stop matching the way a hand made mockup does. Rerun after any interface change:
@@ -18,8 +17,8 @@
  *
  * One honest limitation, the same one docs/publishing.md records for the store. On a television the
  * video is on a hardware plane underneath the page, and here in a headless browser there is no
- * stream at all, so there is no picture to photograph behind the interface. Every shot is the
- * interface, which is the part that is worth showing anyway.
+ * stream at all, so there is no picture to photograph behind the interface. The README discloses
+ * this and identifies the fictional content and example playback reports.
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +27,7 @@ import { spawn } from "node:child_process";
 import { connect, findChrome } from "./tv/cdp.mjs";
 import { driver } from "./tv/harness.mjs";
 import { SEED, host } from "./present.mjs";
+import { screenshotResponse, screenshotSeed } from "./screenshots-fixture.mjs";
 
 const OUT = "docs/screenshots";
 const PORT = 4600; // not store-assets' 4599, so both can run at once
@@ -145,12 +145,36 @@ await cdp.send("Emulation.setDeviceMetricsOverride", {
 });
 
 const app = driver(cdp, PORT);
+const renderedArtwork = new Map();
+
+// Rasterize original SVG art so the app receives ordinary provider image bitmaps.
+function renderArtwork(svg) {
+  if (!renderedArtwork.has(svg)) {
+    const source = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+    renderedArtwork.set(
+      svg,
+      app.evaluate(`new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        canvas.getContext("2d").drawImage(image, 0, 0);
+        resolve(canvas.toDataURL("image/png").split(",")[1]);
+      };
+      image.onerror = () => reject(new Error("The original demo artwork could not render."));
+      image.src = ${JSON.stringify(source)};
+    })`),
+    );
+  }
+  return renderedArtwork.get(svg);
+}
 
 /**
  * Capture the screen, having first checked it is the screen that was asked for.
  *
  * The check is the point. A walk that misses a key press carries on and photographs whatever was
- * still open, and ten plausible pictures of the wrong screens are worse than a failure, because
+ * still open, and plausible pictures of the wrong screens are worse than a failure, because
  * nobody looks twice at a README image. `expect` is text, or a list of texts, that must be on
  * screen.
  */
@@ -205,7 +229,20 @@ const clickControl = async (selector) => {
   await app.frame();
 };
 
-console.log(`\nTen screenshots, from the built application on port ${PORT}:`);
+const selectCategory = async (name) => {
+  const found = await app.evaluate(`(() => {
+    const button = [...document.querySelectorAll(".vod-category")]
+      .find((item) => item.querySelector(".vod-category-name")?.textContent.trim() === ${JSON.stringify(name)});
+    if (!button) return false;
+    button.focus();
+    button.click();
+    return true;
+  })()`);
+  if (!found) throw new Error(`No VOD category named "${name}".`);
+  await app.frame();
+};
+
+console.log(`\nFifteen screenshots, from the built application on port ${PORT}:`);
 
 /*
  * Everything below runs inside a try, and the reason is a failure that wasted a run rather than
@@ -298,10 +335,10 @@ try {
   if (!(await app.clickText("Playback"))) {
     throw new Error("No Playback section in Settings, so the section it moved to is unknown.");
   }
-  await shoot("06-settings", "Compatibility mode");
+  await shoot("06-settings", ["Compatibility mode", "Auto", "Fit", "Fill", "Stretch"]);
 
   // 7. Category management, where every playlist owns its own visibility and search controls.
-  if (!(await app.clickText("Playlists"))) {
+  if (!(await app.clickText("Content & playlists"))) {
     throw new Error(
       "No Playlists section in Settings, so category management cannot be shown.",
     );
@@ -309,13 +346,15 @@ try {
   await sleep(400);
   await app.press("ArrowRight", 39);
   await app.waitFor("!document.querySelector('.sheet-rail.focused')");
+  await clickControl('[data-settings-focus="manage-playlists"]');
   await clickControl('[data-settings-focus="playlist-open-pl-1"]');
   await app.waitFor("!!document.querySelector('.lineup-manager')");
-  await clickControl('[data-settings-focus="lineup-preference-visibility"]');
-  await app.waitFor(
-    '!!document.querySelector(\'.lineup-manager[data-lineup-mode="visibility"][data-lineup-scope="categories"]\')',
-  );
-  await shoot("07-category-management", ["Manage category visibility", "News", "Sport"]);
+  await shoot("07-category-management", [
+    "Content management (Live)",
+    "Categories",
+    "News",
+    "Sport",
+  ]);
   await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: settingsShim });
 
   // 8. Playback information, enabled before the reload so it appears as soon as a channel is chosen.
@@ -354,7 +393,7 @@ try {
       fontSizeId: "m",
       showNumbers: true,
       showLogos: true,
-      aspectId: "fill",
+      aspectId: "auto",
       showClock: true,
       resumeLast: true,
       sortAlphabetically: false,
@@ -383,12 +422,22 @@ try {
     about: { version: VERSION, repository: "https://github.com/shayanline/OpenIPTV" },
     operation: { loading: false, error: "", errorKey: "", errorDetail: "" },
   };
-  cdp.on("Fetch.requestPaused", ({ requestId }) => {
-    void cdp.send("Fetch.fulfillRequest", {
+  cdp.on("Fetch.requestPaused", async ({ requestId, request }) => {
+    const fixture = screenshotResponse(request.url);
+    const artwork = fixture?.type === "image/svg+xml";
+    const body = artwork
+      ? await renderArtwork(fixture.body)
+      : Buffer.from(fixture ? fixture.body : JSON.stringify(remoteState)).toString("base64");
+    await cdp.send("Fetch.fulfillRequest", {
       requestId,
       responseCode: 200,
-      responseHeaders: [{ name: "Content-Type", value: "application/json" }],
-      body: Buffer.from(JSON.stringify(remoteState)).toString("base64"),
+      responseHeaders: [
+        {
+          name: "Content-Type",
+          value: artwork ? "image/png" : (fixture?.type ?? "application/json"),
+        },
+      ],
+      body,
     });
   });
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/v1/state" }] });
@@ -405,46 +454,58 @@ try {
   );
   await cdp.send("Page.reload");
   await sleep(1200);
+  await app.evaluate('location.hash = "#playlists/list"');
   await app.waitFor("!!document.querySelector('.manage-page[data-page=\"playlists\"]')");
-  await shoot("09-remote-access", ["Playlists", "Family channels"], 430, 900);
+  await shoot("09-remote-access", ["Saved playlists", "Family channels"], 430, 900);
   await clickControl('[data-action="open-remote"]');
-  await sleep(400);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 820,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: true,
-  });
-  const remoteCatalogueReady = await app.evaluate(`(() => {
-  const sheet = document.querySelector(".remote-sheet");
-  const carousel = document.querySelector(".remote-carousel");
-  const track = document.querySelector(".remote-track");
-  const pages = [...document.querySelectorAll(".remote-page")];
-  const indicators = document.querySelector(".remote-pages");
-  if (!sheet || !carousel || !track || pages.length !== 2 || !indicators) return false;
-  sheet.style.width = "798px";
-  carousel.style.width = "694px";
-  carousel.style.overflow = "visible";
-  track.style.width = "694px";
-  track.style.display = "grid";
-  track.style.gridTemplateColumns = "340px 340px";
-  track.style.transform = "none";
-  for (const page of pages) {
-    page.style.width = "340px";
-    page.style.minWidth = "340px";
-    page.style.flex = "none";
-  }
-  indicators.hidden = true;
-  return pages.every((page) => {
-    const bounds = page.getBoundingClientRect();
-    return bounds.width === 340 && bounds.left >= 0 && bounds.right <= innerWidth;
-  });
-})()`);
-  if (!remoteCatalogueReady)
-    throw new Error("Both Smart Remote pages did not fit the catalogue.");
-  await shoot("10-smart-remote", "Smart Remote", 820, 900);
+  await app.waitFor("!document.querySelector('[data-remote-overlay]').hidden");
+  await shoot("10-smart-remote", "Smart Remote", 430, 900);
 
-  console.log(`\nAll ten are in ${OUT}/, and the README shows them.\n`);
+  // Capture the real VOD surfaces with a separate local catalogue, leaving shared test data intact.
+  await cdp.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*/readme/player_api.php*" }, { urlPattern: "*/readme/art/*" }],
+  });
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: WIDTH,
+    height: HEIGHT,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await cdp.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await app.waitFor("!!document.querySelector('.app-navigation')");
+  await app.evaluate(screenshotSeed(PORT));
+  await cdp.send("Page.reload");
+  await app.waitFor("!!document.querySelector('[aria-label=\"Movies\"]')");
+  await keyed("Movies");
+  await app.waitFor("!!document.querySelector('.vod-category')");
+  await selectCategory("Adventure");
+  await app.waitFor("document.querySelectorAll('.poster-art > canvas').length >= 12");
+  await shoot("11-movies", ["Tideglass", "The Quiet Meridian", "Adventure"]);
+
+  await clickControl(".poster-card");
+  await app.waitFor("!!document.querySelector('.vod-details.loaded')");
+  await shoot("12-movie-details", ["Tideglass", "Resume", "cartographer"]);
+  await app.press("Escape", 27);
+
+  await keyed("Series");
+  await app.waitFor("document.querySelectorAll('.poster-art > canvas').length >= 12");
+  await shoot("13-series", ["Series", "The Glass Harbour"]);
+  await clickControl(".poster-card");
+  await app.waitFor("!!document.querySelector('.series-details.loaded')");
+  if (!(await app.clickText("Episodes"))) throw new Error("No Episodes action in Series.");
+  await app.waitFor("document.querySelectorAll('.episode-row').length >= 4");
+  await shoot("14-series-episodes", ["The Glass Harbour", "New Coordinates", "Season 1"]);
+  await app.press("Escape", 27);
+  await app.press("Escape", 27);
+
+  await keyed("Movies");
+  await app.waitFor(`Array.from(document.querySelectorAll(".vod-category-name"))
+    .some((item) => item.textContent.trim() === "Continue watching")`);
+  await selectCategory("Continue watching");
+  await app.waitFor("!!document.querySelector('.poster-progress')");
+  await shoot("15-continue-watching", ["Continue watching", "Tideglass"]);
+
+  console.log(`\nAll fifteen are in ${OUT}/, and the README shows them.\n`);
 } finally {
   cdp.close();
   browser.kill();
