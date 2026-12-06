@@ -765,8 +765,8 @@ test("waits for a requested key transition instead of sleeping", async () => {
   assert.equal(ready, true);
 });
 
-test("shows both Smart Remote pages in the README screenshot", () => {
+test("shows the Smart Remote at the actual phone viewport in the README screenshot", () => {
   const image = readFileSync(join(process.cwd(), "docs/screenshots/10-smart-remote.png"));
   assert.equal(image.subarray(1, 4).toString(), "PNG");
-  assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [820, 900]);
+  assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [430, 900]);
 });
