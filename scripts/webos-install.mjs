@@ -10,14 +10,14 @@ const args = process.argv.slice(2);
 const device = args.find((arg) => arg.startsWith("--device="))?.slice("--device=".length);
 const packagePath =
   args.find((arg) => arg.startsWith("--package="))?.slice("--package=".length) ??
-  resolve(root, "build/ports/OpenIPTV-webos.ipk");
+  resolve(root, "build/ports/OpenIPTV-webos-experimental.ipk");
 
 if (
   !device ||
   args.some((arg) => !arg.startsWith("--device=") && !arg.startsWith("--package="))
 ) {
   console.error(
-    "Usage: npm run deploy:webos -- --device=<registered-tv> [--package=/path/OpenIPTV-webos.ipk]\n" +
+    "Usage: npm run deploy:webos -- --device=<registered-tv> [--package=/path/OpenIPTV-webos-experimental.ipk]\n" +
       "Register the TV with ares-setup-device, then retrieve its Developer Mode key with " +
       "ares-novacom --device <registered-tv> --getkey. See docs/tv-platforms.md.",
   );

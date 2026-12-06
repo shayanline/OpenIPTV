@@ -1,8 +1,17 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { stageTVApp } from "../scripts/tv-ports.mjs";
+import { packagePorts, stageTVApp } from "../scripts/tv-ports.mjs";
 
 let directory: string;
 let source: string;
@@ -89,7 +98,7 @@ test("bootstrap removal cannot assemble a new script from malformed markup", () 
   ]);
 });
 
-test.each(["titan", "vidaa", "vizio", "vega"])(
+test.each(["webos", "titan", "vidaa", "vizio", "vega"])(
   "%s has explicit candidate identity without Samsung sockets, signatures or demo content",
   (target) => {
     const destination = stage(target);
@@ -103,10 +112,18 @@ test.each(["titan", "vidaa", "vizio", "vega"])(
       target,
       version: "1.2.3",
       status: "candidate",
+      experimental: true,
       hardwareVerified: false,
       storePublished: false,
     });
-    for (const excluded of ["config.xml", "$WEBAPIS", "wasm", "remote", "demo", "author-signature.xml"]) {
+    for (const excluded of [
+      "config.xml",
+      "$WEBAPIS",
+      "wasm",
+      "remote",
+      "demo",
+      "author-signature.xml",
+    ]) {
       expect(existsSync(join(destination, excluded))).toBe(false);
     }
   },
@@ -133,3 +150,48 @@ test("a platform package cannot become the source of another package", () => {
     }),
   ).toThrow("shared browser build");
 });
+
+test.each([
+  ["titan", "OpenIPTV-titan-experimental.zip"],
+  ["vidaa", "OpenIPTV-vidaa-experimental.zip"],
+  ["vizio", "OpenIPTV-vizio-experimental.zip"],
+  ["vega", "OpenIPTV-vega-experimental-kit.zip"],
+])(
+  "%s downloads retain experimental labels through the archive and checksum boundary",
+  async (target, name) => {
+    mkdirSync(join(directory, "docs"));
+    mkdirSync(join(directory, "platforms/vega"), { recursive: true });
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ version: "1.2.3" }));
+    writeFileSync(join(directory, "LICENSE"), "Fixture licence.");
+    writeFileSync(join(directory, "docs/tv-platforms.md"), "Fixture installation guide.");
+    writeFileSync(join(directory, "platforms/vega/README.md"), "Fixture SDK wrapper.");
+    const output = join(directory, "release");
+    const entries = await packagePorts({ targets: [target], source, output, root: directory });
+    const bytes = readFileSync(join(output, name));
+    const checksum = createHash("sha256").update(bytes).digest("hex");
+    expect(entries).toEqual([
+      {
+        target,
+        name,
+        installable: false,
+        experimental: true,
+        bytes: bytes.length,
+        sha256: checksum,
+      },
+    ]);
+    expect(readFileSync(join(output, `${name}.sha256`), "utf8")).toBe(`${checksum}  ${name}\n`);
+    expect(JSON.parse(readFileSync(join(output, "OpenIPTV-ports.json"), "utf8"))).toMatchObject(
+      {
+        version: "1.2.3",
+        experimental: true,
+        artifacts: entries,
+      },
+    );
+    const identity = JSON.parse(
+      execFileSync("unzip", ["-p", join(output, name), "platform-release.json"], {
+        encoding: "utf8",
+      }),
+    );
+    expect(identity).toMatchObject({ target, version: "1.2.3", experimental: true });
+  },
+);

@@ -51,6 +51,36 @@ The release workflow packages the candidates from the shared build. It also asse
 
 Do not guess private VIDAA or VIZIO APIs. Obtain partner documentation and device access before completing those integrations. Keep candidate labels until that work and device validation are complete. Do not commit signing keys, device credentials, provider logins or SDK account material.
 
+## Build and sign a Samsung TV package
+
+Install the Node.js version in [`.nvmrc`](.nvmrc), Tizen Studio and its Samsung Certificate Extension. Prepare the television using the [Samsung installation guide](README.md#prepare-the-television).
+
+Use Tizen Studio's Certificate Manager to create an author certificate and a Samsung distributor certificate for your TV. Sign in to your Samsung account locally and keep the TV on and connected during certificate creation. Keep the author certificate and its password backed up outside the repository because updates require the same signing identity.
+
+Name the signing profile `OpenIPTV`, or set `SIGNING_PROFILE` to its name. Replace the example IP address with the address of your own TV.
+
+```bash
+git clone https://github.com/shayanline/OpenIPTV.git
+cd OpenIPTV
+npm ci
+TV_IP=192.168.0.10 npm run deploy
+```
+
+Run `npm run package` when you only need `build/OpenIPTV.wgt`. The deployment command installs and launches the app on the selected TV, so use it only when you intend to update that device.
+
+## Refresh README screenshots
+
+Use the Node.js version in `.nvmrc`, install dependencies with `npm ci` and make Chrome or Chromium available. Build and capture the current application with these commands:
+
+```bash
+npm run build
+npm run screenshots
+```
+
+The capture script writes fifteen images under `docs/screenshots/`. It uses an isolated browser profile with fictional playlists, a local demo catalogue and original generated artwork. It does not use a provider account or establish physical TV compatibility. Playback information uses example reports, and playback captures have no video picture.
+
+Keep the screenshot captions and alternative text aligned with the captured screens. Retain the README's demo content disclosure, and never use real provider credentials or an active pairing session in a public capture.
+
 ## Keeping guidance current
 
 Update the README when installation routes or viewer features change. Update the TV platform guide when a target's status, prerequisites or distribution route changes. Record user facing changes under Unreleased in the changelog until a release is explicitly prepared.

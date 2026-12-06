@@ -1,6 +1,6 @@
 # Working on OpenIPTV
 
-An IPTV player for Samsung Tizen TVs, and the same build runs in a desktop browser or the experimental Android TV host. Additional TV targets share that application source and remain candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
+An IPTV player for Samsung Tizen TVs and Android TV, with the same shared build available in a desktop browser. Additional TV targets share that application source and remain experimental candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
 
 React 19, TypeScript, zustand, Vite, Biome, Vitest. hls.js is loaded only when the HTML video path needs it. Samsung AVPlay, Android Media3 and native HLS on other TVs avoid it. A runtime dependency is a deliberate decision because a television compiles and runs it whenever the app needs it.
 
@@ -120,7 +120,8 @@ scripts/
   wasm-check.mjs           the committed WebAssembly still holds together, without the toolchain
   present.mjs              the invented playlist, and the server, that both picture scripts share
   store-assets.mjs         the six pictures Samsung's store form asks for, from the real build
-  screenshots.mjs          the six pictures in the README, from the real build
+  screenshots.mjs          capture the README images from the real build
+  screenshots-fixture.mjs  fictional catalogue and original artwork for README captures
   stamp-version.mjs        write package.json's version into config.xml at package time
   tv/                      compatibility checks, desktop diagnostics and real TV tools
   tv/platforms.json        Samsung's engine matrix, the only copy of it
