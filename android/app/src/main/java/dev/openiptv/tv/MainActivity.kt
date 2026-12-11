@@ -1,6 +1,7 @@
 package dev.openiptv.tv
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color
 import android.media.AudioManager
 import android.os.Build
@@ -165,6 +166,7 @@ class MainActivity : ComponentActivity() {
             }
             "editing" -> setEditing(command.optBoolean("value"))
             "exit" -> finish()
+            "privacy" -> startActivity(Intent(this, PrivacyActivity::class.java))
             "remote:start", "remote:stop", "remote:response" -> management.handle(command)
             "play" -> engine.play(command, foreground)
             "fit" -> engine.setFit(command.optString("fit"))

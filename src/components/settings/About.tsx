@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLocale } from "../../hooks/useLocale";
 import { APP_VERSION, REPO_URL } from "../../meta";
+import { androidCommand, onAndroid } from "../../services/android";
 import type { SettingsDetailNavigation } from "../Settings";
 import { Icon } from "../Icon";
 import { Diagnostics } from "./Diagnostics";
@@ -45,6 +46,20 @@ export function About({
         <img className="qr" src="./repo-qr.svg" alt={t("about.qrAlt", { url: REPO_URL })} />
       </div>
       <SettingsSection title={t("settings.support")}>
+        {onAndroid() && (
+          <Row label={t("about.privacy")}>
+            <button
+              type="button"
+              className="btn tonal settings-about-action"
+              data-settings-focus="about-privacy"
+              data-ok-guide={t("common.open")}
+              aria-label={`${t("common.open")}, ${t("about.privacy")}`}
+              onClick={() => androidCommand({ action: "privacy" })}
+            >
+              <span>{t("common.open")}</span>
+            </button>
+          </Row>
+        )}
         <Row label={t("diagnostics.title")} hint={t("diagnostics.lead")}>
           <button
             type="button"

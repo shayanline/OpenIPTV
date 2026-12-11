@@ -760,6 +760,7 @@ const ENGLISH = {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `not available on this TV: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `idle${known}`,
   "about.title": "About",
+  "about.privacy": "Privacy policy",
   "about.version": ({ version }) => `Version ${version}`,
   "about.description":
     "OpenIPTV contains no channels or analytics, and stores playlist addresses and settings on this device. It plays content directly from the sources you add without changing channel or category names. No OpenIPTV account is required. The project is open source and maintained through its public repository. Use only streams you are authorised to access.",
