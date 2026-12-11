@@ -6,8 +6,6 @@ The engine compatibility gate first opens the built widget through a `file:` add
 
 ## Choosing local checks
 
-`tests/startupPlaylists.test.tsx` covers the launch choice, provider isolation until the startup exit fade finishes, startup exit confirmation, the ordinary switcher's playlist management entry, paired phone activation and recovery. `tests/appNavigation.test.tsx` covers dismissal after the exit fade, selecting the active playlist without loading again, visible loading feedback while slow provider requests remain pending, stable navigation during restoration, failed load recovery and restored Live or VOD destinations. Startup preference persistence and deletion fallback are covered by `tests/settings.test.ts`, while `tests/settings-ui.test.tsx`, `tests/remoteProtocol.test.ts` and `tests/remoteWeb.test.ts` cover the TV and phone controls.
-
 Builds and packaging do not require approval, including native compilation, generated build artifacts and type checks invoked by a build. Run other verification commands only after explicit final approval under the verification rules in [AGENTS.md](../AGENTS.md). When approval is given, run the union of the checks the changed files justify rather than every row in this table.
 
 | What changed | What to run |
@@ -22,7 +20,7 @@ Builds and packaging do not require approval, including native compilation, gene
 | `public/config.xml` | `python3 -c "from xml.dom.minidom import parse; parse('public/config.xml')"`. No application build is needed unless something else justifies one. |
 | Android host, resources, manifest or Gradle configuration | Build `:app:assembleDebug` and run `:app:lintDebug` from `android/`, then exercise the changed behaviour in an Android TV emulator using the [Android guide](android.md#final-verification). Select `:app:assembleRelease` and `:app:lintRelease` when release configuration changes. The Gradle build includes `npm run build`, so reuse its web output for any selected TV gates. |
 | Direct pairing transports or the Android management HTTP boundary | Run `tests/remoteServer.test.ts`, `tests/androidRemote.test.ts` and the related pairing and dashboard behavior tests. Run `:app:testDebugUnitTest` for the native parser and request limits. Check browser pairing, authentication and listener shutdown in the TV emulator without clearing existing app data. |
-| Android release artifact packaging | Run `tests/androidRelease.test.ts`, then `npm run android:release` to exercise the real unsigned APK, checksum and metadata boundary. Do not replace this with the web candidate smoke gate. |
+| Android release artifact packaging | Run `tests/androidRelease.test.ts` and `npm run android:release` for the signed APK, checksum and metadata boundary. Add `npm run android:play` when the Play bundle or package separation changes. Keep signing credentials private and do not replace these checks with the web archive smoke gate. |
 | Test files only | Lint the changed test files and run the related tests. No production typecheck or build is needed unless shared types, configuration, fixtures or contracts require it. |
 | TV candidate packaging, platform identity or remote adapters | Run the related platform, packaging, playback and remote behavior tests. After building, run `npm run ports:package` and `npm run ports:smoke`. Install the documented webOS CLI for IPK packaging. Select `tv:engines` when shared runtime behavior changes. Real TV installation and playback remain separate device acceptance checks. |
 | A broad change, an impact that cannot be mapped safely, or an explicit request for everything | Run `npm run check` when no build is needed. When a build is justified, run `npm run lint`, `npm test` and `npm run build` once each. Add only the TV gates justified by the rows above. |
@@ -114,100 +112,52 @@ Dependabot patch and minor updates use native GitHub auto merge. A grouped updat
 
 ## The suite
 
-Vitest runs through Vite, so a test resolves imports exactly as the application does. That
-matters more than it sounds: the previous runner resolved through Node, which refuses
-extensionless imports, so only modules whose every relative import was a type import could be
-loaded at all, and the player, the stores and the logo cache were untestable by accident rather
-than by choice.
+Vitest resolves imports through Vite, matching the application. Test files under `tests/` are grouped by the boundary they protect.
 
-The tests cover the parts where a mistake is quiet rather than obvious:
-
-- the **M3U parser**, the one component fed by strangers
-- the **windowing arithmetic** that decides which rows exist at all
-- the **error mapping** from an engine's code to something a viewer can act on
-- the **player**, both watchdogs and the AVPlay call ordering, which is legal in one state only
-  and silently plays nothing when it is wrong
-- the **logo queue**, where a cancelled job that is dropped rather than resolved wedges an
-  address for the rest of the session
-- the **stores**, including the cache then refresh path, the request race, the refresh that is
-  deliberately not waited for, the sweep that is the only thing able to delete a cached playlist,
-  and that editing an address does not serve the old playlist from cache
-- the **cache's eviction arithmetic**, a pure function for the same reason the windowing is:
-  getting it wrong means quietly throwing away the entry it was about to read
-- **resuming**, and specifically that the panel is shut on the first render rather than shut
-  afterwards, since ending up closed is what the old behaviour did too
-- the **four laws** of the key model, which the source argues for at length and which now have
-  something holding them to it
-- the **rail's two stages**, that the cursor answers the press and the column does not, because
-  nothing on screen says that has regressed except that it feels slow
+| Area | Coverage |
+|:--|:--|
+| Parsing and errors | M3U input, provider responses and engine error mapping. |
+| Storage | Cache refresh, request races, URL changes, eviction and durable personal records. |
+| Startup | Playlist choice, provider isolation, saved preferences, recovery and restored navigation in `startupPlaylists`, `appNavigation`, `settings` and remote interface tests. |
+| Interaction | Windowing, key ownership, immediate focus feedback, deferred category work and the first rendered state after resume. |
 
 ### Playback and recovery
 
-The playback subsystem is covered where its rules are easy to break quietly:
+| Test group | Boundary |
+|:--|:--|
+| `playbackRange`, `playbackTracks` | Seek arithmetic, Live windows, track labels and identities. |
+| `player` | Engine events, track discovery, subtitle choices, watchdogs and AVPlay call ordering. |
+| `playbackRecovery` | Startup, rebuffering, frozen playheads, sequential recovery, fallback, retries and visibility. |
+| `playbackController` | Tuning, preview state, resume, track memory, delayed status and reconnect sessions. |
+| `playbackDeck` | Control order, focus, seeking, Go live and dismissal. |
+| `keyLaws` | Surface transitions, track drawers, subtitles, Guide, Stop and progress migration. |
 
-- **playbackRange** holds the seek arithmetic, finite clamping and the delayed Live window
-  rules as pure functions.
-- **playbackTracks** covers track normalisation, labels and the automatic identities the
-  drawers present.
-- **player** covers the engine boundary: emitted events, track reading after metadata
-  arrives, subtitle silence following the viewer's choice, and the AVPlay call ordering.
-- **playbackRecovery** covers the coordinator itself: startup and rebuffer limits, the frozen
-  playhead sampler, warm recovery, the compatibility and HTTP fallback steps, the bounded
-  retry schedule, continuous reconnect, terminal classification and what happens off screen.
-- **playbackController** covers the state the screen reads: tuning, preview naming, finite
-  resume, track memory, the 1.5 second status delay, countdowns and the continuous reconnect
-  session rules.
-- **playbackDeck** covers the deck's own rules: control order, focus clamping, the seek bar,
-  Go live at the end of a delayed window and the withdrawal timer.
-- **Track drawers, subtitles and the Guide** are covered through the key law suite, along
-  with the progress records and migration that finite Stop and resume rest on.
-- the **key transition matrix** at the foot of `keyLaws.test.tsx` states, as data, which
-  surface owns the next key after each meaningful press, so a new surface has to name its
-  rows rather than inherit accidents.
-
-The recovery state the controller exposes is intentionally free of addresses, engine strings
-and provider detail, so the deterministic fault fixtures of the completion work can inspect
-`recovery` without ever receiving a playback target.
+Add a row to the transition matrix in `tests/keyLaws.test.tsx` when introducing a focus owning surface. Recovery fixtures inspect sanitised state without addresses, engine strings or provider details.
 
 ### VOD catalogue and interface
 
-The VOD tests divide ownership by boundary, so a provider payload, cache result, navigation transition, rendered control, and television journey each have one direct place to fail.
+| Test group | Boundary |
+|:--|:--|
+| `xtream` | Bounded provider responses, direct sources, generated addresses, seasons and episode identity. |
+| `library`, `personal`, `search` | Resource freshness, cancellation, synthetic categories, progress and ranked search. |
+| `disk`, `artwork`, `artwork-ui`, `logos` | Cache partitions, queue ownership, cancellation races, byte limits, bitmap disposal and backdrop leases. |
+| `workload`, `text`, `locale` | Adaptive capacity, frame sampling, deferred geometry, formatter reuse and language order. |
+| `windowed`, `vodNavigation` | Poster rows, pointer windows, mode memory, exact Back origins and wheel navigation. |
+| `library-ui`, `keyLaws`, `rtl-controls` | Search, details, episodes, favourites, focus restoration, pointer input and mirrored layouts. |
 
-- `xtream.test.ts` owns provider normalization, bounded responses, direct sources, generated addresses, season union, and episode identity.
-- `library.test.ts`, `personal.test.ts`, and `search.test.ts` own six hour resources, stale refresh, cancellation, synthetic categories, progress resolution, Series Continue, and ranked scoped search.
-- `disk.test.ts`, `artwork.test.ts`, `artwork-ui.test.tsx`, and `logos.test.ts` own cache partitions, bounded load and decode queues, byte limits, bitmap closure, backdrop leases and the Live logo adapter. Controlled visibility and delayed response fixtures verify same turn reacquisition, shared visible owners, queue promotion and cancellation before obsolete responses complete. Existing ownership races use fixed stress capacities independently of the adaptive policy. Additional cases cover capacity growth, backoff with active jobs, urgent promotion past a background quota, parallel idle warming and committed grid preparation under the actual floor and stronger policy limits.
-- `workload.test.ts` owns conservative hint fallback, memory bounds, measured concurrency growth, delivered throughput feedback and recovery cooldown. It also covers shared frame sampler ownership and visibility clock resets without relying on machine speed. `text.test.tsx` verifies deferred geometry reads before overflow writes, unmount cancellation and the existing motion behavior. `locale.test.ts` verifies formatter reuse, fallback formatting and the static language option order.
-- `windowed.test.ts` and `vodNavigation.test.ts` own complete poster rows, fractional pointer windows, independent mode memory, exact Back origins, season preview, and the wheel guard.
-- `library-ui.test.tsx`, `keyLaws.test.tsx`, and `rtl-controls.test.tsx` own the opaque shell, poster cards, search, details, episodes, focus clamping, pointer behavior, and mirrored directions. The episode regression uses twelve episodes and an empty season. Remote navigation and resize notifications verify that returning restores the full viewport at the first episode while preserving the season strip scroll position.
-- The parity walk captures every structural VOD region, while the simulator measures cold and warm grids, held input, category settle, origin restore, details, episodes, wheel input, and heap growth.
-
-The sorted catalogue regression uses sixty titles in each content mode. After choosing a sort, three navigation presses must perform zero additional title comparisons, and returning from the rail must preserve the selected item. The detail tests also verify full Favourite actions and the stacked episode preview, while Settings tests keep channel and category row controls consistent.
+The parity walk covers structural VOD regions. Simulator journeys cover cold and warm grids, held input, category settling, origin restoration, details, episodes and heap growth. Keep fixture sizes and individual regression assertions in the tests rather than duplicating them here.
 
 ### What still needs a television
 
-The simulator's engine is hls.js agreeing with the test, so the acceptance list below belongs
-to `npm run tv:on-set` on real hardware, and the completion work adds deterministic AVPlay
-fault controls, provider connection assertions and the full redesign journeys on top of it:
+Use the [real television checklist](#real-television-acceptance), [navigation checks](#navigation-and-spacing-acceptance) and [phone management checks](#phone-management-on-a-set). Simulator playback cannot validate AVPlay or physical remote response.
 
-- Live channel without DVR: tune, channel up and down, and a Reopen after a pulled network.
-- Live channel with DVR: the deck's seek bar, clamping at the window edges, and Go live.
-- Finite playback: quick seek with Left and Right, the settle into one engine seek, and Stop
-  returning to the details that launched it.
-- Audio and subtitle track selection, including Off and Automatic, with cues drawn over AVPlay.
-- Rebuffering: nothing under 1.5 seconds, compact status beside the clock after it, and the
-  last frame left untouched.
-- Frozen playhead recovery: the sampler reports it and recovery reopens without a keypress.
-- A terminal refusal shows the full picture state and stops retrying.
-- Hiding the app suspends the engine and returning coordinates exactly one restore.
-- Continuous reconnect retries a dead live channel indefinitely, and turning it off during a wait ends at the bounded result on the same channel.
-- A large poster catalogue keeps six columns responsive while held directions move focus without mounting the full provider index.
-- Category focus answers immediately, content settles once after movement stops, and Back restores the exact category and poster.
-- Scoped Movie and Series search returns to the exact origin after details close.
-- Movie Resume uses saved seconds, while Start from beginning uses zero and preserves old progress until the new session advances.
-- Series Continue resumes the selected target, while restart and manual episode selection begin at zero.
-- Favourite state updates the title toggle, poster badge, category count, and category visibility together.
-- Missing and undecodable artwork preserves card geometry with a stable placeholder.
-- Right to left layouts mirror rail, grid, title, season, and episode movement without changing Back semantics.
+Also confirm the following behaviours on hardware when affected by a change.
+
+- Rebuffering keeps the last frame and shows compact status only after 1.5 seconds. Terminal refusals stop retrying, while continuous reconnect follows its enabled or disabled policy on the same channel.
+- Hiding and returning to the app produces one suspend and restore.
+- Movie and Series resume uses saved progress, while restart and manual episode selection begin at zero without prematurely deleting progress.
+- Favourites update every related badge and category together. Missing artwork preserves card geometry.
+- Large catalogues remain responsive without mounting every title, while mirrored layouts preserve navigation and Back semantics.
 
 ## Spacing on the old sets
 
@@ -548,7 +498,7 @@ The shared parity walk starts from Xtream Live rows, performs Live search, opens
 
 ## Desktop diagnostics
 
-There is no simulated TV performance budget. `tv:bench` and `tv:quick` retain raw desktop observations and functional journey assertions. Their successful exit means the requested journeys and recordings completed. Slow durations or heap growth do not produce a performance pass or failure.
+`tv:bench` and `tv:quick` record desktop observations and functional assertions. Successful exit confirms completed journeys and recordings, without a TV performance verdict.
 
 | Observation | What it measures | What it cannot establish |
 |:--|:--|:--|
@@ -573,13 +523,13 @@ The same run relaunches the app through `about:blank` and records five milestone
 
 The initial provider catalogue load is reported separately. It must reach the expected Live state. All launch durations are desktop diagnostics without acceptance thresholds. The harness deadline bounds how long it waits for missing milestones.
 
-| Milestone | Meaning | Acceptance |
-|:--|:--|:--|
-| DOM content loaded | The navigation's DOMContentLoaded event ended | Diagnostic |
-| First paint | Browser paint timing | Diagnostic |
-| The interface | Interface DOM appeared | Diagnostic |
-| The channel rows | Channel row DOM appeared | Diagnostic |
-| The channel named | Resumed channel label appeared | Diagnostic |
+| Milestone | Meaning |
+|:--|:--|
+| DOM content loaded | The navigation's DOMContentLoaded event ended. |
+| First paint | The browser reported its first paint. |
+| The interface | The interface DOM appeared. |
+| The channel rows | Channel row DOM appeared. |
+| The channel named | The resumed channel label appeared. |
 
 DOMContentLoaded is not isolated bundle compilation or execution time. It may occur after first paint and includes work beyond parsing JavaScript. Intermediate milestones help attribute startup cost without adding unrelated pass ceilings. The exact active fixture account, category and Live catalogue records must already exist before relaunch. The harness checks the active playlist identifier, source revision, fixture server and Live catalogue length instead of accepting any Xtream cache key. The channel row milestone excludes category rows and channel skeletons.
 
@@ -593,8 +543,7 @@ Use isolated worktrees for baseline and changed builds. Run the same diagnostic 
 
 ## Gates must be able to fail
 
-Every gate here has, at some point, reported success without testing anything. When touching one,
-ask what it does when the thing it measures is absent rather than wrong:
+When changing a gate, confirm that missing evidence fails the run.
 
 - A screen that renders nothing produces no boxes, and no boxes compares equal to no boxes.
   `harness.mjs` throws on an empty capture for this reason.
@@ -610,8 +559,6 @@ ask what it does when the thing it measures is absent rather than wrong:
 
 ## Known weaknesses
 
-Desktop CPU throttling suspends the renderer main thread without reproducing TV CPU architecture, workers, GPU, image decoding, memory bandwidth, flash or thermals. A synthetic JavaScript score cannot map those costs to Samsung models. No passing desktop cohort qualifies TV performance.
+Desktop throttling changes one renderer thread without reproducing TV processors, workers, GPU work, native decoding, storage, memory bandwidth or thermals. The API shim cannot expose firmware faults or the physical remote path. Use the [observation table](#desktop-diagnostics) when interpreting callback, DOM and heap measurements.
 
-The API shim cannot expose native decoder resource contention, real buffering, firmware faults or the physical remote path. Callback cadence and DOM focus observations cannot prove frame presentation. V8 heap measurements omit native and GPU allocations. Compatibility and spacing gates cover different properties and cannot close these gaps.
-
-The real TV tool measures cached relaunch, renderer activity at rest and AVPlay playhead progress. It does not automate every navigation journey or measure visible frame presentation. Inspector attachment also changes the runtime and excludes a true cold boot. Report unavailable measurements and untested hardware explicitly.
+The [hardware evidence section](#tv-performance-evidence) defines what `tv:on-set` can measure. Inspector attachment changes the runtime and excludes a true cold boot. Report unavailable measurements and untested hardware explicitly.

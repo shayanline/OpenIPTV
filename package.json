@@ -8,6 +8,8 @@
     "android:build": "node scripts/android.mjs build",
     "android:run": "node scripts/android.mjs run",
     "android:release": "node scripts/android.mjs release",
+    "android:play": "node scripts/android.mjs play",
+    "android:signing": "node scripts/android-signing.mjs",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",

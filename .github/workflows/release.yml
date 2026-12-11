@@ -1,6 +1,6 @@
 name: Release
 
-# Tags publish the widget, unsigned Android APK, TV candidates and browser demo.
+# Tags publish the widget, signed Android APK, TV candidates and browser demo.
 on:
   push:
     tags: ["[0-9]*"]
@@ -88,12 +88,14 @@ jobs:
           [Installation and publishing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/tv-platforms.md)
           explain each route. `OpenIPTV-ports.json` identifies the versions and checksums.
 
-          `OpenIPTV-android-unsigned.apk` is the Android TV release build.
-          It must be signed before installation and is not a Play Store release.
+          `OpenIPTV-android.apk` is the signed Android TV download.
+          Install it directly on Android TV without Android Studio or local signing.
+          Allow installation from your chosen installer when Android asks.
+          This direct edition can coexist with the separate Google Play edition.
           `OpenIPTV-android.json` records its version code and checksum.
           `OpenIPTV-android-ffmpeg-source.tar.xz` supplies the corresponding software audio decoder source.
-          [Android installation and signing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md)
-          also explain how to build an installable debug APK for the TV emulator.
+          [Android installation instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md)
+          cover direct downloads, updates and development builds.
           MD
 
       - run: npm ci
@@ -102,17 +104,42 @@ jobs:
       - name: Prepare the Android SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"'
 
+      - name: Restore the permanent Android signing key
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          encoded = os.environ.get("ANDROID_RELEASE_KEYSTORE_BASE64", "")
+          if not encoded or not os.environ.get("ANDROID_RELEASE_KEYSTORE_PASSWORD"):
+              raise SystemExit("Configure the permanent Android release signing secrets. See docs/android.md.")
+          key = Path(os.environ["RUNNER_TEMP"]) / "openiptv-release.p12"
+          key.write_bytes(base64.b64decode(encoded, validate=True))
+          key.chmod(0o600)
+          with open(os.environ["GITHUB_ENV"], "a") as environment:
+              environment.write(f"OPENIPTV_ANDROID_KEYSTORE={key}\n")
+          PY
+
       # The native build supplies dist/ for the widget and other TV packages.
-      - name: Build the unsigned Android release and shared web app
+      - name: Build the signed Android release and shared web app
         run: npm run android:release
         env:
           OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          OPENIPTV_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
 
       - name: Check the Android release host
         working-directory: android
         run: ./gradlew --console=plain :app:lintRelease :app:testDebugUnitTest -PandroidVersionCode="$OPENIPTV_ANDROID_VERSION_CODE"
         env:
           OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
+
+      - name: Build the separate Google Play upload bundle
+        run: npm run android:play
+        env:
+          OPENIPTV_ANDROID_VERSION_CODE: ${{ github.run_number }}
+          OPENIPTV_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
 
       - run: npm run tv:gap
 
@@ -159,12 +186,28 @@ jobs:
           path: build/ports/OpenIPTV-*
           if-no-files-found: error
 
-      - name: Upload the unsigned Android release
+      - name: Upload the signed Android release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OpenIPTV-Android
           path: build/android/OpenIPTV-android*
           if-no-files-found: error
+
+      - name: Upload the Google Play submission files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenIPTV-Google-Play
+          path: build/android-play/OpenIPTV-*
+          if-no-files-found: error
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          (Path(os.environ["RUNNER_TEMP"]) / "openiptv-release.p12").unlink(missing_ok=True)
+          PY
 
       - name: Attach it to the release
         if: github.event_name == 'push'

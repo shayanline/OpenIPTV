@@ -8,6 +8,19 @@ plugins {
 val webRoot = rootProject.projectDir.parentFile
 val packageInfo = JsonSlurper().parse(webRoot.resolve("package.json")) as Map<*, *>
 val apkVersionCode = providers.gradleProperty("androidVersionCode").orElse("1").get().toInt()
+val distribution = providers.gradleProperty("androidDistribution").orElse("direct").get()
+require(distribution in setOf("direct", "play")) { "androidDistribution must be direct or play." }
+val signingFile = webRoot.resolve(".signing/android-release.json")
+val localSigning = if (signingFile.isFile) JsonSlurper().parse(signingFile) as Map<*, *> else emptyMap<String, String>()
+val signingStore = System.getenv("OPENIPTV_ANDROID_KEYSTORE")
+    ?: webRoot.resolve(".signing/android-release.p12").takeIf { it.isFile }?.absolutePath
+val signingPassword = System.getenv("OPENIPTV_ANDROID_STORE_PASSWORD") ?: localSigning["storePassword"] as? String
+val signingAlias = System.getenv("OPENIPTV_ANDROID_KEY_ALIAS") ?: localSigning["keyAlias"] as? String ?: "openiptv"
+val signingKeyPassword = System.getenv("OPENIPTV_ANDROID_KEY_PASSWORD") ?: localSigning["keyPassword"] as? String ?: signingPassword
+val releaseSigningAvailable = !signingStore.isNullOrBlank() && !signingPassword.isNullOrBlank()
+if (gradle.startParameter.taskNames.any { it.substringAfterLast(':') in setOf("assembleRelease", "bundleRelease") }) {
+    require(releaseSigningAvailable) { "Configure a permanent Android signing key with npm run android:signing. See docs/android.md." }
+}
 val media3Version = "1.11.1"
 val ffmpegDecoderVersion = "1.11.1+2"
 val ffmpegSourceArchive by configurations.creating {
@@ -21,16 +34,33 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.openiptv.tv"
+        applicationId = if (distribution == "play") "dev.openiptv.tv.play" else "dev.openiptv.tv"
         minSdk = 23
         targetSdk = 36
         versionCode = apkVersionCode
         versionName = packageInfo["version"] as String
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resValue("string", "app_name", if (distribution == "play") "OpenIPTV" else "OpenIPTV Direct")
     }
 
+    if (releaseSigningAvailable) {
+        signingConfigs {
+            create("projectRelease") {
+                storeFile = file(signingStore!!)
+                storePassword = signingPassword
+                keyAlias = signingAlias
+                keyPassword = signingKeyPassword
+            }
+        }
+        buildTypes {
+            getByName("release") {
+                signingConfig = signingConfigs.getByName("projectRelease")
+            }
+        }
+    }
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -101,7 +131,7 @@ val stageFfmpegSource by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("outputs/ffmpeg-source"))
 }
 
-tasks.matching { it.name == "assembleRelease" }.configureEach {
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
     dependsOn(stageFfmpegSource)
 }
 

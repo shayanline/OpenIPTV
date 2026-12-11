@@ -2,6 +2,11 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Android TV release downloads are signed for direct installation without Android Studio.
+- A separate Google Play build can be installed alongside the direct edition, with independent saved data.
+
 ## 2.1.0
 
 - Android TV gains an experimental app with native playback, direct phone pairing, emulator installation and unsigned release APKs.

@@ -108,8 +108,8 @@ async function emulatorSerial(adb, env) {
 }
 
 async function main() {
-  if (!["build", "run", "release"].includes(action)) {
-    fail("Use npm run android:build, android:run or android:release.");
+  if (!["build", "run", "release", "play"].includes(action)) {
+    fail("Use npm run android:build, android:run, android:release or android:play.");
   }
   if (options.some((option) => action !== "run" || !/^--serial=emulator-\d+$/.test(option))) {
     fail("Only android:run accepts --serial=emulator-5554.");
@@ -137,12 +137,18 @@ async function main() {
       ...(process.env.OPENIPTV_ANDROID_VERSION_CODE
         ? [`-PandroidVersionCode=${process.env.OPENIPTV_ANDROID_VERSION_CODE}`]
         : []),
-      action === "release" ? ":app:assembleRelease" : ":app:assembleDebug",
+      ...(action === "play" ? ["-PandroidDistribution=play"] : []),
+      ...(
+        action === "play"
+          ? [":app:assembleRelease", ":app:bundleRelease"]
+          : [action === "release" ? ":app:assembleRelease" : ":app:assembleDebug"]
+      ),
     ],
     env,
   );
-  if (action === "release") {
-    console.log(`Unsigned Android TV release APK: ${packageAndroidRelease(root)}`);
+  if (action === "release" || action === "play") {
+    const distribution = action === "play" ? "play" : "direct";
+    console.log(`Android ${distribution} release: ${packageAndroidRelease(root, distribution)}`);
     return;
   }
   const apk = path.join(android, "app/build/outputs/apk/debug/app-debug.apk");

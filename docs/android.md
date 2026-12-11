@@ -1,10 +1,27 @@
-# Android TV installation and emulator setup
+# Android TV
 
-OpenIPTV for Android TV shares the Samsung app's interface, playlists and viewing features. It targets Android 6.0 and newer. Physical TV compatibility still needs device acceptance testing, and the app is not distributed through Google Play.
+OpenIPTV targets Android TV 6.0 and newer. A signed direct download does not require Android Studio or developer tools. Device and codec compatibility still depend on the TV, with support claims subject to [device acceptance evidence](tv-platforms.md#required-device-acceptance-evidence).
 
-The [release APK](https://github.com/shayanline/OpenIPTV/releases/latest/download/OpenIPTV-android-unsigned.apk) is unsigned, so Android cannot install the downloaded file directly. Follow [release APKs and signing](#release-apks-and-signing) if you already have a signing identity. To build a debug APK for evaluation, start with [Android Studio setup](#prepare-android-studio).
+## Install on a TV
 
-After installation, this guide covers [adding a playlist](#add-a-playlist), [controls](#controls), [phone pairing](#pair-a-browser-with-the-android-app) and [updates](#updates-and-rollback). The later implementation and verification sections are for contributors.
+1. Download `OpenIPTV-android.apk` from a [release](https://github.com/shayanline/OpenIPTV/releases) containing the signed APK.
+2. Transfer it to the TV using USB or an installer you trust, then open the file.
+3. Allow installation from that installer if Android asks, then install OpenIPTV Direct.
+
+The APK contains the supported ARM and Intel architectures in one download. Older releases named `OpenIPTV-android-unsigned.apk` are developer artifacts and cannot be installed directly.
+
+## Direct downloads and Google Play
+
+The two editions use separate Android package identities and can be installed together.
+
+| Edition | Launcher name | Application ID |
+|:--|:--|:--|
+| Direct APK | OpenIPTV Direct | `dev.openiptv.tv`. |
+| Google Play | OpenIPTV | `dev.openiptv.tv.play`. |
+
+Each edition has its own playlists, preferences and paired devices. Neither replaces the other or shares its saved data. The Google Play bundle is prepared for submission, but no Play Store listing is published by this workflow.
+
+The remaining sections cover development, signing and emulator access.
 
 ## Prepare Android Studio
 
@@ -13,7 +30,7 @@ After installation, this guide covers [adding a playlist](#add-a-playlist), [con
 3. Open Device Manager and create an Android TV or Google TV virtual device. A 1080p Google TV image on API 36 is a suitable starting point. Choose `arm64-v8a` on Apple Silicon or `x86_64` on an Intel host.
 4. Start the virtual device and wait for its home screen. Update Android System WebView through the emulator's Play Store if the application asks for it.
 
-Use the Node.js version pinned in [`.nvmrc`](../.nvmrc). The build accepts JDK 17 through 25. The npm commands use Android Studio's bundled JDK when it is in the standard installation location and `JAVA_HOME` is unset. An explicitly configured `JAVA_HOME` takes precedence. The pinned Gradle distribution supports the JDK 25 included with current Android Studio installations. The Gradle wrapper downloads that distribution and checks its published checksum on first use.
+Use the Node.js version in [`.nvmrc`](../.nvmrc) and JDK 17 through 25. The npm commands find Android Studio's bundled JDK in its standard location unless `JAVA_HOME` is set. The Gradle wrapper downloads its pinned distribution and verifies its checksum on first use.
 
 SDK Manager may ask you to accept Android SDK licences. Complete that step yourself before building.
 
@@ -40,56 +57,66 @@ To build without an emulator:
 npm run android:build
 ```
 
-The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`. The application ID is `dev.openiptv.tv`. Installing an update with the provided command preserves its playlists, preferences and favourites.
-
-That update requires the same signing certificate and an accepted version code. Keep Android Studio's local debug keystore when you want to update an existing debug installation. A different computer may have a different debug key.
+The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk` with application ID `dev.openiptv.tv`. Updates preserve saved data when the signing certificate and version code satisfy the [update requirements](#updates-and-rollback). Keep your local debug keystore because another computer may use a different key.
 
 You can also open the repository's `android/` directory in Android Studio and run the `app` configuration. Run `npm ci` from the repository root first. Gradle invokes `npm run build` automatically, so Node and npm must be on the IDE's Gradle process path. If macOS launches Android Studio without your shell's Node configuration, use the npm command from your terminal instead. Gradle also accepts `-PnpmExecutable=/absolute/path/to/npm` when you configure the corresponding Node directory on `PATH`.
 
 ## Release APKs and signing
 
-The release workflow attaches `OpenIPTV-android-unsigned.apk`, its `.sha256` file and `OpenIPTV-android.json` to GitHub releases. A manual release rehearsal uploads these files inside the `OpenIPTV-Android` Actions artifact. Extract that outer archive before checking the APK checksum:
+Maintainers create a permanent release identity once, before distributing the first signed APK.
 
 ```bash
-shasum -a 256 -c OpenIPTV-android-unsigned.apk.sha256
+npm run android:signing
 ```
 
-The release APK has debugging disabled but is unsigned, so Android will refuse to install it until it is signed. For the quickest emulator evaluation, use `npm run android:run` instead. Neither route publishes the application to Google Play.
+The command creates `.signing/android-release.p12` and `.signing/android-release.json` without printing credentials or replacing existing keys. Both files are ignored by Git. Back them up securely outside the checkout. Losing or replacing the key prevents updates to existing direct installations.
 
-To build the unsigned release files locally, choose an Android version code greater than the last build distributed under your signing identity. This example uses version code 42:
+Build a signed direct APK with a version code greater than the previous distributed build.
 
 ```bash
 OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:release
 ```
 
-The files are written to `build/android/`. The displayed version comes from `package.json`, while the version code is a separate positive integer. GitHub releases use the release workflow run number as that code. Local builds default to 1 unless the environment variable is set. Gradle users can provide the same value through `-PandroidVersionCode=42`.
+The APK, checksum, metadata and corresponding FFmpeg source are written to `build/android/`. The displayed version comes from `package.json`. GitHub releases use the workflow run number as the version code, while local builds default to 1. Gradle also accepts `-PandroidVersionCode=42`. Keep one increasing sequence for each edition.
 
-Keep a stable signing key with its backup outside the repository. Use Android Studio's signing tools or the official [APK signing instructions](https://developer.android.com/studio/publish/app-signing) to manage that identity. Never put the key or its password into a pull request, an Actions artifact or a shell command.
+For CI, configure these repository or `release` environment secrets through [GitHub Actions settings](https://github.com/shayanline/OpenIPTV/settings/secrets/actions).
 
-With `ANDROID_HOME` set and a signing keystore already available, align and sign a downloaded release APK. The signing tool prompts for the keystore password:
+| Secret | Value |
+|:--|:--|
+| `ANDROID_RELEASE_KEYSTORE_BASE64` | The base64 encoded permanent PKCS12 keystore containing alias `openiptv`. |
+| `ANDROID_RELEASE_KEYSTORE_PASSWORD` | Its password, also used by the private key. |
+
+CI restores the key only for release packaging and removes its temporary copy afterwards. Missing credentials fail the release instead of publishing an unsigned APK. Never put keys or passwords in source, public logs or downloadable artifacts.
+
+External signing systems can set `OPENIPTV_ANDROID_KEYSTORE`, `OPENIPTV_ANDROID_STORE_PASSWORD`, `OPENIPTV_ANDROID_KEY_ALIAS` and `OPENIPTV_ANDROID_KEY_PASSWORD` without local JSON credentials.
+
+## Google Play submission
+
+Build the separate Play edition using the same protected key as its upload identity.
 
 ```bash
-"$ANDROID_HOME/build-tools/36.0.0/zipalign" -P 16 -f 4 OpenIPTV-android-unsigned.apk OpenIPTV-android-aligned.apk
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks /absolute/path/to/openiptv-release.jks --out OpenIPTV-android.apk OpenIPTV-android-aligned.apk
-"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose OpenIPTV-android.apk
-adb -s emulator-5554 install -r OpenIPTV-android.apk
+OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:play
 ```
 
-The example assumes that `emulator-5554` is the intended Android TV emulator. Check `adb devices` before choosing a serial. The checksum and metadata supplied by this repository describe the unsigned input, so record a separate checksum for your signed output.
+Upload `build/android-play/OpenIPTV-google-play.aab` to the app registered as `dev.openiptv.tv.play`. Enable Play App Signing and let Google manage the distribution key. The direct APK keeps its original key and package identity. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
+
+Complete developer account verification, the TV listing, privacy policy, Data safety, content rating and app access declarations before requesting review. Google may require testing before production access. Obtain approval of the exact listing and declarations before submission.
+
+TV submissions require an AAB, 32 bit and 64 bit native support, and 16 KB page size compatibility under the current [TV quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality). The FFmpeg native binaries must meet these requirements. A successful build does not establish compliance or store approval.
 
 ## Updates and rollback
 
-An update must retain the application ID and signing certificate, while its version code must satisfy Android's update rules. A locally signed release APK usually cannot replace a debug installation because their certificates differ. Test that release APK in a separate emulator if the existing emulator holds data you need.
+Updates within an edition retain its application ID and signing certificate and use an accepted version code. A project signed APK cannot replace an old debug or personally signed build with a different certificate. Do not remove the old installation without preserving its provider details and accepting data loss.
 
 Do not uninstall the existing app or clear its storage to bypass a signature or downgrade error without accepting the loss of its saved data. Keep the previous APK, its checksum and its signing identity for recovery. Android can refuse an older version code, so retaining an APK does not guarantee that an in place downgrade is possible.
 
-Physical Android TV support requires the [device acceptance evidence](tv-platforms.md#required-device-acceptance-evidence) for the exact signed artifact and intended device range. Google Play distribution, an Android App Bundle and store listing approval remain outside this port.
+Google Play updates apply only to the Play edition. Install the signed APK to update the direct edition.
 
 ## Pair a browser with the Android app
 
-Open Remote access during first use or from Settings. On a physical Android TV, connect the phone or computer to the same trusted private IPv4 network, then scan the displayed QR code or enter the displayed address and pairing code. The TV serves the existing management dashboard on port 8976. The shared pairing and device authentication code authorises access, and no relay or project operated service is used.
+The management dashboard listens on port 8976 while Remote access is enabled. A physical TV needs a trusted private IPv4 network. Follow the pairing prompts in the app.
 
-Keep the app in the foreground while managing it. Home or another app closes the management listener and cancels an unfinished pairing session. Returning starts a new listener if remote access is still enabled, while previously authorised devices retain their credentials. Reopen the app after changing the TV's network so that it advertises its current address.
+Keep the app in the foreground. Home closes the listener and cancels unfinished pairing, while authorised devices retain their credentials. Returning restarts the listener if enabled. Reopen the app after changing networks to refresh its advertised address.
 
 The emulator's address, often `10.0.2.15`, belongs to its virtual network. A phone on the host computer's Wi-Fi cannot normally reach it. To try pairing in a browser on the computer, forward a local port to the selected TV emulator:
 
@@ -105,13 +132,11 @@ After testing, remove only that forward:
 adb -s emulator-5554 forward --remove tcp:18976
 ```
 
-Do not expose port 8976 or an adb forward to the internet. If the server cannot start, confirm that the app has a private IPv4 connection and that another process is not using its port. These instructions do not establish physical device compatibility.
+Do not expose port 8976 or an adb forward to the internet. If the server cannot start, check its private IPv4 connection and whether another process is using the port.
 
-## Add a playlist
+## Test media
 
-Enter an M3U address or your Xtream credentials through the same setup screen used by the Samsung app. No channels are bundled.
-
-For a first playback test, enter the address of the [public demo playlist](https://shayanline.github.io/OpenIPTV/demo/nasa.m3u). It contains Blender Foundation's Tears of Steel under CC BY 3.0.
+Use the [public demo playlist](https://shayanline.github.io/OpenIPTV/demo/nasa.m3u) for basic playback checks. It contains Blender Foundation's Tears of Steel under CC BY 3.0.
 
 To test the [same playlist from your computer](../demo/nasa.m3u), run this command in the repository root:
 
@@ -129,30 +154,19 @@ Android Emulator maps `10.0.2.2` to the host computer's loopback interface. `loc
 
 Provider requests support HTTP and HTTPS, including redirects and private network addresses. The native network path does not require providers to allow browser CORS requests. Android still validates HTTPS certificates. It does not accept invalid certificates or silently downgrade HTTPS connections.
 
-## Controls
+## Emulator input
 
-| Emulator control | Application behaviour |
-|:--|:--|
-| D-pad arrows | Navigate the existing interface. At the picture, Up and Down change channels. |
-| D-pad centre or Enter | Activate the focused control or use the existing OK action. |
-| Back | Close the keyboard or return through the application stack, then show the exit confirmation. |
-| Play, Pause and Play/Pause | Use the shared playback controls. |
-| Rewind and Fast Forward | Seek finite videos using the existing controls. |
-| System volume buttons | Change Android's media volume. |
+Use the emulator or computer keyboard for text entry. Ordinary fields open the software keyboard only after OK or Enter. Done or Enter confirms editing, while Back dismisses it. Search opens its keyboard on focus and applies queries only on confirmation.
 
-Use the emulator's keyboard controls or your computer keyboard to enter addresses. Moving focus onto a field leaves the software keyboard closed. Press D-pad centre or Enter to edit it, then use Done or Enter to finish. Back dismisses editing without confirming it. The host gives WebView caret movement only while the field is editable, while other remote controls continue through the shared key handlers.
-
-Search opens its keyboard automatically when its query field is entered. Live, Movies and Series apply the query when Done or Enter is pressed. Typing updates the draft without searching, and dismissing the keyboard does not submit it.
+Android volume buttons control media volume. Other remote keys use the shared application handlers.
 
 ## What is included
 
-The port shares M3U and Xtream setup, browsing, search, favourites, settings, translations and finite video resume with the other platforms. Its native management listener also exposes the shared dashboard and pairing protocol. Media3 supplies HLS, DASH and progressive playback, position and duration reporting, pause, seeking, picture fit and playback information. Android media controller play, pause and stop requests pass through the shared app controls.
+Media3 supplies HLS, DASH and progressive playback, seeking, picture fit and playback information. Android media controller requests use the shared app controls.
 
-Media3 reports supported audio and subtitle tracks to the shared playback controls after discovery and whenever selection changes. The controls retain the app's saved language choices and subtitle Off setting. Text cues use the shared caption layer, while bitmap subtitles retain Media3's native renderer. Android 8 and newer also include the software audio fallback described below.
+Audio and subtitle tracks retain saved language choices, including subtitle Off. Text cues use the shared caption layer, while bitmap subtitles use Media3's native renderer. Android 8 and newer also support the software audio fallback below.
 
-Track drawers use the shared offline language registry to show full English reference names and sort by language and track label. ISO 639 aliases such as `en` and `eng` identify the same language, while regional tags retain their qualifiers. Provider names such as Forced and SDH remain visible. Presentation does not change native selection indices or saved track identities.
-
-Playback information reads the current formats as adaptive quality or audio selection changes. Media3 reports SDR, PQ, HDR10, HLG or Dolby Vision when the current format provides the corresponding transfer, static HDR data or codec information. Missing metadata remains unreported instead of retaining an earlier format's value. These values describe the video format and do not establish whether the connected display is outputting HDR.
+Playback information follows current format and track changes. SDR, PQ, HDR10, HLG and Dolby Vision labels require matching metadata. Missing values remain unreported, and a format label does not establish the display's HDR output. Shared track naming and selection rules are documented in [the design notes](design.md#seeking-where-it-can-be-honest).
 
 ## Software audio decoding
 
@@ -176,16 +190,14 @@ adb -s emulator-5554 shell am instrument -w -e class dev.openiptv.tv.AudioDecodi
 
 Live channels expose seeking only when Media3 reports a usable seekable window. Movies, Series and seekable Live channels keep their controls available while buffering. Holding a direction changes the preview, while releasing it commits the final position after the settle period. A replacement Media3 seek can retarget playback before the previous position has finished loading.
 
-Poster details can reuse a cached grid image while requesting a larger version. The native networking adapter preserves the server's Retry-After header so image requests can wait when a provider returns a rate limit response. This cannot supply images that the provider has removed or refused.
-
-Screen fit offers Auto, Fit, Fill and Stretch in that order. Auto is the default for new or unset preferences. It expands narrower Live pictures to fill the screen without discarding pixels, which can stretch genuine 4:3 content. Movies, Series and other finite videos keep their original proportions. Existing saved screen fit choices remain unchanged.
+Poster details reuse cached grid artwork while loading a larger image. Native networking preserves Retry-After for provider rate limits. Screen fit follows the [shared framing policy](design.md#picture-fit).
 
 When the Activity leaves the foreground, the host releases its decoder and media session. Returning recreates the player. Finite videos resume at the captured position, live channels rejoin their current stream and a viewer pause stays paused. Local storage uses a fixed application origin so APK updates retain the existing data. Clearing application data or uninstalling the APK removes it.
 
-The following features are outside this first port:
+The following features are not supported:
 
 - Samsung's AVPlay compatibility repair and its Tizen socket workers are unused. The compatibility setting is hidden on Android.
-- Recording, background playback, DRM account integration and Play Store publication are not added.
+- Recording, background playback and DRM account integration are not supported. Preparing a Play bundle does not publish a listing.
 
 An emulator's decoders do not establish what a physical Android TV supports. A stream with HEVC, AC-3 or another device dependent format may behave differently on the television. Use the sample film to establish basic playback before diagnosing provider streams.
 
@@ -193,7 +205,7 @@ An emulator's decoders do not establish what a physical Android TV supports. A s
 
 Follow the approval gate in [AGENTS.md](../AGENTS.md) before running verification. The [check selection table](testing.md#choosing-local-checks) remains authoritative for shared TypeScript, CSS and packaging changes.
 
-CI builds the debug host, runs `:app:lintDebug` and exercises the native HTTP parser through `:app:testDebugUnitTest`. Release automation builds the unsigned release host, then runs `:app:lintRelease` with the same parser tests through `:app:testDebugUnitTest`. The parser does not depend on a build variant, and the current Gradle configuration creates only debug unit tests. Both workflows reuse Gradle's web build for the other TV gates. Neither workflow runs an Android emulator or certifies physical playback.
+CI builds the debug host and runs `:app:lintDebug` with `:app:testDebugUnitTest`. Release automation builds the signed direct APK, runs `:app:lintRelease` and the same parser tests, then builds the separate Play bundle. The parser does not depend on a build variant, so it uses the available debug unit tests. Both workflows reuse Gradle's web build. Neither runs an emulator or certifies physical playback.
 
 For Android host changes, build the debug APK and run Android lint:
 

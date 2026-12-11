@@ -24,6 +24,9 @@ android/captures/
 *.cer
 *.crt
 *.key
+*.jks
+*.keystore
+.signing/
 profiles.xml
 author-signature.xml
 signature*.xml

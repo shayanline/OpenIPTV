@@ -1,16 +1,10 @@
 # Reporting a security problem
 
-Please report it privately through
-[GitHub's private vulnerability reporting](https://github.com/shayanline/OpenIPTV/security/advisories/new)
-rather than opening an issue, and I will reply as soon as I can. This is one person working on a
-television app in his spare time, so there is no bounty and no service level agreement, only an
-honest attempt to fix what you find.
+Please use [GitHub's private vulnerability reporting](https://github.com/shayanline/OpenIPTV/security/advisories/new). Do not disclose vulnerabilities in public issues. There is no bounty or guaranteed response time.
 
 ## What is worth reporting
 
-The following boundaries matter across the shared app and its TV targets.
-
-The playlist parser in `src/services/m3u.ts` reads text fetched from an address the viewer supplies. Xtream responses, programme information and channel artwork also come from provider controlled addresses. Report a way for any of that content to execute code, expose stored credentials, write outside the intended application data or bypass an authorisation boundary.
+Report ways for provider content to execute code, expose credentials, write outside application data or bypass authorisation. This includes M3U playlists, Xtream responses, programme information and artwork.
 
 Samsung's compatibility service in `src/services/repair.ts` and `wasm/manifest-socket.c` opens a loopback socket only when the opt in repair path needs it. A way to reach that socket from another device or exceed its bounded request handling is worth reporting. The new TV candidates omit the Samsung socket modules.
 
@@ -22,11 +16,11 @@ The Android TV host restricts navigation and its native message bridge to the pa
 
 Android's separate management listener accepts private IPv4 and loopback clients. Host values must use a private IPv4 address, `127.0.0.1` or `localhost`, while foreign Origins are rejected. It bounds request sizes, concurrent clients and connection lifetimes. API requests use the shared pairing and authorisation boundary, while only dashboard assets are served directly. The listener and its clients close when the app backgrounds or exits. Report a way to escape those limits, read other packaged app resources or act without the required device credentials.
 
-The Vega integration kit requires an official SDK project before it becomes an installable package. Review that project's privileges, dependencies and update process before distribution. The kit does not establish that a generated VPKG is secure or compatible with every device.
+Vega distribution requires an official SDK project with its own privilege, dependency and update review. The integration kit does not establish package security or device compatibility.
 
 ## What is not a vulnerability here
 
-Android release APKs are unsigned and must be signed before installation. Keep signing keys and passwords out of source control, public logs and build artifacts. An unsigned download or a signature mismatch when replacing a debug build is not itself a vulnerability.
+Direct Android releases use the project's permanent signing identity. The separate Google Play package uses an upload key and Play App Signing. Keep private keys and passwords out of source control, public logs and build artifacts. A signature mismatch when replacing an older debug or personally signed build is not itself a vulnerability.
 
 A playlist containing content that the viewer has no right to access is not itself a vulnerability in the player. OpenIPTV ships no channels and sends no analytics. Expected network requests include application assets from the hosting origin, the configured playlist or provider API, programme information, streams and artwork. Native remote access can also serve an authorised device on the local network. Report unexpected destinations or disclosure of private data through any of those paths.
 
@@ -34,6 +28,6 @@ Provider CORS restrictions, mixed content blocking and unsupported codecs are co
 
 ## Which versions
 
-The latest published release and `master` receive fixes. Older releases are not maintained. Experimental targets remain candidates until their device acceptance requirements are met, so a downloadable candidate is not a claim of general platform support.
+The latest published release and `master` receive fixes. Older releases are not maintained. Experimental downloads remain subject to the [device acceptance requirements](docs/tv-platforms.md#required-device-acceptance-evidence).
 
 Include the app version, platform, installation route and artifact checksum when available. Remove provider credentials, pairing codes, device keys, serial numbers and private addresses from the initial report. Share sensitive evidence only through the private reporting channel when needed.

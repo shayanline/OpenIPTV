@@ -1,17 +1,25 @@
 # Design notes
 
-Why the interface is shaped the way it is. The source carries the detail, this is the part
-worth reading before changing anything.
+This guide explains the architecture and interaction contracts behind OpenIPTV. Installation belongs in the [platform guides](tv-platforms.md), while check selection belongs in [testing and measurement](testing.md).
 
-The interface follows Samsung's
-[Smart TV design guidelines](https://developer.samsung.com/smarttv/design/design-principles.html)
-and takes its look from [One UI](https://developer.samsung.com/one-ui/index.html).
+The interface follows Samsung's [Smart TV design guidelines](https://developer.samsung.com/smarttv/design/design-principles.html) and [One UI](https://developer.samsung.com/one-ui/index.html).
 
 Shared control layouts center labels and icons. SVG icons use one scale aware optical alignment token for the bundled font. Button labels inherit the control's line height, so their baseline stays consistent with inputs and across font sizes. The same rule applies to list labels, settings fields and option pickers.
 
 ## TV platform identity
 
-The application is shared across Samsung, the browser, the experimental Android TV host and other TV candidates. `src/services/tvTargets.ts` owns web candidate identities, delivery formats and native HLS preferences. Web candidate staging adds an explicit platform marker while retaining the same classic application script and hls.js asset. It removes the Samsung API bootstrap and socket assets. User agent strings never enable device APIs.
+Samsung, Android TV, the browser and experimental targets share one application. Platform integration has the following owners.
+
+| Boundary | Owner |
+|:--|:--|
+| Web target identity, delivery format and HLS preference | `src/services/tvTargets.ts`. |
+| Runtime identity and exit | `src/services/tvPlatform.ts`. |
+| Remote key translation | `src/hooks/useRemote.ts`. |
+| Android networking and player adapters | `src/services/android.ts` and `src/services/androidPlayer.ts`. |
+| Native management transport | `src/services/remoteTransport.ts`. |
+| Pairing, authorisation and dashboard routing | `src/services/remoteServer.ts`. |
+
+Web packaging adds an explicit target marker, retains the shared classic script and hls.js asset, and removes Samsung bootstrap and socket assets. User agent strings never enable device APIs.
 
 The remote adapter normalises platform keys for the shared handler, capture listeners, held keys and playback drawers. Samsung's AVPlay retains priority when available. Other TV profiles prefer native HLS when it is reported as available, while compatibility repair uses hls.js. The current player's generation guards, native startup recovery and saved positions remain shared.
 
@@ -69,13 +77,7 @@ The management dashboard follows the app language's text direction. Its Smart Re
 
 ## Live key laws
 
-A live TV app has two jobs competing for the same four keys: changing channel, which every television gives to up and down, and controlling playback, which [Samsung's media player guidance](https://developer.samsung.com/smarttv/design/media-player.html) gives to the same directions. Answering both at once is how a key ends up meaning two things, and this app used to print both meanings in one line of on screen help.
-
-1. **At the Live picture, up and down always change channel.** This applies while the Live picture is the active surface, including when the channel has failed. In the Live panel they move the highlight because the panel owns those keys. At the finite picture they deliberately do nothing, because there is no next channel.
-2. **OK does the obvious thing where it is pressed.** At the Live picture that is the channel list. At the finite picture it opens the playback deck. On a focused button it is that button.
-3. **Left and right move within the active surface.** At the Live picture, left goes to the channel list and right opens the playback deck. At the finite picture they quick seek ten seconds at a time. In the Live panel, Left moves from channels into categories, while Right enters a category or selects a channel. Poster grids retain spatial arrow movement.
-4. **RETURN always goes back within the active surface.** It clears the Live picture if anything is on it, closes a drawer back to the surface that opened it, closes the deck or panel if open, and closes the application only when there is nothing left to close.
-5. **Physical transport keys keep their semantic meaning on every surface.** Play, Pause, Play or Pause, Stop, Rewind, Fast Forward, Previous and Next do the same thing whether or not the deck is showing.
+Only the highest open surface receives input. The table separates channel navigation from the playback actions described in [Samsung's media player guidance](https://developer.samsung.com/smarttv/design/media-player.html). Finite quick seeks move ten seconds, while poster grids retain spatial arrow movement.
 
 | Surface | Up, Down | Left | Right | OK | Return |
 |:--|:--|:--|:--|:--|:--|
@@ -85,15 +87,13 @@ A live TV app has two jobs competing for the same four keys: changing channel, w
 | Playback deck | Seek bar | Move focus | Move focus | Activate | Close the deck |
 | Panel channel list | The highlight | Categories | Watch | Watch | Back to the picture |
 
-The first law prevents a failed Live channel from trapping the viewer because channel up still moves on while the picture owns input. The panel, Guide, deck, Settings and confirmation receive their own directional events when they are above the picture.
+Failed Live playback retains channel navigation. Return closes the active surface back to its origin and offers app exit only when no surface remains. Physical Play, Pause, Stop, Rewind, Fast Forward, Previous and Next retain their playback meaning on every surface.
 
 `tests/keyLaws.test.tsx` holds the Live and finite picture contracts, while the surface ownership tests pin the delegation boundary.
 
 ## Seeking where it can be honest
 
-The old design had a seek bar drawn from a live window measured off the stream, and it was the least honest thing on the screen. Half of these servers report a window they do not have, so a channel that had just started announced "8 minutes behind" over a picture that was live, and a channel with no window at all showed a bar that could not move. It also spent two of the four directions and a second focus level on skip back and skip forward, which do nothing on most playlists.
-
-What replaced it is seeking where the medium actually supports it.
+Expose seeking only when the engine reports a usable range. Some providers advertise unreliable Live windows, so the interface must not infer a timeline from playlist metadata alone.
 
 **Seeking shares one settling delay.** Held directions update the pending target immediately for Movies, Series episodes and seekable Live TV without sending a seek. Releasing the key starts the 375ms settle period, after which the controller sends the latest position to the engine. Pointer scrubbing uses the same settle period without requiring a key release. Changing direction keeps the pending seek session. Committing a seek requests playback to resume after it lands, including when playback was previously paused. A Pause pressed after that commit takes precedence, even when an older seek must finish before a queued replacement can run. A rejected or timed out seek restores the actual position.
 
@@ -129,27 +129,13 @@ a viewer who opened the list, looked, and decided they were happy where they wer
 
 ## The picture reports on the picture, the banner reports on the channel
 
-One line divides the two overlays, and it is worth stating because they used to overlap:
+The central overlay reports connecting, slow connection, paused or failed playback in words. The bottom banner identifies the channel and its list position, with key hints below it.
 
-- **The middle of the picture** says what is happening to the picture: connecting, still
-  connecting on a slow link, paused, or failed. It sits where the picture is missing, in words
-  rather than in a spinner alone, because a slow connection and a dead channel look identical
-  for the first half minute and the viewer is the one deciding whether to keep waiting.
-- **The banner along the bottom** says which channel this is: the number, the name, where it
-  sits in the list. Nothing else. Underneath it, in a box of its own, what the keys do.
-
-All four picture states share **one surface**, and that is the point rather than a tidy up.
-Connecting and failed used to be separate elements that took turns, and since a failed channel
-is retried automatically they swapped places every few seconds: one card unmounted, another
-mounted somewhere else, and the screen flashed on every cycle. They are the same statement at
-different moments, so they are now the same box and only the words inside it change. A fault
-also has to last half a second before it is worth saying anything about, so the recoverable ones
-that come and go within a frame never appear at all.
+All picture states update one mounted surface so automatic retries do not flash between separate cards. Faults must persist for half a second before appearing.
 
 ## Nothing has to be waited out, and nothing waits for you
 
-One press of RETURN clears every transient thing on screen, all of it at once rather than one
-layer per press. The timers only decide what happens if nobody asks.
+One Return press clears the picture's transient overlays. Timers apply only when the viewer does not dismiss them.
 
 | | Waits | Why |
 |:--|:--|:--|
@@ -268,9 +254,13 @@ Playlists no longer need to be the active one before the phone manages them. `st
 
 ## Xtream VOD experience
 
+### Provider accounts
+
 An Xtream source stores the server, username, password, and preferred live output as typed fields. `services/xtream` is the only boundary that constructs Player API and media addresses. Credentials remain in local settings because the protocol requires them for every request, while cache keys, item identities, diagnostics, errors, remote state snapshots, and fixture responses exclude them. A valid provider `direct_source` is used before a generated media address.
 
 Generated playback addresses preserve the configured server path. An advertised server is retained only as a fallback, while malformed advertisements cannot reject an authenticated account. Cached Live addresses are repaired in memory before catalogue adoption without a network request. The recovery coordinator tries one alternate upstream for an eligible connection failure, then diagnoses, applies HTTP fallback and retries against that upstream without changing the target identity. Terminal refusals retain their existing policy, and missing movie or episode extensions remain absent.
+
+### Browsing and search
 
 Movies and Series are opaque full screen modes beside Live. Entering either mode stops playback and releases the decoder, while returning to Live retunes the remembered channel through the ordinary playback controller. App owns the mode and screen stack, `VodScreen` owns the VOD surface, and `useVodNavigation` owns independent Movie and Series positions.
 
@@ -288,7 +278,11 @@ Live, Movie and Series Search use the same centered status layout before a query
 
 Complete Movie and Series indexes normalize each provider record as the response arrives, rather than retaining the whole raw payload. The raw response is limited to 128 MiB, while retained normalized records share a 12 MiB budget. A single record is also bounded. Parsing yields between short work slices, and complete index requests have a bounded two minute timeout. Category and detail request limits remain unchanged. An index that exceeds these limits fails without publishing partial results.
 
+### Native browser playback
+
 Browser native playback requests anonymous CORS access because cross origin media otherwise hides embedded text tracks. A startup access failure retries once without CORS so providers that permit ordinary video playback can still play. Native track discovery refreshes at metadata, data readiness, canplay and playing events, rebinding listeners if the browser replaces its track lists. Browsers may still omit embedded tracks for unsupported containers or codecs. Playback information identifies native file playback separately from native HLS.
+
+### Details and artwork
 
 Movie and Series details use the cinematic layout with a bounded synopsis, compact genre lines and aligned director and cast rows. Resume labels use the playback timestamp format, which preserves seconds and displays hours when needed. Series continuation shows the episode reference and resume position. Information opens the same full metadata surface as playback controls, where the complete description, credits, poster and backdrop remain available. This surface owns the details drawer level in the application stack and restores the originating action on dismissal. Loading skeletons share the preview and action geometry and retain the poster radius. Favourites remain the final action. Series details keep the same hero geometry while Episodes replaces the poster region with the episode list.
 
@@ -324,17 +318,25 @@ Opening hidden playback controls transfers the first seek preview into the deck,
 
 Poster cache variants share an asset identity when their source, crop policy and aspect ratio match. A detail poster can therefore display its cached grid variant while a larger version loads. Active claims protect these fallback bitmaps, while cache notifications update every subscribed variant. TMDB size paths share the same asset identity without changing the requested network address. HTTP 429 responses and HTTP 503 responses with Retry-After postpone artwork requests for that origin. Waiting jobs release their load slots and remain cancellable, so another image host can continue. Android forwards Retry-After from its native networking adapter.
 
+### Picture fit
+
 Playback aspect choices are Auto, Fit, Fill and Stretch. Auto is the default for new, reset or missing preferences, while an existing saved choice remains unchanged. The shared framing policy uses decoded dimensions, pixel aspect metadata and the display shape. Auto stretches narrower Live video to fill the display without cropping. This deliberately expands genuine 4:3 Live pictures as well as mislabelled widescreen streams. Finite video always preserves its proportions, including IMAX and wider cinematic ratios. Unknown dimensions retain Fit until metadata arrives. Encoded black bars remain because Auto never removes picture pixels.
 
 Browser framing refreshes on metadata, intrinsic video resize and viewport changes. Samsung applies the policy when its player is ready, when stream events arrive and during existing late metadata discovery. Android reports video dimensions and pixel aspect changes through its state bridge, while the same shared policy resolves them to Media3's Fit or Stretch mode. Manual options retain their existing platform behavior.
+
+### Track discovery and loading failures
 
 Android track discovery uses Media3's supported track groups. Snapshots normalize into the same identities as AVPlay and browser tracks. Selection commands carry the playback session and track snapshot revision, so an index from an older list cannot select a different current track. Media3 confirms selection through its next snapshot. Text cues use the shared subtitle layer, while bitmap cues use the native subtitle view. Releasing playback clears track choices and captions.
 
 Playlist loading failures retain the selected content section and keep the application menu available. Selecting Live, Movies, Series or Search retries loading for that context. The recovery page shows the playlist and context above its error, offers Retry and Manage playlists, and places the key guide at the bottom safe edge. The leading arrow moves from Manage playlists to Retry, then from Retry into the menu. Up and Down provide the same action order without wrapping. Exit leaves the underlying menu visibility unchanged while its modal owns input.
 
+### Provider country metadata
+
 Movie, Series and finite Details country flags use only structured provider country metadata. A private table matches normalized ISO2 codes, ISO3 codes, canonical English names and reviewed aliases exactly. The whole field is matched before splitting on `;`, `/`, `|`, `&` or `+`. Each resulting chunk is matched as a whole name before splitting on commas or the word `and` surrounded by whitespace. Unsupported or ambiguous segments are omitted, while recognized list entries retain provider order after deduplication. At most 6 flags appear, and inputs longer than 512 characters are rejected. No country is inferred from a title, group or language, and provider data is never rewritten.
 
-Flags use local bundled URLs without changing the CSP or adding a runtime package. The selected 48 4x3 SVGs from [flag-icons v7.3.2](https://github.com/lipis/flag-icons/tree/v7.3.2) occupy 234266 raw bytes before packaging, excluding square variants, all other flags and library JavaScript or CSS. This acquisition byte metadata is not a measured compressed widget size. The MIT attribution and shipped licence are recorded in [third party notices](../public/THIRD-PARTY-NOTICES.md) and [the flag-icons licence](../public/licenses/flag-icons.txt). Extending support requires updating the private table together with its matching bundled asset.
+Flags use 48 bundled 4x3 SVGs from [flag-icons v7.3.2](https://github.com/lipis/flag-icons/tree/v7.3.2), without a runtime package or CSP change. The [third party notices](../public/THIRD-PARTY-NOTICES.md) and [licence](../public/licenses/flag-icons.txt) retain attribution. Extend the private country table and its bundled assets together.
+
+### Progress and detail drawers
 
 Progress remains synchronous because the playback controller needs it at pause, Stop, hiding, completion, and target changes. Continue watching includes resolved movies and one parent card for the latest resumable Series episode. Completion removes progress, while a restart keeps the previous record until the new session advances for 15 seconds.
 
@@ -352,19 +354,25 @@ Finite playback Details shares that drawer context surface. It keeps playback ru
 
 Provider catalogues remain immutable. `stores/lineup` validates personal records, reconciles stable provider identities, applies sparse overlays, and materialises the effective channels, categories, browse view, search view and number index that every Live consumer reads. M3U records persist only hexadecimal fingerprints, so stream addresses and embedded credentials never enter the personal database.
 
+### Channel numbering
+
 M3U channel numbers use `tvg-chno` when its trimmed value contains only decimal digits and represents a positive safe integer. Missing or invalid values continue from the previous emitted channel number, starting at 1. An increment beyond the safe integer range falls back to the channel's playlist position. Entries without a playable URL do not advance numbering. Provider numbers do not change source order, channel IDs or fingerprints, so number changes preserve saved personal records. Cached M3U text follows the same parsing path without a storage migration.
 
 Xtream Live accepts `num` as a positive safe integer supplied as a JSON number or decimal string. Missing or invalid values retain the existing fallback to the emitted channel's playlist position. Duplicate stream identifiers and entries without identifiers do not consume positions, while duplicate provider numbers remain unchanged. This validation applies when the provider catalogue is fetched. Existing Xtream cache entries retain their saved numbers until the catalogue refreshes.
 
 Numeric tuning gives visible channels with explicit personal number overrides priority over provider numbers. Duplicate provider numbers remain unchanged, with the first visible channel in source order owning the shortcut regardless of sorting. Other duplicates remain available through browsing. Resetting a personal number restores the current provider number. The keypad accepts up to the safe integer range and ignores digits that would exceed it without discarding the number's existing prefix.
 
-Launch starts the personal record read beside the catalogue cache read and publishes only after both are ready, which prevents provider order or names from appearing before personal values. Direction input reads the materialised arrays and maps without opening IndexedDB. A committed mutation updates memory immediately, then one idle transaction advances the durable revision. A failed transaction restores the latest durable revision and preserves unavailable records. On the television, visibility and ordering writes apply optimistically, keep navigation interactive while the write is queued, and roll back to that durable state silently; explicit rename and number forms still report their own save failures. The paired phone keeps its existing Retry surface.
+### Mutation and ordering
+
+Launch starts the personal record read beside the catalogue cache read and publishes only after both are ready, which prevents provider order or names from appearing before personal values. Direction input reads the materialised arrays and maps without opening IndexedDB. A committed mutation updates memory immediately, then one idle transaction advances the durable revision. A failed transaction restores the latest durable revision and preserves unavailable records. Television visibility and ordering writes roll back silently without blocking navigation. Rename and number forms report save failures, while the paired phone retains its Retry surface.
 
 Reorder starts from the materialised category sequence. Picking up and releasing a row without movement leaves its order mode and revision unchanged. Placements that reproduce the provider sequence compact to no stored placements while the explicit Custom mode is retained, so Edit custom order stays available until another mode is chosen. VOD placement commits carry the provider item sequence because the lineup store does not own those catalogue rows. Live channel and category management share one row foundation on the television Settings and the paired phone. Playlist and category rows split into a primary open control and a separate menu control, while device, channel and unavailable rows are a single button that opens their actions. Playlist adds, renames and edits open as short overlays over the mounted list. Normal list headers keep only Search, while a scoped Playlist settings group holds the saved order and visibility preferences for the current playlist. The order setting opens a dialog whose options save on selection, Edit custom order appears only while Custom is the saved mode, and dedicated views such as Custom Order and visibility keep their own workflow, bulk category actions and Done control.
 
 Provider detail editors and ordering views offer a tonal Reset button. In a detail editor Reset restores the draft fields to provider values until Save applies them, so Cancel keeps the persisted values. The read only channel context groups the original provider number badge with the provider name. Category context shows the original provider name.
 
 Ordering Reset clears only the current section's or category's saved placements and returns that list to provider order through the optimistic queue. Choosing Custom again starts from provider order. Other names, numbers, visibility, memberships and sections remain unchanged.
+
+## Layout and navigation
 
 All TV and laptop app pages share a 48px safe margin on every display edge, including the application menu, playback overlays, forms and dropdowns. Backgrounds can fill the display. The inner Return button has 48px between its outer edge and the display, with another 48px between the button and its divider. Internal content gutters remain separate from these screen margins. A Settings page reserves its safe margin outside the scrolling body so its contents cannot scroll through the protected display edges.
 
@@ -396,6 +404,8 @@ Appearance owns which content sections the television offers and when an empty c
 
 Successful Movie and Series content loads remember empty categories in one small catalogue cache record per playlist and source version. This record hydrates before category preparation completes, so a restart does not display previously discovered empty rows first. Disabling Hide empty categories reveals those rows without deleting the observations, while enabling it reapplies them. Background playlist refresh and reselection preserve the record. An explicit playlist refresh clears it and fences older requests and cached content, so those results cannot immediately restore an outdated empty verdict. Inspecting an empty category in TV or phone content management reads the provider again, updates shared active content and removes the empty observation if titles have returned. Manual category visibility remains separate.
 
+## Durable writes and migration
+
 Durable state changes only after a personal record read or a completed write transaction. Category refreshes reconcile against the current live overlay, so they cannot replay the launch record over later edits. Playlist changes, removal and reset cancel queued work, drain mutation promises, wait for an active write, then perform destructive cleanup. A stale completion cannot publish under a newer playlist owner or recreate a deleted record.
 
 Migration ownership remains with each final state reader. Settings converts legacy playlist addresses, records old alphabetical intent and retains hidden category fields until the matching personal lineup record commits. Compact personal state validates favourites, last playback and bounded progress, while durable lineup parsing keeps known version 1 fields and retained unavailable references. A failed or interrupted write leaves legacy input available for the next launch. A repeated completed launch makes no durable change.
@@ -403,6 +413,8 @@ Migration ownership remains with each final state reader. Settings converts lega
 Live channel selection updates memory immediately and keeps its short launch key synchronous. Serializing the full personal record waits for idle time, with later selections coalesced into one save. Any other personal save includes the latest selection and cancels the queued save, while reset cancels it before removing stored data. Paired device presence is also a memory snapshot between device mutations, so React's subscription reads do not repeatedly parse storage during channel feedback.
 
 M3U overlay references use hexadecimal fingerprint identities rather than provider ids that may contain stream addresses. Reconciliation checks a complete fingerprint before considering a unique base fingerprint, while occurrence suffixes never fall back to another occurrence. Ambiguous overrides and memberships remain unavailable for explicit viewer action.
+
+## Cache budgets and artwork workload
 
 The IndexedDB cache has a fixed 24 MiB budget split into 12 MiB for playlists and catalogue data, 8 MiB for JPEG poster derivatives, and 4 MiB for PNG logo derivatives. Each class evicts its own least recently used entries, so poster browsing cannot evict the catalogue needed at launch. Diagnostics reports total usage and each class.
 
@@ -543,35 +555,17 @@ are one box in two parts.
 
 ## Why a web app
 
-A Tizen web app is a packaged web app, so a TV player can be written with ordinary web tooling.
-The part worth owning is playback. On the TV this uses `webapis.avplay`, the hardware pipeline,
-which is considerably more forgiving of awkward manifests than the browser engine in the same
-firmware: long sliding windows, unusual sequence numbering and mid stream discontinuities are all
-common in live playlists and all defeat a software player sooner or later.
-
-On a desktop there is no AVPlay, so hls.js drives a plain `<video>`. Same UI, same playlist,
-instant reload, real dev tools.
+A packaged web app keeps the interface and development tools shared across platforms. Samsung playback uses the native `webapis.avplay` pipeline, while the desktop browser uses hls.js and `<video>`. Native playback handles TV codecs and stream behaviours that desktop testing cannot establish.
 
 ## One artifact, built for the floor
 
-The supported range is Tizen 5.5 and newer, which is seven browser engines.
-`scripts/tv/platforms.json` is the only place that table is written down, and prose restating it
-has been wrong before.
+The supported engines are defined only in `scripts/tv/platforms.json`. The shared build targets es2019, and CSS must work on the oldest supported engine. The engine gate tests the range endpoints. Additional engine specific behaviour requires corresponding matrix coverage.
 
-Consistency does not come from testing seven televisions, it comes from having nothing that can
-differ between them. The build targets es2019 and the stylesheet uses nothing newer than the
-oldest engine can do, so every later set runs a strict superset of what the app asks for and a
-middle year cannot fail in a way both ends pass. That is why the engine gate tests two engines
-rather than seven.
-
-The flex gap probe remains the layout compatibility branch and has a gate of its own. Adaptive artwork capacity changes the amount of work admitted by the same scheduler on every engine, using optional hardware hints and observed responsiveness. It preserves one application path across model years. The simulator's base TV approximation and viewer experience goals are documented in [testing and measurement](testing.md). Additional engine specific behavior still needs coverage in the matrix.
+Flex gap has a runtime probe and a separate layout gate. Adaptive artwork limits use the same scheduler across model years, with optional hardware hints and observed responsiveness. See [testing and measurement](testing.md) for gate scope and hardware evidence.
 
 Marquee geometry reads share one animation frame and complete before overflow state writes, so a column replacement does not interleave each label's measurement with another label's style update. Fitted and vertical text avoid computed direction reads. Number formatters are reused per locale, and the language option array is already in its tested English name order when the module loads.
 
-Not every difference is testable in a browser, and the three that are not are on the Diagnostics
-screen in Settings instead: what the set says it is, whether flex gap survived, and every key the
-remote actually sends. "The yellow button does nothing on my TV" is not answerable by reading the
-source and takes about four seconds from that screen.
+Diagnostics reports the device identity, flex gap result and raw remote key codes for problems that require evidence from a real TV.
 
 ## Not there yet
 
