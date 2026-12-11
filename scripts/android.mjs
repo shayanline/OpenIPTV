@@ -172,7 +172,7 @@ async function main() {
     adb,
     [
       "-s", serial, "shell", "am", "start", "-W", "-n",
-      "shayanline.openiptv.direct/dev.openiptv.tv.MainActivity",
+      "apk.shayanline.openiptv/dev.openiptv.tv.MainActivity",
     ],
     env,
   );
