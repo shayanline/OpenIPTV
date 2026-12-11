@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="description" content="How OpenIPTV handles app data, content provider connections and support enquiries.">
+    <title>Privacy Policy | OpenIPTV</title>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    <style>
+      @font-face {
+        font-family: "Google Sans";
+        src: url("./fonts/GoogleSans-Latin-Regular.woff2") format("woff2");
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: "Google Sans";
+        src: url("./fonts/GoogleSans-Latin-SemiBold.woff2") format("woff2");
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+      }
+
+      :root {
+        color-scheme: dark;
+        --background: #0a0a0b;
+        --surface: #18181c;
+        --text: #f5f5f7;
+        --muted: #b7b7c0;
+        --accent: #a5c8ff;
+        --border: #35353c;
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        color: var(--text);
+        background: radial-gradient(ellipse at top left, #18243a 0, transparent 42rem), var(--background);
+        font-family: "Google Sans", sans-serif;
+        font-size: 1.0625rem;
+        line-height: 1.7;
+      }
+      main { width: min(100% - 3rem, 47rem); margin: 0 auto; padding: 3rem 0 4rem; }
+      header { padding-bottom: 1.75rem; border-bottom: 1px solid var(--border); }
+      .brand { display: inline-flex; align-items: center; gap: 0.75rem; color: var(--text); text-decoration: none; font-weight: 600; }
+      .brand img { width: 2.5rem; height: 2.5rem; }
+      h1 { margin: 1.75rem 0 0.35rem; font-size: clamp(2.2rem, 6vw, 3.5rem); line-height: 1.12; letter-spacing: -0.035em; font-weight: 600; }
+      h2 { margin: 2.25rem 0 0.65rem; font-size: 1.3rem; line-height: 1.3; font-weight: 600; }
+      p { margin: 0 0 1rem; }
+      .updated, footer { color: var(--muted); font-size: 0.9375rem; }
+      .summary { margin-top: 1.75rem; padding: 1.25rem 1.5rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--surface); }
+      .summary p:last-child { margin-bottom: 0; }
+      a { color: var(--accent); text-underline-offset: 0.18em; overflow-wrap: anywhere; }
+      a:hover { text-decoration-thickness: 2px; }
+      a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
+      footer { margin-top: 2.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+      @media (max-width: 480px) {
+        main { width: calc(100% - 2rem); padding-top: 1.5rem; }
+        .summary { padding: 1rem; }
+      }
+      @media print {
+        :root { --text: #111; --muted: #444; --accent: #111; --border: #ccc; --surface: #fff; }
+        body { background: #fff; }
+        main { width: 100%; padding: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a class="brand" href="https://github.com/shayanline/OpenIPTV">
+          <img src="./icon.svg" alt="" width="40" height="40">
+          <span>OpenIPTV</span>
+        </a>
+        <h1>Privacy policy</h1>
+        <p class="updated">Last updated <time datetime="2026-12-11">11 December 2026</time>.</p>
+      </header>
+
+      <section class="summary" aria-label="Overview">
+        <p>This policy covers the OpenIPTV app for Android TV and Google TV, maintained by Shayan Khaksar.</p>
+        <p>The app does not send your personal data to the developer or add advertising or usage analytics.</p>
+      </section>
+
+      <section aria-labelledby="device-data">
+        <h2 id="device-data">Information on your device</h2>
+        <p>OpenIPTV stores your playlists, provider credentials, preferences, favourites, lineup edits and playback history on your device. It also caches catalogue information and artwork to improve loading. Pairing records for authorised remote devices are stored locally.</p>
+        <p>This app data is not uploaded to an OpenIPTV account or developer server.</p>
+      </section>
+
+      <section aria-labelledby="providers">
+        <h2 id="providers">Content providers</h2>
+        <p>When you add a source or play content, the app connects to your chosen providers and the services they use for streams, programme guides and artwork. Those services receive the requests needed to deliver their content, which may include your IP address, the app version and credentials you configured for that service.</p>
+        <p>Provider accounts and their data handling are governed by the provider's own privacy policy. OpenIPTV does not operate those services.</p>
+      </section>
+
+      <section aria-labelledby="remote-access">
+        <h2 id="remote-access">Remote access</h2>
+        <p>If you enable remote access, devices you pair can use the app's management and playback controls over your local network. Pairing information is kept on your devices. You can revoke a paired device from the app.</p>
+        <p>Remote access uses HTTP on the local network. Enable it only on a network you trust and do not expose it to the internet.</p>
+      </section>
+
+      <section aria-labelledby="deletion">
+        <h2 id="deletion">Data retention and deletion</h2>
+        <p>You can remove the TV's saved app data by clearing OpenIPTV's Android app storage or uninstalling it. Cached catalogue information and artwork may also be removed automatically. Clear site data in a paired browser to remove the information stored there.</p>
+        <p>The developer does not receive a backup of your app data. Deleting OpenIPTV does not delete an account or records held by your content provider.</p>
+      </section>
+
+      <section aria-labelledby="support">
+        <h2 id="support">Support enquiries</h2>
+        <p>If you contact <a href="mailto:sh.khaksar95@gmail.com">OpenIPTV support</a>, the developer receives your email address and the information you include so that your enquiry can be answered. Support messages may be retained to manage your enquiry. You can use the same address to request their deletion.</p>
+        <p>Do not send provider passwords, pairing codes or playlist addresses containing credentials.</p>
+      </section>
+
+      <section aria-labelledby="children">
+        <h2 id="children">Children's privacy</h2>
+        <p>The privacy practices described here apply to all app users. OpenIPTV does not supply channels or subscriptions. Parents and guardians should ensure that the providers and content chosen for children are appropriate for them.</p>
+      </section>
+
+      <section aria-labelledby="platforms">
+        <h2 id="platforms">Platform services and this page</h2>
+        <p>Google Play and Android services handle information under their own terms and <a href="https://policies.google.com/privacy">Google's privacy policy</a>. This policy page is hosted on GitHub Pages, whose hosting service may process standard request logs under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</p>
+      </section>
+
+      <section aria-labelledby="changes">
+        <h2 id="changes">Policy updates</h2>
+        <p>Changes to this policy will be published on this page with an updated date.</p>
+      </section>
+
+      <footer>
+        <p>You can read the source code and report app issues in the <a href="https://github.com/shayanline/OpenIPTV">OpenIPTV repository</a>.</p>
+      </footer>
+    </main>
+  </body>
+</html>
