@@ -34,7 +34,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = if (distribution == "play") "dev.openiptv.tv.play" else "dev.openiptv.tv"
+        applicationId = if (distribution == "play") "shayanline.openiptv" else "shayanline.openiptv.direct"
         minSdk = 23
         targetSdk = 36
         versionCode = apkVersionCode

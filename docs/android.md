@@ -16,8 +16,8 @@ The two editions use separate Android package identities and can be installed to
 
 | Edition | Launcher name | Application ID |
 |:--|:--|:--|
-| Direct APK | OpenIPTV Direct | `dev.openiptv.tv`. |
-| Google Play | OpenIPTV | `dev.openiptv.tv.play`. |
+| Direct APK | OpenIPTV Direct | `shayanline.openiptv.direct`. |
+| Google Play | OpenIPTV | `shayanline.openiptv`. |
 
 Each edition has its own playlists, preferences and paired devices. Neither replaces the other or shares its saved data. The Google Play bundle is prepared for submission, but no Play Store listing is published by this workflow.
 
@@ -57,7 +57,7 @@ To build without an emulator:
 npm run android:build
 ```
 
-The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk` with application ID `dev.openiptv.tv`. Updates preserve saved data when the signing certificate and version code satisfy the [update requirements](#updates-and-rollback). Keep your local debug keystore because another computer may use a different key.
+The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk` with application ID `shayanline.openiptv.direct`. Updates preserve saved data when the signing certificate and version code satisfy the [update requirements](#updates-and-rollback). Keep your local debug keystore because another computer may use a different key.
 
 You can also open the repository's `android/` directory in Android Studio and run the `app` configuration. Run `npm ci` from the repository root first. Gradle invokes `npm run build` automatically, so Node and npm must be on the IDE's Gradle process path. If macOS launches Android Studio without your shell's Node configuration, use the npm command from your terminal instead. Gradle also accepts `-PnpmExecutable=/absolute/path/to/npm` when you configure the corresponding Node directory on `PATH`.
 
@@ -98,7 +98,7 @@ Build the separate Play edition using the same protected key as its upload ident
 OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:play
 ```
 
-Upload `build/android-play/OpenIPTV-google-play.aab` to the app registered as `dev.openiptv.tv.play`. Enable Play App Signing and let Google manage the distribution key. The direct APK keeps its original key and package identity. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
+Upload `build/android-play/OpenIPTV-google-play.aab` to the app registered as `shayanline.openiptv`. Enable Play App Signing and let Google manage the distribution key. The direct APK retains its own package identity and project signing key. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
 
 Complete developer account verification, the TV listing, privacy policy, Data safety, content rating and app access declarations before requesting review. Google may require testing before production access. Obtain approval of the exact listing and declarations before submission.
 
@@ -111,6 +111,8 @@ Updates within an edition retain its application ID and signing certificate and 
 Do not uninstall the existing app or clear its storage to bypass a signature or downgrade error without accepting the loss of its saved data. Keep the previous APK, its checksum and its signing identity for recovery. Android can refuse an older version code, so retaining an APK does not guarantee that an in place downgrade is possible.
 
 Google Play updates apply only to the Play edition. Install the signed APK to update the direct edition.
+
+Earlier development packages used `dev.openiptv.tv`. The new editions install separately and do not migrate its saved data.
 
 ## Pair a browser with the Android app
 
@@ -183,7 +185,7 @@ After final verification approval, the `AudioDecodingTest` instrumented test che
 ```bash
 ./gradlew :app:assembleDebugAndroidTest
 adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb -s emulator-5554 shell am instrument -w -e class dev.openiptv.tv.AudioDecodingTest dev.openiptv.tv.test/androidx.test.runner.AndroidJUnitRunner
+adb -s emulator-5554 shell am instrument -w -e class dev.openiptv.tv.AudioDecodingTest shayanline.openiptv.direct.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ## Playback and artwork

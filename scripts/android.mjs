@@ -170,7 +170,10 @@ async function main() {
   await run(adb, ["-s", serial, "install", "-r", apk], env);
   await run(
     adb,
-    ["-s", serial, "shell", "am", "start", "-W", "-n", "dev.openiptv.tv/.MainActivity"],
+    [
+      "-s", serial, "shell", "am", "start", "-W", "-n",
+      "shayanline.openiptv.direct/dev.openiptv.tv.MainActivity",
+    ],
     env,
   );
 }

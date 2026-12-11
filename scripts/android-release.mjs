@@ -13,7 +13,9 @@ export function packageAndroidRelease(root, distribution = "direct") {
   const outputs = Array.isArray(metadata?.elements) ? metadata.elements : [];
   const [output] = outputs;
   if (
-    metadata?.applicationId !== (play ? "dev.openiptv.tv.play" : "dev.openiptv.tv") ||
+    metadata?.applicationId !== (
+      play ? "shayanline.openiptv" : "shayanline.openiptv.direct"
+    ) ||
     outputs.length !== 1 ||
     output?.outputFile !== "app-release.apk" ||
     output.versionName !== version ||

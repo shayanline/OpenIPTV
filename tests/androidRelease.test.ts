@@ -9,7 +9,7 @@ let root: string;
 let source: string;
 let ffmpegSource: string;
 const metadata = (overrides: Record<string, unknown> = {}) => ({
-  applicationId: "dev.openiptv.tv",
+  applicationId: "shayanline.openiptv.direct",
   elements: [{
     outputFile: "app-release.apk",
     versionCode: 42,
@@ -53,7 +53,7 @@ test("the Android download preserves APK bytes and provides a usable checksum an
     .toMatchObject({
       version: "2.0.0",
       versionCode: 42,
-      applicationId: "dev.openiptv.tv",
+      applicationId: "shayanline.openiptv.direct",
       sha256: checksum,
       ffmpegSource: { artifact: sourceArtifact, sha256: sourceChecksum },
       distribution: "direct",
@@ -87,7 +87,7 @@ test.each([
 test("a Play bundle has a separate identity and cannot replace the direct download", () => {
   const direct = packageAndroidRelease(root);
   const directBytes = readFileSync(direct);
-  writeMetadata(metadata({ applicationId: "dev.openiptv.tv.play" }));
+  writeMetadata(metadata({ applicationId: "shayanline.openiptv" }));
   const bundleDirectory = join(root, "android/app/build/outputs/bundle/release");
   mkdirSync(bundleDirectory, { recursive: true });
   const bundleBytes = Buffer.from("Play bundle fixture");
@@ -98,7 +98,7 @@ test("a Play bundle has a separate identity and cannot replace the direct downlo
   expect(readFileSync(direct).equals(directBytes)).toBe(true);
   expect(JSON.parse(readFileSync(join(root, "build/android-play/OpenIPTV-google-play.json"), "utf8")))
     .toMatchObject({
-      applicationId: "dev.openiptv.tv.play",
+      applicationId: "shayanline.openiptv",
       distribution: "play",
       artifact: "OpenIPTV-google-play.aab",
       signing: "upload-key",
