@@ -1,6 +1,6 @@
 # Working on OpenIPTV
 
-An IPTV player for Samsung Tizen TVs and Android TV, with the same shared build available in a desktop browser. Additional TV targets share that application source and remain experimental candidates until the device acceptance gates in [TV installation and publishing](docs/tv-platforms.md) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
+An IPTV player for Samsung Tizen TVs and Android TV, with the same shared build available in a desktop browser. Additional TV targets share that application source and remain experimental candidates until the [device acceptance gates](docs/testing.md#platform-acceptance-evidence) are satisfied. It ships with no channels. The viewer adds an extended M3U address and the app plays what that playlist contains, without interpreting or rewriting any name, group or country.
 
 React 19, TypeScript, zustand, Vite, Biome, Vitest. hls.js is loaded only when the HTML video path needs it. Samsung AVPlay, Android Media3 and native HLS on other TVs avoid it. A runtime dependency is a deliberate decision because a television compiles and runs it whenever the app needs it.
 
@@ -11,6 +11,8 @@ Use the Node.js version pinned in `.nvmrc`. Supported versions are declared in `
 `README.md` serves repository visitors and people deciding whether to install and use OpenIPTV. Lead with product value, screenshots, supported playlist sources, the easiest installation path, and concise guidance that helps someone start watching.
 
 Keep implementation decisions, internal architecture, cache and retry timing, socket lifecycle, and engineering rationale in [the design notes](docs/design.md), [the testing notes](docs/testing.md), source code, or contributor documentation. Include technical detail in the README only when a user needs it to try, install, configure, or recover the application. Use GitHub links, alerts, tables, keycaps, and collapsed details when they make the user path faster to scan.
+
+Platform installation guides serve the same consumer audience. Keep package naming rationale, source builds, CI configuration and maintainer release procedures in contributor documentation rather than explaining project decisions to viewers.
 
 ## Changelog
 
@@ -47,7 +49,7 @@ drops it from a production build, so it cannot be conjured onto a television.
 
 `npm run tv` runs the built app in a desktop browser with Tizen APIs shimmed and the application viewport fixed. It does not emulate TV hardware. `npm run tv:engines` verifies browser compatibility independently.
 
-`npm run android:run` builds and installs the shared app in one running Android TV emulator. It refuses phones and physical devices. The [Android guide](docs/android.md) owns SDK setup, native checks and release signing. `npm run android:release` creates the signed direct APK, while `npm run android:play` creates a signed upload bundle with a separate application ID. Both require a permanent signing identity and do not publish automatically. Keep Android bridge integration in `services/android`, its player adapter in `services/androidPlayer` and recovery policy in the shared playback controller.
+`npm run android:run` builds and installs the shared app in one running Android TV emulator. It refuses phones and physical devices. The [Android development guide](docs/android-development.md) owns SDK setup and native checks, while [publishing](docs/publishing.md#android-releases) owns release signing. `npm run android:release` creates the signed direct APK, while `npm run android:play` creates a signed upload bundle with a separate application ID. Both require a permanent signing identity and do not publish automatically. Keep Android bridge integration in `services/android`, its player adapter in `services/androidPlayer` and recovery policy in the shared playback controller.
 
 `npm run tv:bench` runs desktop diagnostic and functional journeys. `npm run tv:quick` gives a smaller sample of Live navigation, VOD grid and cached startup. Both require final verification approval. Their exit status checks recording integrity and functional coverage, without a TV performance verdict. The estimated performance budget, floor and reference commands have been retired.
 

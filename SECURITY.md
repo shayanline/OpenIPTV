@@ -20,7 +20,7 @@ Vega distribution requires an official SDK project with its own privilege, depen
 
 ## What is not a vulnerability here
 
-Direct Android releases use the project's permanent signing identity. The separate Google Play package uses an upload key and Play App Signing. Keep private keys and passwords out of source control, public logs and build artifacts. A signature mismatch when replacing an older debug or personally signed build is not itself a vulnerability.
+A signature mismatch between Android builds from different sources is not itself a vulnerability.
 
 A playlist containing content that the viewer has no right to access is not itself a vulnerability in the player. OpenIPTV ships no channels and sends no analytics. Expected network requests include application assets from the hosting origin, the configured playlist or provider API, programme information, streams and artwork. Native remote access can also serve an authorised device on the local network. Report unexpected destinations or disclosure of private data through any of those paths.
 
@@ -28,6 +28,6 @@ Provider CORS restrictions, mixed content blocking and unsupported codecs are co
 
 ## Which versions
 
-The latest published release and `master` receive fixes. Older releases are not maintained. Experimental downloads remain subject to the [device acceptance requirements](docs/tv-platforms.md#required-device-acceptance-evidence).
+The latest published release and `master` receive fixes. Older releases are not maintained. See [platform availability](docs/tv-platforms.md) for experimental downloads.
 
 Include the app version, platform, installation route and artifact checksum when available. Remove provider credentials, pairing codes, device keys, serial numbers and private addresses from the initial report. Share sensitive evidence only through the private reporting channel when needed.

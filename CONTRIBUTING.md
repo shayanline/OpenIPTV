@@ -28,9 +28,9 @@ Report vulnerabilities privately through the [security policy](SECURITY.md).
 
 Follow the [platform architecture](docs/design.md#tv-platform-identity) for identity, remote keys, playback and native management transports. Keep recovery and pairing policy in the shared application.
 
-Use the [Android guide](docs/android.md) for native setup and signing, the [LG build guide](docs/tv-platforms.md#build-the-lg-package-locally) for IPK packaging, and the [Vega guide](docs/tv-platforms.md#amazon-vega-integration-kit) for SDK integration. Preserve published app IDs and signing identities.
+Use the [Android development guide](docs/android-development.md) for native setup, the [LG build instructions](#build-an-lg-webos-package) for IPK packaging, and the [Vega integration instructions](#integrate-amazon-vega) for SDK projects. The [publishing guide](docs/publishing.md) covers release signing and store submission. Preserve published app IDs and signing identities.
 
-Keep experimental labels until the [device acceptance requirements](docs/tv-platforms.md#required-device-acceptance-evidence) are met. Respect the [direct pairing restrictions](docs/tv-platforms.md#direct-pairing-and-the-management-dashboard) and obtain partner documentation before implementing private VIDAA or VIZIO APIs. Never commit signing keys, device credentials, provider logins or SDK account material.
+Keep experimental labels until the [device acceptance requirements](docs/testing.md#platform-acceptance-evidence) are met. Respect the [native management restrictions](docs/design.md#native-management-support) and obtain partner documentation before implementing private VIDAA or VIZIO APIs. Confirm remote keys, text input, exit, networking permissions, media support and updates against those vendor contracts. Never commit signing keys, device credentials, provider logins or SDK account material.
 
 ## Build and sign a Samsung TV package
 
@@ -48,6 +48,34 @@ TV_IP=192.168.0.10 npm run deploy
 ```
 
 Run `npm run package` when you only need `build/OpenIPTV.wgt`. The deployment command installs and launches the app on the selected TV, so use it only when you intend to update that device.
+
+## Build an LG webOS package
+
+Install the [webOS CLI](https://www.npmjs.com/package/@webos-tools/cli) and select its TV profile. Use the Node version in `.nvmrc`, install dependencies with `npm ci`, and make Chrome or Chromium available for icon generation.
+
+```sh
+npm run package:webos
+```
+
+The command builds the shared app and runs `ares-package`. Files and checksums appear in `build/ports/`. Keep the app ID in `platforms/webos/appinfo.json` stable for updates. The displayed version comes from `package.json`.
+
+To install the package on a registered TV, use the [LG setup instructions](docs/tv-platforms.md#install-on-lg-webos), then run the deployment helper with that device's name.
+
+```sh
+npm run deploy:webos -- --device=living-room --package=/path/to/OpenIPTV-webos-experimental.ipk
+```
+
+## Integrate Amazon Vega
+
+1. Install Amazon's current [Vega developer tools](https://developer.amazon.com/docs/vega/2.0/vega-get-started) and create the official WebView project template. Retain its dependency versions, registration and build configuration.
+2. Add the WebView dependency supported by that SDK. Copy `vega-wrapper/App.tsx` from the integration kit into the generated project's app entry point.
+3. Copy the extracted web app into `assets/openiptv/`, excluding `vega-wrapper/`. Keep `index.html`, assets, fonts and licence files together.
+4. Merge `vega-wrapper/services.toml` into the generated manifest without duplicating tables or removing template declarations. Confirm services against the [WebView setup guide](https://developer.amazon.com/docs/vega/0.24/overview-of-webview.html).
+5. Build and install through Vega Studio using the generated project's documented workflow. This repository does not generate a VPKG without that SDK project.
+
+The wrapper enables storage, remote system keys and playback after channel selection. It removes the WebView before the shared app exits. See the [WebView API reference](https://developer.amazon.com/docs/vega-api/0.24/webview-component-reference). Include the SDK dependency notices and licence texts before distributing a VPKG.
+
+Amazon disables HTTP communications by default in recent WebView releases. Plain HTTP providers require SDK networking configuration and device testing using Amazon's [HTTP guidance](https://developer.amazon.com/docs/vega/0.24/develop-your-app-with-webview.html). Do not claim arbitrary playlist compatibility before that work is complete.
 
 ## Refresh README screenshots
 

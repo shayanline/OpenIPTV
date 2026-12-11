@@ -63,11 +63,11 @@ Alternatively, use [TizenBrew Installer Desktop](https://github.com/reisxd/Tizen
 
 Download `OpenIPTV-android.apk` from a [signed release](https://github.com/shayanline/OpenIPTV/releases) and install it on your TV. No Android Studio or local signing is needed. See the [Android installation guide](docs/android.md#install-on-a-tv) for details.
 
-The app targets Android 6.0 and newer. Physical device compatibility still requires acceptance testing. The [Android guide](docs/android.md) also covers emulator setup, audio support and updates.
+The app targets Android 6.0 and newer. Supported media formats depend on the TV. The [Android guide](docs/android.md) covers compatibility and updates.
 
 ## Other TV platforms
 
-LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega have experimental downloads with additional installation or partner requirements. See the [TV platform guide](docs/tv-platforms.md) for packages, limitations and setup. These downloads do not establish device compatibility or store approval.
+LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega have experimental downloads with additional installation or partner requirements. See the [TV platform guide](docs/tv-platforms.md) for packages, limitations and setup. Compatibility varies by TV.
 
 ## Updates
 

@@ -5,7 +5,7 @@ GitHub releases and TV store submissions are separate processes.
 - A version tag runs `.github/workflows/release.yml`, which builds the unsigned Samsung widget, signed Android APK, Play upload bundle and experimental TV packages. It attaches direct downloads and checksums, then deploys the browser demo. Android needs permanent signing secrets, while Samsung packaging needs no Tizen SDK.
 - Samsung store submission is manual through TV Seller Office. Build and sign the submission locally, then use `npm run store:assets` to prepare its images.
 
-This guide covers release automation and Samsung submission. Use the [Android signing guide](android.md#release-apks-and-signing) and [TV platform release guide](tv-platforms.md#release-and-official-distribution) for other targets.
+This guide is for release maintainers. App installation belongs in the [README](../README.md), [Android guide](android.md) and [experimental TV guide](tv-platforms.md).
 
 ## Samsung seller account
 
@@ -24,7 +24,7 @@ Create certificates through Tizen Studio with Samsung Certificate Extension 2.0.
 
 ## Workflow setup
 
-Keep the `release` environment for release approval rules. Enable GitHub Pages with GitHub Actions as its source and use the `github-pages` environment for deployments. GitHub publishing uses the built in token. Configure the [Android signing secrets](android.md#release-apks-and-signing) before a release run.
+Keep the `release` environment for release approval rules. Enable GitHub Pages with GitHub Actions as its source and use the `github-pages` environment for deployments. GitHub publishing uses the built in token. Configure the [Android signing secrets](#android-releases) before a release run.
 
 Manual runs produce the following Actions artifacts after their builds and checks succeed. Extract the outer archive before choosing a platform file.
 
@@ -37,9 +37,50 @@ Manual runs produce the following Actions artifacts after their builds and check
 
 The Android release uses `package.json` for its displayed version and the release workflow run number for its numeric version code. A rerun keeps that run's version code. If the workflow is replaced or releases are built elsewhere, choose a code greater than the last distributed Android build through `OPENIPTV_ANDROID_VERSION_CODE`. The value must be between 1 and 2100000000. Debug and local builds default to 1 when no value is provided.
 
-The workflow signs Android artifacts with the permanent project key but never submits to Google Play. Do not substitute an ephemeral debug key or include private signing material in downloadable artifacts. Follow the [Play submission guide](android.md#google-play-submission) for the separate package identity and store requirements.
+The workflow signs Android artifacts with the permanent project key but never submits to Google Play. Do not substitute an ephemeral debug key or include private signing material in downloadable artifacts. Follow the [Play submission instructions](#google-play-submission) for store requirements.
 
-Manual runs skip public deployment by default. Clear `dry-run` to redeploy the browser demo from the selected ref without creating a release. The workflow does not deploy hosted TV candidates to production URLs or submit anything to a vendor store. Use the [candidate release rehearsal](tv-platforms.md#release-and-official-distribution) and obtain approval before changing a launch URL or submitting a listing.
+Manual runs skip public deployment by default. Clear `dry-run` to redeploy the browser demo from the selected ref without creating a release. The workflow does not deploy hosted TV candidates to production URLs or submit anything to a vendor store. Use the [candidate release rehearsal](#experimental-tv-releases) and obtain approval before changing a launch URL or submitting a listing.
+
+## Android releases
+
+Create a permanent release identity once, before distributing the first signed APK.
+
+```bash
+npm run android:signing
+```
+
+The command creates `.signing/android-release.p12` and `.signing/android-release.json` without printing credentials or replacing existing keys. Both files are ignored by Git. Back them up securely outside the checkout because updates require the same signing identity.
+
+Configure these repository or `release` environment secrets through [GitHub Actions settings](https://github.com/shayanline/OpenIPTV/settings/secrets/actions).
+
+| Secret | Value |
+|:--|:--|
+| `ANDROID_RELEASE_KEYSTORE_BASE64` | The base64 encoded permanent PKCS12 keystore containing alias `openiptv`. |
+| `ANDROID_RELEASE_KEYSTORE_PASSWORD` | Its password, also used by the private key. |
+
+CI restores the key only for release packaging and removes its temporary copy afterwards. Missing credentials fail the release instead of publishing an unsigned APK. Never include private signing material in source, public logs or downloadable artifacts.
+
+To build locally, choose a version code greater than the previous distributed build.
+
+```bash
+OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:release
+```
+
+The APK, checksum, metadata and corresponding FFmpeg source are written to `build/android/`. Gradle also accepts `-PandroidVersionCode=42`. External signing systems can set `OPENIPTV_ANDROID_KEYSTORE`, `OPENIPTV_ANDROID_STORE_PASSWORD`, `OPENIPTV_ANDROID_KEY_ALIAS` and `OPENIPTV_ANDROID_KEY_PASSWORD` instead of using local JSON credentials.
+
+### Google Play submission
+
+Build the upload bundle with a version code greater than the previous Play upload.
+
+```bash
+OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:play
+```
+
+Upload `build/android-play/OpenIPTV-google-play.aab` to the matching app in Play Console. Enable Play App Signing and let Google manage its distribution key. The [Gradle configuration](../android/app/build.gradle.kts) defines the separate application identities, which must remain stable after publication. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
+
+Complete developer account verification, the TV listing, privacy policy, Data safety, content rating and app access declarations before requesting review. Google may require testing before production access. Obtain approval of the exact listing and declarations before submission.
+
+TV submissions require an AAB, 32 bit and 64 bit native support, and 16 KB page size compatibility under the current [TV quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality). The FFmpeg native binaries must meet these requirements. A successful build does not establish compliance or store approval.
 
 ## Signing a store submission
 
@@ -51,6 +92,18 @@ npm run package
 ```
 
 Submit the resulting `build/OpenIPTV.wgt` to Samsung. Keep this signed copy local because its distributor certificate contains television identifiers. [Repository readers can download Actions artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts), so those artifacts cannot serve as private storage for signed submissions.
+
+## Experimental TV releases
+
+Rehearse the release workflow with its default `dry-run` setting. Complete the [platform acceptance checks](testing.md#platform-acceptance-evidence) against the exact files or hosted bundle from that run. Builds and archive smoke checks do not establish hardware decoding, Vega SDK compatibility or store acceptance.
+
+The hosted ZIP files are release artifacts. The workflow does not redeploy their production URLs. GitHub Pages is the browser demo and includes its own demo playlist, so do not submit that URL as a TV app.
+
+Use a dedicated origin for each hosted target. Different paths on one origin share storage and can mix playlists, credentials and preferences. Upload each release to an immutable version directory and test that exact URL before changing the partner launch URL or hosting route. Keep the previous directory for recovery and confirm whether vendor recertification is required.
+
+Hosting creates a request to the host when the app launches. Disclose that arrangement in the store privacy information.
+
+Obtain approval of the app identity, listing text, screenshots and privacy statement before submission. Confirm that the vendor accepts a player where viewers supply their own content. Submit the platform package or URL through [LG Seller Lounge](https://seller.lgappstv.com/), [Titan publishing](https://docs.titanos.tv/publishing), the VIDAA or VIZIO partner team, or [Amazon's developer console](https://developer.amazon.com/). Store accounts, contracts and approval remain outside the automated workflow.
 
 ## Cutting a release
 

@@ -27,13 +27,28 @@ Android is selected by the native host's `OpenIPTVAndroid` bridge. Its WebView h
 
 The Android player adapter translates Media3 state into the current player event and clock contracts. Session identities reject callbacks from a superseded tune. Native lifecycle messages enter the same visibility and recovery coordinator as DOM visibility changes, so duplicate notifications do not suspend or restore twice. Android does not create an HTML video element over its native video surface. Its network route serves provider and artwork resources through the local app origin, keeps HTTP provider addresses unchanged and retains normal HTTPS certificate checks.
 
-Samsung socket repair remains a Samsung feature. Candidate web packages exclude those assets and never attempt Vite's development relay on a static host. Installation and the device evidence required before claiming support are documented in [TV platform candidates](tv-platforms.md).
+Samsung socket repair remains a Samsung feature. Candidate web packages exclude those assets and never attempt Vite's development relay on a static host. Use the [TV platform guide](tv-platforms.md) for installation and [platform acceptance checks](testing.md#platform-acceptance-evidence) before claiming support.
 
 Direct management uses a shared protocol over a native transport. `remoteTransport.ts` selects Samsung's socket worker or Android's host bridge. `remoteServer.ts` owns pairing, authorisation and routing for both. Responses remain bound to the transport that accepted their request, so a delayed response cannot enter a replacement connection. Android also gives each transport a generation identifier and keeps request IDs unique across foreground sessions.
 
 Android's listener serves only the dashboard and its required assets. It forwards API requests into the WebView rather than implementing another authentication or application state layer. Private IPv4 and loopback peers are accepted, while Host values must use a private IPv4 address, `127.0.0.1` or `localhost`. Foreign Origins and ambiguous HTTP framing are rejected. Client counts, request sizes and connection lifetimes are bounded. The listener closes when the Activity backgrounds, then resumes if still requested. Paired device records remain in the shared app's storage.
 
-Hosted TV applications have no standard incoming socket API. Their platform identity alone cannot enable a management server. The [direct pairing matrix](tv-platforms.md#direct-pairing-and-the-management-dashboard) records the native routes and vendor restrictions, including LG's restriction against serving incoming connections.
+Hosted TV applications have no standard incoming socket API. Their platform identity alone cannot enable a management server.
+
+## Native management support
+
+Pairing and dashboard commands use the shared protocol. A platform requires a supported native listener before direct access can be enabled.
+
+| Target | Native route | Limit |
+|:--|:--|:--|
+| Samsung Tizen | Samsung Network API and the socket worker. | Requires a private IPv4 address and working socket bindings. |
+| Android TV | The host listener on port 8976. | Requires the app in the foreground and a private IPv4 network. Physical device validation remains pending. |
+| LG webOS | No supported listener. | [LG's developer guidance](https://forum.webostv.developer.lge.com/t/open-http-server/9585) prohibits using the TV as a server. A JavaScript service does not bypass that restriction. |
+| Titan OS, VIDAA and VIZIO | No listener in the hosted candidates. | Browser JavaScript cannot accept incoming HTTP connections. A permitted vendor integration is required. |
+| Amazon Vega | No listener in the SDK kit. | The SDK integration must provide a permitted native transport. |
+| Desktop browser | No production listener. | The development bridge is not bundled as a production relay. |
+
+New management transports require documented vendor APIs and device evidence. Android emulator access uses the [port forwarding instructions](android-development.md#pair-a-browser-with-the-android-app).
 
 ## The screen is a stack
 

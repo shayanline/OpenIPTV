@@ -18,7 +18,7 @@ Builds and packaging do not require approval, including native compilation, gene
 | Launch work, interaction paths, rendering volume, windowing, caching, or other performance behavior | Run related behavior tests. Select `npm run tv:bench` or targeted profiling only when desktop diagnostics can answer a specific question. Validate performance claims on a real set. There is no simulated TV performance gate. |
 | `wasm/`, `public/wasm/`, its worker, the checksums, or the repair integration | `npm run wasm:check`. It needs no application build unless runtime assets or wiring also require one. |
 | `public/config.xml` | `python3 -c "from xml.dom.minidom import parse; parse('public/config.xml')"`. No application build is needed unless something else justifies one. |
-| Android host, resources, manifest or Gradle configuration | Build `:app:assembleDebug` and run `:app:lintDebug` from `android/`, then exercise the changed behaviour in an Android TV emulator using the [Android guide](android.md#final-verification). Select `:app:assembleRelease` and `:app:lintRelease` when release configuration changes. The Gradle build includes `npm run build`, so reuse its web output for any selected TV gates. |
+| Android host, resources, manifest or Gradle configuration | Build `:app:assembleDebug` and run `:app:lintDebug` from `android/`, then exercise the changed behaviour in an Android TV emulator using the [Android development guide](android-development.md#final-verification). Select `:app:assembleRelease` and `:app:lintRelease` when release configuration changes. The Gradle build includes `npm run build`, so reuse its web output for any selected TV gates. |
 | Direct pairing transports or the Android management HTTP boundary | Run `tests/remoteServer.test.ts`, `tests/androidRemote.test.ts` and the related pairing and dashboard behavior tests. Run `:app:testDebugUnitTest` for the native parser and request limits. Check browser pairing, authentication and listener shutdown in the TV emulator without clearing existing app data. |
 | Android release artifact packaging | Run `tests/androidRelease.test.ts` and `npm run android:release` for the signed APK, checksum and metadata boundary. Add `npm run android:play` when the Play bundle or package separation changes. Keep signing credentials private and do not replace these checks with the web archive smoke gate. |
 | Test files only | Lint the changed test files and run the related tests. No production typecheck or build is needed unless shared types, configuration, fixtures or contracts require it. |
@@ -109,6 +109,23 @@ Profiling and the optional `--commits=true` React diagnostic add overhead. Add `
 CI runs the full set on code changes. One job installs dependencies and runs `npm run lint`, `npm test`, `npm run build`, the `public/config.xml` validation, the WebAssembly checks and `npm run tv:gap`. It also installs the documented webOS CLI, packages the TV candidates and runs `npm run ports:smoke`. The build includes the typecheck. The engines job installs and builds independently. There is no performance budget job. Documentation pushes skip CI. Every pull request reports a `changes` check, which skips application jobs when all current and previous paths are Markdown, under `docs/`, or issue templates. `workflow_dispatch` still runs the jobs deliberately.
 
 Dependabot patch and minor updates use native GitHub auto merge. A grouped update qualifies only when every dependency has an eligible update type. Only a single verified Dependabot commit is eligible because the pinned metadata action reads the first commit. Major updates, manually changed pull requests, and unavailable metadata remain available for manual review. Before setting the repository variable `DEPENDABOT_AUTO_MERGE_ENABLED` to `true`, protect `master` with required GitHub Actions checks `changes`, `check`, `engines`, `dependencies`, and `dependabot-auto-merge`. The automation uses the built in token without approving pull requests or checking out their code.
+
+## Platform acceptance evidence
+
+Before claiming support for an experimental target, record the release version, artifact checksum, TV model, OS and firmware, installation route and outcome for each check. Keep provider credentials, playlist addresses containing credentials, serial numbers and device keys out of public reports.
+
+| Check | Required evidence |
+|:--|:--|
+| Installation and updates | Launch the release file or URL from the TV home screen, then update an earlier version while preserving playlists and favourites. |
+| First use | Add an authorised M3U address and Xtream source with the TV keyboard, restart the app and confirm persistence. |
+| Navigation | Exercise every screen with arrows, OK and Back, including pickers, input deletion, colour and channel keys, and exit. |
+| Live playback | Confirm moving video and audible sound on authorised HLS streams, including representative codecs, HTTP and HTTPS, failures and channel changes. |
+| Movies and episodes | Check finite playback, pause, seek, resume position and completion for the formats in the support claim. |
+| Lifecycle | Press Home during playback, return, suspend and wake the TV, then relaunch. Confirm resource release and recovery. |
+| Failure and privacy | Check a disconnected network, unavailable server, denied CORS request and expired TLS certificate. Confirm useful errors without credential disclosure. |
+| Device limits | Check long playlists, prolonged playback, rapid channel changes and storage exhaustion on the weakest claimed device. |
+
+Promote a target from experimental only after its device evidence exists and its installation route is usable by the intended audience. Store approval follows the [publishing guide](publishing.md#experimental-tv-releases).
 
 ## The suite
 
