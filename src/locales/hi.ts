@@ -506,6 +506,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `इस टीवी पर उपलब्ध नहीं: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `निष्क्रिय${known}`,
   "about.title": "परिचय",
+  "about.privacy": "गोपनीयता नीति",
   "about.version": ({ version }) => `संस्करण ${version}`,
   "about.description":
     "OpenIPTV में कोई चैनल या विश्लेषण डेटा नहीं है और प्लेलिस्ट पते व सेटिंग्स इसी डिवाइस पर रखे जाते हैं। यह जोड़े गए स्रोतों से सीधे सामग्री चलाता है और चैनल या श्रेणी के नाम नहीं बदलता। OpenIPTV खाते की आवश्यकता नहीं है। परियोजना ओपन सोर्स है और इसके सार्वजनिक रिपोजिटरी में रखी जाती है। केवल अधिकृत स्ट्रीम चलाएँ।",

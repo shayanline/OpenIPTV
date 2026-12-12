@@ -523,6 +523,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `bu TV'de kullanılamıyor: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `boşta${known}`,
   "about.title": "Hakkında",
+  "about.privacy": "Gizlilik politikası",
   "about.version": ({ version }) => `Sürüm ${version}`,
   "about.description":
     "OpenIPTV kanal veya analiz verisi içermez ve oynatma listesi adresleriyle ayarları bu cihazda saklar. İçeriği eklediğiniz kaynaklardan doğrudan oynatır ve kanal ya da kategori adlarını değiştirmez. OpenIPTV hesabı gerekmez. Proje açık kaynaklıdır ve genel deposu üzerinden sürdürülür. Yalnızca erişim izniniz olan akışları kullanın.",

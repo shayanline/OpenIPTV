@@ -515,6 +515,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `이 TV에서 사용할 수 없음: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `대기 중${known}`,
   "about.title": "정보",
+  "about.privacy": "개인정보 처리방침",
   "about.version": ({ version }) => `버전 ${version}`,
   "about.description":
     "OpenIPTV에는 채널이나 분석 데이터가 포함되지 않으며 재생목록 주소와 설정은 이 기기에 저장됩니다. 추가한 소스에서 직접 재생하며 채널이나 카테고리 이름을 변경하지 않습니다. OpenIPTV 계정은 필요하지 않습니다. 프로젝트는 오픈 소스이며 공개 저장소에서 관리됩니다. 접근 권한이 있는 스트림만 이용하세요.",

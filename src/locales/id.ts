@@ -523,6 +523,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `tidak tersedia di TV ini: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `diam${known}`,
   "about.title": "Tentang",
+  "about.privacy": "Kebijakan privasi",
   "about.version": ({ version }) => `Versi ${version}`,
   "about.description":
     "OpenIPTV tidak menyertakan kanal atau analitik dan menyimpan alamat daftar putar serta pengaturan di perangkat ini. Konten diputar langsung dari sumber yang Anda tambahkan tanpa mengubah nama kanal atau kategori. Akun OpenIPTV tidak diperlukan. Proyek ini bersumber terbuka dan dikelola melalui repositori publiknya. Gunakan hanya stream yang boleh Anda akses.",

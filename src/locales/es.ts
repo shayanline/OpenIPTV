@@ -539,6 +539,7 @@ export default {
     `no disponible en este televisor: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `inactivo${known}`,
   "about.title": "Acerca de",
+  "about.privacy": "Política de privacidad",
   "about.version": ({ version }) => `Versión ${version}`,
   "about.description":
     "OpenIPTV no incluye canales ni datos analíticos y guarda las direcciones de listas y los ajustes en este dispositivo. Reproduce contenido directamente desde las fuentes añadidas sin cambiar nombres de canales o categorías. No requiere una cuenta de OpenIPTV. El proyecto es de código abierto y se mantiene en su repositorio público. Usa solo transmisiones a las que tengas acceso autorizado.",

@@ -499,6 +499,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `此电视不可用：${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `空闲${known}`,
   "about.title": "关于",
+  "about.privacy": "隐私政策",
   "about.version": ({ version }) => `版本 ${version}`,
   "about.description":
     "OpenIPTV 不包含频道或分析数据，并将播放列表地址和设置保存在此设备上。它直接播放您添加的来源，不会更改频道或类别名称。无需 OpenIPTV 帐户。该项目是开源项目，并通过公共代码库维护。请仅使用您有权访问的流媒体。",

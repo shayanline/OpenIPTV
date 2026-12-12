@@ -544,6 +544,7 @@ export default {
     `auf diesem Fernseher nicht verfügbar: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `inaktiv${known}`,
   "about.title": "Info",
+  "about.privacy": "Datenschutzerklärung",
   "about.version": ({ version }) => `Version ${version}`,
   "about.description":
     "OpenIPTV enthält keine Sender oder Analysedaten und speichert Wiedergabelistenadressen und Einstellungen auf diesem Gerät. Inhalte werden direkt aus den hinzugefügten Quellen abgespielt, ohne Sender- oder Kategorienamen zu ändern. Ein OpenIPTV-Konto ist nicht erforderlich. Das Projekt ist quelloffen und wird über sein öffentliches Repository gepflegt. Nutzen Sie nur Streams, auf die Sie zugreifen dürfen.",

@@ -534,6 +534,7 @@ export default {
     `niet beschikbaar op deze tv: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `inactief${known}`,
   "about.title": "Over",
+  "about.privacy": "Privacybeleid",
   "about.version": ({ version }) => `Versie ${version}`,
   "about.description":
     "OpenIPTV bevat geen kanalen of analyses en bewaart afspeellijstadressen en instellingen op dit apparaat. Inhoud wordt rechtstreeks afgespeeld vanuit toegevoegde bronnen zonder kanaal- of categorienamen te wijzigen. Een OpenIPTV-account is niet nodig. Het project is opensource en wordt onderhouden via de openbare repository. Gebruik alleen streams waartoe u toegang mag hebben.",

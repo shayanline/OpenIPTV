@@ -508,6 +508,7 @@ export default {
   "diagnostics.compatibilityUnavailable": ({ reason }) => `এই টিভিতে উপলভ্য নয়: ${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `নিষ্ক্রিয়${known}`,
   "about.title": "সম্পর্কে",
+  "about.privacy": "গোপনীয়তা নীতি",
   "about.version": ({ version }) => `সংস্করণ ${version}`,
   "about.description":
     "OpenIPTV কোনো চ্যানেল বা বিশ্লেষণ তথ্য রাখে না এবং প্লেলিস্টের ঠিকানা ও সেটিংস এই ডিভাইসে সংরক্ষণ করে। এটি আপনার যোগ করা উৎস থেকে সরাসরি চালায় এবং চ্যানেল বা বিভাগের নাম পরিবর্তন করে না। OpenIPTV অ্যাকাউন্টের প্রয়োজন নেই। প্রকল্পটি ওপেন সোর্স এবং এর পাবলিক রিপোজিটরিতে রক্ষণাবেক্ষণ করা হয়। শুধু অনুমোদিত স্ট্রিম দেখুন।",

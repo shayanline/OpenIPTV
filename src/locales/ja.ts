@@ -528,6 +528,7 @@ export default {
     `このテレビでは利用できません：${reason}`,
   "diagnostics.compatibilityIdle": ({ known }) => `待機中${known}`,
   "about.title": "このアプリについて",
+  "about.privacy": "プライバシーポリシー",
   "about.version": ({ version }) => `バージョン ${version}`,
   "about.description":
     "OpenIPTVにはチャンネルや分析データが含まれず、プレイリストのアドレスと設定はこのデバイスに保存されます。追加したソースから直接再生し、チャンネル名やカテゴリー名を変更しません。OpenIPTVアカウントは不要です。プロジェクトはオープンソースで、公開リポジトリで管理されています。許可されたストリームのみ利用してください。",

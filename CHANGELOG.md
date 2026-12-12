@@ -4,7 +4,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
-## 2.1.1
+## 2.1.2
 
 - Android TV release downloads are signed for direct installation without Android Studio.
 - A separate Google Play build can be installed alongside the direct edition, with independent saved data.
