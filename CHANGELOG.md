@@ -4,6 +4,8 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+- Android TV requires Android 7 or newer.
+
 ## 2.1.2
 
 - Android TV release downloads are signed for direct installation without Android Studio.

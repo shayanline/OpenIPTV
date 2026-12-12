@@ -35,7 +35,7 @@ android {
 
     defaultConfig {
         applicationId = if (distribution == "play") "googleplay.shayanline.openiptv" else "apk.shayanline.openiptv"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 36
         versionCode = apkVersionCode
         versionName = packageInfo["version"] as String
