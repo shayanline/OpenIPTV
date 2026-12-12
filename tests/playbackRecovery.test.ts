@@ -450,6 +450,87 @@ describe("retry policy", () => {
   });
 });
 
+describe("network restoration", () => {
+  test("restoration restarts an exhausted target with a fresh bounded retry budget", async () => {
+    const h = makeHarness();
+    h.coordinator.select(session("one", { compatibility: false }));
+    for (const delay of [4000, 8000, 15000]) {
+      h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
+      await flushRecovery();
+      vi.advanceTimersByTime(delay);
+    }
+    h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
+    await flushRecovery();
+    expect(lastState(h).stage).toBe("terminal");
+    const before = h.calls.filter((call) => call.startsWith("reopen:")).length;
+
+    h.coordinator.networkRestored();
+    expect(h.calls.filter((call) => call.startsWith("reopen:"))).toHaveLength(before + 1);
+    expect(lastState(h)).toMatchObject({
+      stage: "reopen",
+      cause: "network-restore",
+      attempt: 0,
+      fault: null,
+    });
+    h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
+    await flushRecovery();
+    expect(lastState(h).retryIn).toBe(4);
+  });
+
+  test.each(["pause", "seek", "hidden"] as const)(
+    "restoration waits until the target leaves %s",
+    (state) => {
+      const h = makeHarness();
+      h.coordinator.select(session("one", { compatibility: false }));
+      h.coordinator.playing();
+      if (state === "pause") h.coordinator.paused(true);
+      else if (state === "seek") h.coordinator.seeking(true);
+      else h.coordinator.hidden();
+      h.coordinator.networkRestored();
+      expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([]);
+
+      if (state === "pause") h.coordinator.paused(false);
+      else if (state === "seek") h.coordinator.seeking(false);
+      else h.coordinator.visible();
+      expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([
+        "reopen:https://stream.invalid/one",
+      ]);
+    },
+  );
+
+  test("restoration fences an older compatibility diagnosis", async () => {
+    const h = makeHarness({ holdDiagnose: true });
+    h.coordinator.select(session());
+    h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
+    h.coordinator.networkRestored();
+    h.diagnoseDeferred?.resolve(openRequest("http://127.0.0.1:9/abandoned.m3u8"));
+    await flushRecovery();
+    expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([
+      "reopen:https://stream.invalid/one",
+    ]);
+  });
+
+  test("restoration does not retry a provider refusal", () => {
+    const h = makeHarness();
+    h.coordinator.select(session());
+    h.coordinator.fault("HTTP 403", null, "engine-network");
+    h.coordinator.networkRestored();
+    expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([]);
+    expect(lastState(h)).toMatchObject({ stage: "terminal", fault: "HTTP 403" });
+  });
+
+  test("stopping discards a restoration that arrived during a pause", () => {
+    const h = makeHarness();
+    h.coordinator.select(session());
+    h.coordinator.paused(true);
+    h.coordinator.networkRestored();
+    h.coordinator.stop();
+    h.coordinator.paused(false);
+    h.coordinator.networkRestored();
+    expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([]);
+  });
+});
+
 describe("terminal faults", () => {
   test.each([false, true])(
     "a terminal refusal fences an older diagnosis with a repaired result: %s",

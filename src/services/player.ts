@@ -137,7 +137,19 @@ const OBJECT_FIT: Record<ResolvedFit, string> = { fit: "contain", fill: "cover",
 
 declare global {
   interface Window {
-    webapis?: { avplay?: AVPlay; network?: { getIp?: () => string } };
+    webapis?: {
+      avplay?: AVPlay;
+      network?: {
+        getIp?: () => string;
+        isConnectedToGateway?: () => boolean;
+        NetworkState?: {
+          GATEWAY_CONNECTED: number;
+          GATEWAY_DISCONNECTED: number;
+        };
+        addNetworkStateChangeListener?: (listener: (state: number) => void) => number;
+        removeNetworkStateChangeListener?: (listenerId: number) => void;
+      };
+    };
     tizen?: { tvaudiocontrol?: TVAudioControl };
   }
 }
