@@ -78,6 +78,8 @@ jobs:
           See the [Android TV installation guide](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md), [Samsung installation options](https://github.com/shayanline/OpenIPTV#install-on-a-samsung-tv) or [experimental platform guide](https://github.com/shayanline/OpenIPTV/blob/master/docs/tv-platforms.md).
 
           You can also [try the browser demo](https://shayanline.github.io/OpenIPTV), built from this release.
+
+          To volunteer for the Google Play closed test, [email the developer](mailto:sh.khaksar95@gmail.com?subject=OpenIPTV%20Google%20Play%20testing).
           MD
 
       - run: npm ci
