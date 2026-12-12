@@ -73,29 +73,11 @@ jobs:
 
           ---
 
-          [Try it in a browser](https://shayanline.github.io/OpenIPTV), built from this tag.
-          Read the README for the installation routes. `OpenIPTV.wgt.sha256` is the checksum of
-          the attached widget.
+          The Android TV download is `OpenIPTV-android.apk`. The Samsung Tizen widget, `OpenIPTV.wgt`, is unsigned. All other TV builds are experimental.
 
-          The attached widget is unsigned. The README covers installation through Apps2Samsung,
-          TizenBrew and local signing with the Tizen CLI.
+          See the [Android TV installation guide](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md), [Samsung installation options](https://github.com/shayanline/OpenIPTV#install-on-a-samsung-tv) or [experimental platform guide](https://github.com/shayanline/OpenIPTV/blob/master/docs/tv-platforms.md).
 
-          All TV packages other than Samsung Tizen and Android TV are experimental.
-          Their filenames include `-experimental`. `OpenIPTV-webos-experimental.ipk` is the LG
-          Developer Mode package. The Titan ZIP is a hosted app candidate. VIDAA and VIZIO ZIPs
-          require partner integration, and the Vega ZIP is an SDK integration kit rather than a
-          VPKG. These artifacts do not establish real TV compatibility or store approval.
-          [Installation and publishing instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/tv-platforms.md)
-          explain each route. `OpenIPTV-ports.json` identifies the versions and checksums.
-
-          `OpenIPTV-android.apk` is the signed Android TV download.
-          Install it directly on Android TV without Android Studio or local signing.
-          Allow installation from your chosen installer when Android asks.
-          This direct edition can coexist with the separate Google Play edition.
-          `OpenIPTV-android.json` records its version code and checksum.
-          `OpenIPTV-android-ffmpeg-source.tar.xz` supplies the corresponding software audio decoder source.
-          [Android installation instructions](https://github.com/shayanline/OpenIPTV/blob/master/docs/android.md)
-          cover direct downloads, updates and development builds.
+          You can also [try the browser demo](https://shayanline.github.io/OpenIPTV), built from this release.
           MD
 
       - run: npm ci

@@ -1,6 +1,6 @@
 {
   "name": "open-iptv",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "IPTV player for Samsung Tizen TVs with experimental Android TV and shared web app ports",
   "scripts": {
     "test": "vitest run",
