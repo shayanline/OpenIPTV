@@ -16,9 +16,9 @@ OpenIPTV is a free, open source IPTV player for Samsung Tizen and Android TV (wi
 <details>
 <summary>More screenshots</summary>
 
-| Live TV | Series |
+| Live TV | Movie details |
 |:--|:--|
-| [![Live channel browser](docs/screenshots/02-channels.png)](docs/screenshots/02-channels.png) | [![Series library](docs/screenshots/13-series.png)](docs/screenshots/13-series.png) |
+| [![Live channel browser](docs/screenshots/02-channels.png)](docs/screenshots/02-channels.png) | [![Movie details with synopsis, cast and resume controls](docs/screenshots/12-movie-details.png)](docs/screenshots/12-movie-details.png) |
 | Phone management | Smart Remote |
 | [<img src="docs/screenshots/09-remote-access.png" alt="Paired phone showing saved playlists and management controls" width="215">](docs/screenshots/09-remote-access.png) | [<img src="docs/screenshots/10-smart-remote.png" alt="Smart Remote main page with navigation, channel, volume and playback controls" width="215">](docs/screenshots/10-smart-remote.png) |
 
