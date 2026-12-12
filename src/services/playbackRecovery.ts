@@ -26,6 +26,7 @@ export type RecoveryCause =
   | "engine-network"
   | "engine-media"
   | "stream-ended"
+  | "network-restore"
   | "visibility-restore";
 
 export type RecoveryStage =
@@ -161,6 +162,7 @@ export class PlaybackRecoveryCoordinator {
   private disposed = false;
   private seekingActive = false;
   private pausedActive = false;
+  private networkRestorePending = false;
   /** Whether this episode has already offered the engine a warm fix. */
   private warmTried = false;
   /** The request the next reopen uses, rewritten by diagnosis or fallback. */
@@ -484,6 +486,7 @@ export class PlaybackRecoveryCoordinator {
     this.warmTried = false;
     this.seekingActive = false;
     this.pausedActive = false;
+    this.networkRestorePending = false;
     this.currentRequest = session.request;
     this.usingRepair =
       session.request.browserRepair || session.request.url !== session.originalUrl;
@@ -575,12 +578,47 @@ export class PlaybackRecoveryCoordinator {
     this.faultCode = code;
     this.cause = cause;
     if (faultPolicy(code).terminal) {
+      this.networkRestorePending = false;
       this.stage = "terminal";
       this.statusVisible = true;
       this.emit();
       return;
     }
     this.runRecovery(warmKind);
+  }
+
+  /** A restored gateway starts a fresh bounded attempt, including after retry exhaustion. */
+  networkRestored(): boolean {
+    const session = this.session;
+    if (
+      !session ||
+      this.disposed ||
+      (this.faultCode !== null && faultPolicy(this.faultCode).terminal)
+    ) {
+      this.networkRestorePending = false;
+      return false;
+    }
+    this.networkRestorePending = true;
+    if (this.offscreen || this.pausedActive || this.seekingActive) return false;
+
+    this.networkRestorePending = false;
+    const token = ++this.token;
+    this.clearAll();
+    this.attempt = 0;
+    this.retryIn = 0;
+    this.faultCode = null;
+    this.cause = "network-restore";
+    this.stage = "reopen";
+    this.statusVisible = this.hasPlayed;
+    this.seenPicture = false;
+    this.warmTried = false;
+    this.emit();
+    this.reopen(this.currentRequest ?? session.request);
+    if (token === this.token && this.session && !this.disposed) {
+      this.armStartup();
+      if (!this.hasPlayed) this.armStatusDelay();
+    }
+    return true;
   }
 
   /** Decoded picture evidence: connecting becomes playing, and detection starts. */
@@ -597,19 +635,24 @@ export class PlaybackRecoveryCoordinator {
     this.seenPicture = true;
     this.hasPlayed = true;
     this.warmTried = false;
+    this.networkRestorePending = false;
     this.emit();
     this.armStallSampling();
     this.armStableReset();
   }
 
-  /** A seek in progress is legitimate stillness and suspends frozen detection. */
-  seeking(active: boolean): void {
+  /** Return whether completing a seek reopened the decoder after a network restoration. */
+  seeking(active: boolean, paused = this.pausedActive): boolean {
     this.seekingActive = active;
+    if (active || !this.networkRestorePending) return false;
+    this.pausedActive = paused;
+    return this.networkRestored();
   }
 
   /** A deliberate pause is legitimate stillness and suspends frozen detection. */
   paused(active: boolean): void {
     this.pausedActive = active;
+    if (!active && this.networkRestorePending) this.networkRestored();
   }
 
   /**
@@ -638,7 +681,9 @@ export class PlaybackRecoveryCoordinator {
       this.emit();
       return;
     }
-    if (this.actions.restore()) {
+    const restored = this.actions.restore();
+    if (this.networkRestorePending && this.networkRestored()) return;
+    if (restored) {
       if (this.stage === "terminal") {
         this.emit();
       } else if (!this.seenPicture) {
@@ -677,6 +722,7 @@ export class PlaybackRecoveryCoordinator {
     this.offscreen = false;
     this.seekingActive = false;
     this.pausedActive = false;
+    this.networkRestorePending = false;
     this.currentRequest = null;
     this.usingRepair = false;
     this.diagnosisToken = null;

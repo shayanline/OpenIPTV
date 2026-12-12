@@ -200,6 +200,56 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("reconnection resumes a movie from the last known clock after its engine loses the clock", () => {
+  const { result, unmount } = mount();
+  act(() => result.current.start(movie));
+  const player = playerMock.instances[0];
+  player.clock.position = 72;
+  act(() => player.emit({ type: "playing" }));
+  player.clock.position = null;
+
+  act(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(player.play).toHaveBeenCalledTimes(2);
+  expect(player.play.mock.calls[1][0]).toMatchObject({
+    url: movie.url,
+    mode: "finite",
+    startSeconds: 72,
+  });
+
+  unmount();
+  act(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(player.play).toHaveBeenCalledTimes(2);
+});
+
+test.each([live, movie])(
+  "reconnection waits for Play without opening $kind twice",
+  (target) => {
+    const { result } = mount();
+    act(() => result.current.start(target));
+    const player = playerMock.instances[0];
+    act(() => player.emit({ type: "playing" }));
+    act(() => result.current.setPlaying(false));
+
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(player.play).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot.paused).toBe(true);
+
+    act(() => result.current.setPlaying(true));
+    expect(player.play).toHaveBeenCalledTimes(2);
+    expect(result.current.snapshot.paused).toBe(false);
+  },
+);
+
 test.each([false, true])(
   "Live keeps its alternate upstream and attempts it once when Tizen is %s",
   async (tizen) => {
@@ -2560,6 +2610,33 @@ test("a seek queued while one is in flight serializes and delivers only the late
   expect(result.current.seeking).toBe(false);
   expect(result.current.snapshot.phase).toBe("playing");
 });
+
+test.each([false, true])(
+  "reconnection during a seek retains the new decoder's loading state (buffering=%s)",
+  async (buffering) => {
+    const { result, engine } = mountSeekable();
+    let resolveSeek!: (moved: boolean) => void;
+    engine.seekTo.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (resolveSeek = resolve)),
+    );
+    if (buffering) act(() => engine.emit({ type: "buffering-start" }));
+    act(() => result.current.seekBy(10));
+    act(() => result.current.flushSeek());
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(engine.play).toHaveBeenCalledTimes(1);
+    engine.clock.position = 70;
+    await act(async () => resolveSeek(true));
+
+    expect(engine.play).toHaveBeenCalledTimes(2);
+    expect(engine.play.mock.calls[1][0].startSeconds).toBe(70);
+    expect(result.current.snapshot.phase).toBe("connecting");
+    expect(result.current.seeking).toBe(false);
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+  },
+);
 
 test("seeking stays true until the last operation settles", async () => {
   const { result, engine } = mountSeekable();

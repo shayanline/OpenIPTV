@@ -3,6 +3,7 @@ import type { MessageKey } from "../services/locale";
 import { ANDROID_VISIBILITY_EVENT, onAndroid } from "../services/android";
 import { releaseAllArtwork } from "../services/artwork";
 import { DEFAULT_INITIAL_BUFFER_SECONDS } from "../services/manifest";
+import { subscribeNetworkRestored } from "../services/network";
 import {
   clampSeekTarget,
   DEFAULT_SEGMENT_SECONDS,
@@ -603,7 +604,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         seenPicture.current = false;
         parts.current.phase = "connecting";
         const target = currentRef.current;
-        const position = player.current?.getClock().position;
+        const position = player.current?.getClock().position ?? parts.current.position;
         const opened = {
           ...request,
           startSeconds:
@@ -1073,7 +1074,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       // Loading and serialized seeks finish before the latest choice reaches the engine.
       if (
         offscreen.current ||
-        isLoading(phase) ||
+        isLoading(parts.current.phase) ||
         seekSession.current ||
         seekInFlight.current
       ) {
@@ -1160,8 +1161,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
          * restore the intent the temporary pause stood in for, rather than leaving the
          * engine paused and the coordinator seeking for ever.
          */
-        coordinator.current.seeking(false);
+        const reopened = coordinator.current.seeking(false, !playingIntent.current);
         setSeeking(false);
+        if (reopened) {
+          publish();
+          return;
+        }
         if (playingIntent.current) {
           const resumed = resumeDecoder();
           if (resumed) {
@@ -1217,8 +1222,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           publish();
           return;
         }
-        coordinator.current.seeking(false);
+        const reopened = coordinator.current.seeking(false, !playingIntent.current);
         setSeeking(false);
+        if (reopened) {
+          publish();
+          return;
+        }
         if (moved) {
           if (target.mode === "live") wasAtLiveEdge.current = !!session.goLive;
           refreshClock();
@@ -1484,6 +1493,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   useEffect(() => {
     coordinator.current?.setContinuousReconnect(continuousReconnect);
   }, [continuousReconnect]);
+
+  useEffect(
+    () => subscribeNetworkRestored(() => coordinator.current?.networkRestored()),
+    [],
+  );
 
   /* Hiding the page suspends whatever is playing; returning coordinates one restore. */
   useEffect(() => {
