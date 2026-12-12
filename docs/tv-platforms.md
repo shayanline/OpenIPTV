@@ -2,7 +2,7 @@
 
 Use this guide for experimental TV downloads and installation limits. For the main apps, see [Samsung installation](../README.md#install-on-a-samsung-tv) and [Android installation](android.md).
 
-Every target listed below is experimental. These builds may not work on every TV and are not available from TV app stores.
+Every target listed below is experimental. Compatibility varies by TV.
 
 | Platform | Release files | Installation route |
 |:--|:--|:--|
@@ -12,8 +12,6 @@ Every target listed below is experimental. These builds may not work on every TV
 | VIZIO | `OpenIPTV-vizio-experimental.zip`. | Use an authorised device and complete vendor integration. |
 | Amazon Vega | `OpenIPTV-vega-experimental-kit.zip`. | Integrate with the official WebView SDK project and build a VPKG. |
 
-Release `2.1.0` retains its original filenames and checksums. Substitute those filenames in the commands below when using that release.
-
 ## Choose the right download
 
 Download the platform file from a [release](https://github.com/shayanline/OpenIPTV/releases) that includes it. The Samsung WGT and GitHub source archives cannot replace another platform's package.
@@ -22,14 +20,12 @@ Check the platform file against its accompanying `.sha256` file before installat
 
 ## Install on LG webOS
 
-The LG build targets webOS TV 6.0 and later. Compatibility varies by model.
-
 1. Download `OpenIPTV-webos-experimental.ipk` and its `.sha256` file from the same [GitHub release](https://github.com/shayanline/OpenIPTV/releases). Check the checksum with `shasum -a 256 -c OpenIPTV-webos-experimental.ipk.sha256` in the download directory.
 2. Follow LG's [Developer Mode setup](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app). Install the Developer Mode app on the TV, sign in locally, enable Developer Mode and restart the TV when instructed.
 3. Install the [official webOS CLI](https://www.npmjs.com/package/@webos-tools/cli) on your computer, then register the TV on the same private network.
 
 ```sh
-npm install --global @webos-tools/cli@3.2.6
+npm install --global @webos-tools/cli
 ares-config --profile tv
 ares-setup-device
 ```
@@ -47,9 +43,9 @@ Developer Mode sessions expire unless extended through LG's supported process. E
 ## Try Titan OS
 
 1. Obtain a [Titan Partner Portal account](https://www.titanos.tv/partner-portal) and request DevView access.
-2. Extract `OpenIPTV-titan-experimental.zip` onto a static HTTPS host that you control. Preserve all relative paths and serve `.js` files as JavaScript, `.css` files as CSS and `.wasm` files as WebAssembly if you add any later.
+2. Extract `OpenIPTV-titan-experimental.zip` onto a static HTTPS host that you control. Preserve all relative paths and serve files with the correct content types.
 3. Use a dedicated origin for this application. Add its complete `index.html` URL in the portal's DevView sandbox, pair the TV and launch the app through DevView. Follow the [official device testing guide](https://docs.titanos.tv/devviewinstall).
-Titan uses hosted delivery through DevView or official distribution, without a USB installer. Check the current [device specifications](https://docs.titanos.tv/platform-versions) for your model.
+Titan uses hosted delivery through DevView or official distribution, without a USB installer. Check the [device specifications](https://docs.titanos.tv/platform-versions) for your model.
 
 ## VIDAA and VIZIO candidates
 
@@ -77,7 +73,7 @@ Keep the previous download for recovery, although the TV may prevent a downgrade
 | The LG development app disappears. | Check the Developer Mode session. Follow LG's supported session process, then reinstall if necessary. Data from a removed app may no longer be available. |
 | Titan DevView cannot load the page. | Confirm portal access and device pairing. Check that the registered URL points to the extracted app's `index.html`, all relative files are present and the host serves JavaScript and CSS with the correct content types. |
 | The UI loads but the playlist or stream fails. | Check provider CORS, HTTPS, certificate and codec requirements using the playback limits below. Native playback does not remove restrictions on playlist downloads or provider API calls. |
-| A remote key does nothing. | Record its raw code using Settings, About, Support, Diagnostics, then Remote buttons. Include the platform, model, firmware and installation route in the bug report. VIDAA and VIZIO numeric key integration is still pending. |
+| A remote key does nothing. | Record its raw code using Settings, About, Support, Diagnostics, then Remote buttons. Include the platform, model, firmware and installation route in the bug report. |
 | Settings appear to reset after a hosted update. | Check whether the origin changed. Restore the previous origin and use the same dedicated origin for future versions. |
 
 When reporting a candidate issue, include its app version, release filename or source commit, checksum if available and the TV model with OS and firmware. Do not post provider URLs containing credentials, private hosting URLs, pairing codes or device identifiers. Use the [bug report form](https://github.com/shayanline/OpenIPTV/issues/new?template=bug_report.yml) for ordinary problems and the [private security reporting channel](https://github.com/shayanline/OpenIPTV/security/advisories/new) for vulnerabilities.

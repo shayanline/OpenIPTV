@@ -5,11 +5,11 @@ This guide covers source builds, emulator access and the native Android host. Fo
 ## Prepare Android Studio
 
 1. Install [Android Studio](https://developer.android.com/studio) and complete its setup.
-2. Open SDK Manager and install Android SDK Platform 36, Android SDK Build Tools 36.0.0, Android SDK Platform Tools and Android Emulator. Set `ANDROID_HOME` to the SDK location shown there if it differs from the default.
-3. Open Device Manager and create an Android TV or Google TV virtual device. A 1080p Google TV image on API 36 is a suitable starting point. Choose `arm64-v8a` on Apple Silicon or `x86_64` on an Intel host.
+2. Open SDK Manager and install the SDK platform and build tools required by the [Android project](../android/app/build.gradle.kts), along with Platform Tools and Android Emulator. Set `ANDROID_HOME` to the SDK location shown there if it differs from the default.
+3. Open Device Manager and create an Android TV or Google TV virtual device. Choose a compatible system image whose architecture matches the host computer.
 4. Start the virtual device and wait for its home screen. Update Android System WebView through the emulator's Play Store if the application asks for it.
 
-Use the Node.js version in [`.nvmrc`](../.nvmrc) and JDK 17 through 25. The npm commands find Android Studio's bundled JDK in its standard location unless `JAVA_HOME` is set. The Gradle wrapper downloads its pinned distribution and verifies its checksum on first use.
+Use the Node.js version in [`.nvmrc`](../.nvmrc) and Android Studio's bundled JDK. The npm commands find that JDK in its standard location unless `JAVA_HOME` is set. The Gradle wrapper downloads its pinned distribution and verifies its checksum on first use.
 
 SDK Manager may ask you to accept Android SDK licences. Complete that step yourself before building.
 
@@ -84,15 +84,15 @@ Provider requests support HTTP and HTTPS, including redirects and private networ
 
 ## Software audio decoding
 
-Native audio decoding remains preferred. On Android 8 or newer, the Media3 FFmpeg audio renderer can decode supported formats such as EAC3 when the platform has no suitable decoder. Video remains on the normal Media3 video path. Android 6 and 7 keep their native audio path because the optional JNI library requires API 26. The manifest override preserves the app's API 23 minimum, while `PlaybackRenderers.kt` prevents the optional renderer from loading below API 26.
+Native audio decoding remains preferred. The Media3 FFmpeg audio renderer can decode supported formats such as EAC3 when the platform has no suitable decoder. Video remains on the normal Media3 video path. [PlaybackRenderers.kt](../android/app/src/main/java/dev/openiptv/tv/PlaybackRenderers.kt) checks whether the optional renderer can load on the device.
 
-The APK pins `io.put:media3-ffmpeg-decoder:1.11.1+2` and aligns its Media3 libraries to 1.11.1. The artifact includes armeabi-v7a, arm64-v8a, x86 and x86_64 binaries. Normal builds download the pinned artifact from Maven Central without requiring the NDK. The bundled FFmpeg n7.1.5 configuration and unmodified notices are in [the FFmpeg licence directory](../public/licenses/ffmpeg/).
+The [Android build configuration](../android/app/build.gradle.kts) defines the decoder dependency and Media3 alignment. Normal builds download the pinned artifacts from Maven Central without requiring the NDK. Bundled configuration and notices are in [the FFmpeg licence directory](../public/licenses/ffmpeg/).
 
-Release builds also fetch the exact corresponding source archive and package it as `OpenIPTV-android-ffmpeg-source.tar.xz` beside the APK. Keep that archive and its checksum available wherever the APK is distributed. The release metadata records the original Maven filename and source checksum. [The matching source on Maven Central](https://repo.maven.apache.org/maven2/io/put/media3-ffmpeg-decoder/1.11.1+2/media3-ffmpeg-decoder-1.11.1+2-ffmpeg-source.tar.xz) is also available directly.
+Release builds fetch the exact corresponding source archive and package it as `OpenIPTV-android-ffmpeg-source.tar.xz` beside the APK. Keep that archive and its checksum available wherever the APK is distributed. The release metadata records the original Maven filename and source checksum.
 
 To replace or modify the LGPL library, extract the source archive and follow its `BUILD.txt` to rebuild `libffmpegJNI.so` for the required ABI. The archive includes the exact FFmpeg tree, publisher patch, JNI wrapper and build scripts. Replace the matching `jni/<abi>/libffmpegJNI.so` in a local copy of the decoder AAR, use that local AAR in the Android dependency configuration, then build your APK with the [signing instructions](publishing.md#android-releases). Native ABI and JNI interfaces must remain compatible. A different signing certificate requires a separate application ID or installation, so preserve existing application data before replacing a signed app.
 
-After final verification approval, the `AudioDecodingTest` instrumented test checks the installed ABI, EAC3 5.1 support and native renderer preference. With the debug app already installed, run these commands from `android/`. They target only `emulator-5554`, which must run API 26 or newer. Check the device serial before using a different target.
+After final verification approval, the `AudioDecodingTest` instrumented test checks the installed ABI, EAC3 5.1 support and native renderer preference. With the debug app already installed, run these commands from `android/` on an emulator that supports the optional renderer. They target only `emulator-5554`. Check the device serial before using a different target.
 
 ```bash
 ./gradlew :app:assembleDebugAndroidTest

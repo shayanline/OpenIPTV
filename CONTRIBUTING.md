@@ -67,7 +67,7 @@ npm run deploy:webos -- --device=living-room --package=/path/to/OpenIPTV-webos-e
 
 ## Integrate Amazon Vega
 
-1. Install Amazon's current [Vega developer tools](https://developer.amazon.com/docs/vega/2.0/vega-get-started) and create the official WebView project template. Retain its dependency versions, registration and build configuration.
+1. Install Amazon's [Vega developer tools](https://developer.amazon.com/docs/vega/2.0/vega-get-started) and create the official WebView project template. Retain its dependencies, registration and build configuration.
 2. Add the WebView dependency supported by that SDK. Copy `vega-wrapper/App.tsx` from the integration kit into the generated project's app entry point.
 3. Copy the extracted web app into `assets/openiptv/`, excluding `vega-wrapper/`. Keep `index.html`, assets, fonts and licence files together.
 4. Merge `vega-wrapper/services.toml` into the generated manifest without duplicating tables or removing template declarations. Confirm services against the [WebView setup guide](https://developer.amazon.com/docs/vega/0.24/overview-of-webview.html).
@@ -75,23 +75,25 @@ npm run deploy:webos -- --device=living-room --package=/path/to/OpenIPTV-webos-e
 
 The wrapper enables storage, remote system keys and playback after channel selection. It removes the WebView before the shared app exits. See the [WebView API reference](https://developer.amazon.com/docs/vega-api/0.24/webview-component-reference). Include the SDK dependency notices and licence texts before distributing a VPKG.
 
-Amazon disables HTTP communications by default in recent WebView releases. Plain HTTP providers require SDK networking configuration and device testing using Amazon's [HTTP guidance](https://developer.amazon.com/docs/vega/0.24/develop-your-app-with-webview.html). Do not claim arbitrary playlist compatibility before that work is complete.
+Configure provider networking using Amazon's [HTTP guidance](https://developer.amazon.com/docs/vega/0.24/develop-your-app-with-webview.html), then test it on the device before claiming playlist compatibility.
 
 ## Refresh README screenshots
 
-Use the Node.js version in `.nvmrc`, install dependencies with `npm ci` and make Chrome or Chromium available. Build and capture the current application with these commands:
+Use the Node.js version in `.nvmrc`, install dependencies with `npm ci` and make Chrome or Chromium available. Build and capture the application with these commands:
 
 ```bash
 npm run build
 npm run screenshots
 ```
 
-The script writes fifteen images under `docs/screenshots/` using an isolated browser profile, fictional playlists and original demo artwork. Playback captures contain no video picture, and diagnostic values are examples. These images do not establish TV compatibility.
+The script writes images under `docs/screenshots/` using an isolated browser profile, fictional playlists and original demo artwork. Playback captures contain no video picture, and diagnostic values are examples. These images do not establish TV compatibility.
 
 Keep the screenshot captions and alternative text aligned with the captured screens. Retain the README's demo content disclosure, and never use real provider credentials or an active pairing session in a public capture.
 
 ## Keeping guidance current
 
 Update the README when installation routes or viewer features change. Update the TV platform guide when a target's status, prerequisites or distribution route changes. Record user facing changes under Unreleased in the changelog until a release is explicitly prepared.
+
+Link to configuration files for version requirements instead of duplicating them. Keep release specific details in the changelog and measurements with their reports.
 
 The design and testing notes serve contributors. Dated plans and proposals under `docs/superpowers/` record design history and do not replace the current installation or support guidance.

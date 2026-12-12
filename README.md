@@ -32,11 +32,11 @@ Screenshots show the browser interface using fictional content and original demo
 - Resume movies and episodes from Continue watching, or return to your last channel.
 - Use programme guides, catchup, audio tracks and subtitles when your provider and device support them.
 - Manage playlists and control playback from a paired phone on Samsung and Android TV.
-- Choose from 17 interface languages, with right to left layouts for Arabic and Persian.
+- Choose an interface language, with right to left layouts for Arabic and Persian.
 
 ## Install on a Samsung TV
 
-OpenIPTV supports Samsung TVs from 2020 onwards with Tizen 5.5 or later. Keep the TV and installation device on the same local network.
+Keep the TV and installation device on the same local network.
 
 ### Prepare the television
 
@@ -55,15 +55,13 @@ Apps2Samsung signs the package for your TV and may ask for a Samsung account to 
 
 <a id="build-and-sign-manually"></a>
 
-Alternatively, use [TizenBrew Installer Desktop](https://github.com/reisxd/TizenBrewInstaller/releases/latest) with the repository `shayanline/OpenIPTV`, or follow the [manual build and signing guide](CONTRIBUTING.md#build-and-sign-a-samsung-tv-package). TizenBrew can sign the released package on Tizen 7 and later. Earlier versions may need a locally signed build.
+Alternatively, use [TizenBrew Installer Desktop](https://github.com/reisxd/TizenBrewInstaller/releases/latest) with the repository `shayanline/OpenIPTV`, or follow the [manual build and signing guide](CONTRIBUTING.md#build-and-sign-a-samsung-tv-package).
 
 <a id="try-android-tv"></a>
 
 ## Install on Android TV
 
-Download `OpenIPTV-android.apk` from a [signed release](https://github.com/shayanline/OpenIPTV/releases) and install it on your TV. No Android Studio or local signing is needed. See the [Android installation guide](docs/android.md#install-on-a-tv) for details.
-
-The app targets Android 6.0 and newer. Supported media formats depend on the TV. The [Android guide](docs/android.md) covers compatibility and updates.
+Download `OpenIPTV-android.apk` from the [latest release](https://github.com/shayanline/OpenIPTV/releases/latest) and install it on your TV. See the [Android installation guide](docs/android.md#install-on-a-tv) for details.
 
 ## Other TV platforms
 
@@ -74,7 +72,7 @@ LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega have experimental downloads wit
 Install Samsung updates with the same author certificate to keep your saved data. If an update reports a certificate mismatch, return to the original computer and installer. For Android, follow the [update instructions](docs/android.md#updates-and-rollback).
 
 > [!WARNING]
-> Uninstalling deletes your playlists, favourites and settings. There is no backup file, so keep your playlist addresses and provider logins before removing the app.
+> Uninstalling deletes your playlists, favourites and settings. Keep your playlist addresses and provider logins before removing the app.
 
 ## Support
 

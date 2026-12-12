@@ -52,9 +52,7 @@ After a fix, rerun the checks that failed and the checks the fix could have inva
 
 `npm run tv:bench` walks the complete desktop diagnostic and functional journeys. `npm run tv:quick` samples Live navigation, a VOD grid and cached startup with fewer repetitions. Neither applies timing or heap acceptance thresholds. Select them after approval when investigating their covered behavior or changing the harness. They are not routine prerequisites for every application change.
 
-`npm run tv:engines -- --all` is not routine. `npm run tv:on-set` remains a hardware diagnostic that desktop tools cannot replace and CI does not require. The estimated hardware profiles, CPU calibration and `tv:budget` commands have been removed.
-
-Historical implementation plans may still name the retired budget commands. Those verification steps are superseded by this document.
+`npm run tv:engines -- --all` is not routine. `npm run tv:on-set` is a hardware diagnostic that desktop tools cannot replace and CI does not require.
 
 Default diagnostics route browser HTTP requests through a local proxy that only forwards to the owned application and fixture origins. It refuses other destinations, HTTPS tunnels and the preview server's HTTP relay before any upstream connection, including requests from workers. Fonts and built assets remain on the local application origin. Playlist data, artwork and Xtream responses come from local fixtures, while AVPlay uses a state and clock shim. Generated PNG variants and the public playlist snapshot are prepared before measurement. The snapshot SHA256 is recorded with the build identity. Local request handling, response parsing and image decoding remain included. None reproduces a provider connection, TV storage or a native decoder.
 
@@ -178,58 +176,21 @@ Also confirm the following behaviours on hardware when affected by a change.
 
 ## Spacing on the old sets
 
-`gap` on a flex container arrived in Chromium 84 and the oldest supported sets run 69. The
-stylesheet therefore carries a second, margin based set of spacing rules under `.no-flex-gap`,
-chosen at startup by a measured probe, because CSS cannot detect this: `@supports (gap: 1px)` is
-true on those engines, since gap is perfectly valid there for grid.
+The stylesheet provides margin based spacing under `.no-flex-gap` for engines without flex gap. A measured startup probe selects it because `@supports (gap: 1px)` can report grid support without establishing flex support.
 
-No browser on any developer's machine ever uses those rules, which is exactly how they rot.
-`npm run tv:gap` loads the built app twice, once normally and once with flex gap neutralised and
-the fallback on, and compares the position and size of every child of every gap using container.
-They must match.
+`npm run tv:gap` loads the built app with ordinary flex gap and with the fallback forced on. The position and size of each child in a gap using container must match.
 
 ## The engines themselves
 
-Spoofing a user agent proves nothing about an engine. `npm run tv:engines` runs the built app in
-a real Chromium 69 and a real Chromium 120, pinned to the versions Samsung ships and downloaded
-once from the snapshot archive into `~/.cache`. It walks both through every screen and asserts
-two things:
+`npm run tv:engines` runs the built app in the engines defined by [the platform matrix](../scripts/tv/platforms.json). A user agent string cannot substitute for the configured engine. The gate checks that each screen renders without runtime errors and that structural boxes remain within its layout tolerance.
 
-1. **Nothing throws.** This is the half that matters. esbuild lowers *syntax*, so `?.` becomes
-   safe on an old engine, and leaves *methods* exactly where they are, so an `Array.at` would ship
-   and throw on a 2020 set with nothing in the build or the type checker to notice. React 19 turns
-   out to be clean here: it feature detects `queueMicrotask`, which is Chromium 71, and falls back
-   to a Promise.
-2. **The layout lands in the same place**, within four pixels, on the structural boxes. Four
-   because the differences fall into two groups with nothing between them: a handful at three or
-   four pixels, all of them text shaping, which genuinely did change between M69 and M120 and
-   which no CSS will reconcile, and the rest above thirty two, all of them a box in the wrong
-   place.
+Syntax lowering does not add missing runtime methods, so compatibility checks must exercise the APIs used by the application.
 
 Both browsers use `--font-render-hinting=none` to keep Linux headless font metrics consistent across Skia versions. This prevents rounded glyph widths from accumulating across compact guide items without changing the layout tolerance or excluding any containers.
 
-It found a real fault on its first run. An absolutely positioned box with `left: 0; right: 0;
-width: auto` is supposed to stretch to its containing block, and does, unless it is also a flex
-container on Chromium 69, where it shrink wraps instead. Every channel row and every category row
-is one. On every set sold in 2020 the rows were as wide as their own text: badges and stars against
-the channel name rather than at the right edge, and the focus highlight a short bar around the
-words instead of the full width fill the whole interface is built on. The one thing that has to be
-legible from across a room was the thing that broke, and it had been shipping.
+The gate uses the range endpoints by default. Use `--all` when a change needs the full matrix. Reports must identify any ceiling fallback, while the floor must always use its configured engine.
 
-Two engines and not seven, because nothing branches on engine capability except the flex gap
-probe. `--all` runs the lot when that stops being true.
-
-On Linux both engines are the pinned builds. On a current macOS the M120 snapshot segfaults on
-startup, arm64 and x64 alike, signed or not, so the ceiling falls back to the installed Chrome and
-says so. The floor never falls back: substituting a modern engine there would compare two modern
-engines, find them alike, and report a test that did not run.
-
-Which build is which commit is recorded in `scripts/tv/engines.lock.json`, so CI and a laptop
-fetch the same bytes. Snapshots are per commit and not every commit was built, so the position a
-release maps to is often missing and the search walks outwards to the nearest one either side,
-which in practice is within about twenty. `node scripts/tv/engines.mjs` resolves every engine for
-every platform and rewrites the lock, without downloading anything. It is a one off unless a row
-is added to `platforms.json`.
+[The engine lock](../scripts/tv/engines.lock.json) records browser builds so CI and local checks use the same bytes. Run `node scripts/tv/engines.mjs` when updating the matrix to resolve snapshots and rewrite the lock without downloading browsers.
 
 ## The simulator
 
@@ -293,55 +254,19 @@ npm run tv:on-set -- --stream=https://host/x.m3u8   # and what a picture costs
 npm run tv:on-set -- --tv=192.168.1.100 --seconds=20
 ```
 
-It exists because the simulator cannot answer three questions and never will. Its picture is
-always hls.js, so every playback number it prints comes from the wrong engine. Its CPU is a clock
-divider on one thread rather than silicon. And its AVPlay is a shim that agrees with whatever the
-app asks, where the real one has opinions: it refuses `blob:` and `data:` URLs, it will not read a
-local playlist at all, and it keeps `EXT-X-MEDIA-SEQUENCE` in a signed 32 bit integer.
+The tool measures native AVPlay and TV process behaviour that the desktop shim cannot reproduce. AVPlay has its own URL and manifest constraints, including a signed integer limit on media sequence values.
 
-What it reports, in one run against a 2025 set (Tizen 9.0, Chromium 120, four cores, 2GB):
+The report includes launch milestones, renderer activity and playhead progress. Marks within the same frame may share a timestamp. Inspector attachment happens after the app starts, so a cached relaunch cannot establish cold startup cost.
 
-```
-  launch, on a relaunch with the playlist already cached
-    DOM content loaded        70ms
-    first paint              315ms
-    the interface            200ms
-    the channel rows         200ms
-    the channel named        200ms
+Manifest diagnostics report playlist structure and media sequence limits alongside playback progress. Interpret those observations together when diagnosing a stall.
 
-  at rest, nothing playing        9% of one core, median frame 17ms
-  playing, via AVPlay            25% of one core, playhead moved 10081ms in 10s
-```
-
-Marks sharing a value happened inside one frame, which the run says out loud so three identical
-numbers do not read as a broken harness. The launch is a relaunch, so V8's code cache is warm and
-the bundle's compile cost is understated: a genuinely cold start cannot be instrumented this way,
-because the inspector only exists once the app is already running.
-
-The playback phase also reports the manifest before asking the player to read it, which turns a
-stall into an explanation:
-
-```
-  the manifest
-    651688 bytes, 3600 segments, 0 variants listed
-    media sequence 1786136377908738  OVER 2^31, so AVPlay cannot play this
-    playhead      moved 0ms in 8s -> STALLED, the picture is not moving
-    live window   0|2000
-```
-
-Prediction first, then the measurement agreeing with it. That is the shape to keep: a harness that
-only reports numbers cannot be wrong about anything.
-
-Three things about attaching cost an evening each and are written into the script:
+Hardware instrumentation has the following constraints.
 
 - **`sdb shell 0 debug <app>` needs `-s <serial>`.** Without it the set answers `closed` and says
   nothing about why, even with exactly one television paired.
 - **That command never exits.** It holds the debug session open, so waiting for it to finish waits
   for ever. It is spawned and the port is read off its output.
-- **AVPlay's requests are invisible to the inspector.** With `Network.enable` on and a channel
-  playing, CDP saw zero requests for it while a page `fetch()` to the same URL was seen at once.
-  Its HTTP client is native, which is also why it announces itself as `samsung-agent/1.1`. Nothing
-  in the page can see, rewrite or proxy what the player fetches.
+- **AVPlay's requests are invisible to the inspector.** Its native HTTP client operates outside page networking, so page request observations cannot establish what the player fetched.
 
 It is not a gate. It needs hardware on the network, so it cannot run in CI and must never block
 anything. Read it before a release, and after any change to the player or the launch path.
@@ -399,7 +324,7 @@ Record the model, firmware, installed build, provider catalogue size, cache stat
 | Playback | Start and resume delay, seek completion, buffering duration, recovery and continued playhead progress while overlays are used. |
 | Sustained use | Repeated browse and playback cycles, renderer activity at rest and during playback, retained JavaScript heap, and total process memory when the platform exposes it. |
 
-Use recorded screen and input evidence for visible response or presentation claims. Label inspector timestamps as instrumented observations. `tv:on-set` currently covers cached relaunch, renderer activity and playhead progress only. The remaining observations need manual capture or dedicated hardware instrumentation. Do not replace unavailable measurements with a desktop estimate or infer low tier results from a different model.
+Use recorded screen and input evidence for visible response or presentation claims. Label inspector timestamps as instrumented observations. `tv:on-set` covers cached relaunch, renderer activity and playhead progress. Other observations need manual capture or dedicated hardware instrumentation. Do not replace unavailable measurements with a desktop estimate or infer low tier results from a different model.
 
 ### Phone management on a set
 
@@ -420,31 +345,21 @@ Run these checks after changing the management socket, pairing, welcome screen o
 
 ## Rebuilding the loopback socket module
 
-`wasm/manifest-socket.c` is compiled with **Samsung's own Emscripten fork**, not a current
-Emscripten: the socket extension exists only there. The built `public/wasm/manifest-socket.js` and
-`.wasm` are committed, so `npm ci && npm run build` needs none of this. Rebuild only when the C
-changes.
+Compile `wasm/manifest-socket.c` with [Samsung's WebAssembly SDK](https://developer.samsung.com/smarttv/file/5717993e-b16b-4402-a0a4-61617a607398), which provides the required socket extension. The generated JavaScript and WebAssembly are committed under `public/wasm/`, so ordinary application builds do not need the SDK. Rebuild the module when its C source changes.
+
+Configure the SDK to use a Python interpreter that provides `distutils`. Its `tools/system_libs.py` support library build must use `-std=c++17` for the bundled sources. Keep SDK adjustments within the SDK checkout.
+
+Set `EMCC` to the SDK compiler and `EMSDK_CONFIG` to its configuration file, then run:
 
 ```bash
-# Samsung's fork, 1.39.4.7, December 2021. No login needed.
-curl -sL -o emscripten-mac.zip \
-  "https://developer.samsung.com/smarttv/file/5717993e-b16b-4402-a0a4-61617a607398"
-unzip -q emscripten-mac.zip && xattr -dr com.apple.quarantine emscripten-release-bundle
-
-# Two patches, both to their SDK rather than to us:
-#   1. emcc 1.39 imports distutils, removed in Python 3.12. Point `python` at 3.11.
-#   2. tools/system_libs.py builds their own C++17 sources with -std=c++14. sed it to c++17.
-ln -sf /opt/homebrew/opt/python@3.11/bin/python3.11 /tmp/pybin/python
-sed -i '' "s/'-std=c++14'/'-std=c++17'/g" .../fastcomp/emscripten/tools/system_libs.py
-
-PATH=/tmp/pybin:$PATH EM_CONFIG=./.emscripten EMCC_WASM_BACKEND=1 \
-  .../fastcomp/emscripten/emcc wasm/manifest-socket.c -o public/wasm/manifest-socket.js -Os \
+EM_CONFIG="$EMSDK_CONFIG" EMCC_WASM_BACKEND=1 \
+  "$EMCC" wasm/manifest-socket.c -o public/wasm/manifest-socket.js -Os \
   -s ENVIRONMENT=worker -s ENVIRONMENT_MAY_BE_TIZEN -s FORCE_FILESYSTEM=1 -s INVOKE_RUN=0 \
   -s "EXPORTED_FUNCTIONS=['_set_manifest','_start_server','_serve_once','_stop_server']" \
   -s "EXTRA_EXPORTED_RUNTIME_METHODS=['cwrap']"
 ```
 
-The private network management module imports the same Samsung socket ABI directly, so it can be built with current Emscripten on Apple silicon without changing the compatibility module:
+The private network management module imports the Samsung socket ABI directly. Build it with an Emscripten toolchain that supports the configured engine floor:
 
 ```bash
 emcc wasm/management-socket.c -o public/wasm/management-socket.wasm -Os --no-entry \
@@ -457,49 +372,26 @@ Its hand written `management-socket.js` loader passes the platform functions dir
 
 The imported signatures come from Samsung's `system/include/libc/socket_host.h`, rather than the POSIX declarations. In particular, `__wasm_accept` takes five arguments: descriptor, address, address capacity, output length pointer and flags. Passing a three argument POSIX import prevents the module from instantiating on the television. `wasm:check` links the management module against typed WebAssembly exports with Samsung's signatures, so a JavaScript mock cannot conceal that mismatch.
 
-`.emscripten` points `LLVM_ROOT` at `fastcomp/bin` (clang 10, the upstream backend). The bundle's
-nested `fastcomp/fastcomp/bin` is clang 6 with no `llc`, so fastcomp cannot be used on macOS at all.
+The SDK configuration's `LLVM_ROOT` must select the upstream backend in `fastcomp/bin`.
 
-**The part that cost a night.** The SDK maps every POSIX call onto the firmware in
-`src/library_tizen_socket_host.js`:
+The SDK maps socket calls onto firmware bindings in `src/library_tizen_socket_host.js`:
 
 ```js
 _wasm_accept__host: true,
 _wasm_accept: 'tizentvwasm.SocketsHostBindings.accept',
 ```
 
-but `src/modules.js` only links those libraries inside `if (FILESYSTEM)`, and even with the
-filesystem forced on the generated glue still asked for bare `__wasm_*` globals that nothing
-defined, so the module died with `ReferenceError: __wasm_accept is not defined`.
-`public/wasm/manifest-socket.worker.js` supplies them from `tizentvwasm.SocketsHostBindings`. It
-hands over the **function objects** and never calls them: calling one from JavaScript is refused
-outright with `Cannot call host binding function from JS`, while passing it to a wasm module is not,
-because the caller is then the engine. All nineteen bind.
+`public/wasm/manifest-socket.worker.js` supplies the generated module's `__wasm_*` imports from `tizentvwasm.SocketsHostBindings`. Pass those function objects directly into WebAssembly. Calling them through a JavaScript wrapper is rejected with `Cannot call host binding function from JS`.
 
-Verifying it needs the television. `npm run tv:on-set -- --stream=<url>` reports whether a manifest
-is repairable and whether the playhead moves, and the feature's own end to end path is: toggle off,
-a telewebion channel fails with `[STALLED]`, then toggle on and the same channel plays and Diagnostics reads
-`serving on port N`.
+Verify the module on a television using `npm run tv:on-set -- --stream=<url>`. With compatibility mode disabled, an affected test stream should fail with `[STALLED]`. Enabling the mode should restore playback and show `serving on port N` in Diagnostics.
 
 ## The playlist and artwork it all runs against
 
-12,732 channels in 175 categories, 2.7MB of text, a logo on nearly every channel and names in a
-dozen scripts: [iptv-org's index](https://iptv-org.github.io/iptv/index.m3u). The harness fetches
-it, keeps a copy for a day, serves it from localhost and asserts it into the simulator's settings
-on every run, so there is nothing to pass and nothing to remember. `--playlist=` overrides it and
-the header says which one was used, with its shape counted rather than assumed.
+The harness uses a cached snapshot of [iptv-org's index](https://iptv-org.github.io/iptv/index.m3u), serves it locally and applies it to the simulator's settings on each run. `--playlist=` overrides the source. The diagnostic header records the selected fixture's shape and digest.
 
 This fixture exercises large Live lists, category replacement, parsing and artwork queues. Its size and content can change, so use the counts and digest in the diagnostic header. It does not establish a worst case for every provider or represent real TV rendering cost.
 
-The artwork is served locally too, and that changed the numbers most. The playlist points at
-10,602 logos on a few hundred hosts and most of them are dead: eight runs of the walk cached 280 of
-them. So the interface phases were measuring a list with almost no artwork in it, plus a few
-hundred requests failing at whatever rate DNS felt like that minute, which is how one phase
-reported 1 stall in three consecutive rounds and 21 in the fourth with no code between them. Every
-logo address is now rewritten to a locally served PNG, one per channel and stable between runs,
-deliberately 400 to 1200px so the decode and the resample into a 76x48 box are real work, in twelve
-colourways so that a screenful of them cannot be mistaken for a placeholder everything fell back
-to. `--real-logos` puts the playlist's own addresses back.
+Isolated diagnostics rewrite logo addresses to stable, locally served PNGs. Their varied sizes and colours exercise decoding and resizing without depending on external hosts. `--real-logos` restores the playlist's artwork addresses and makes the run unrestricted.
 
 **Only when measuring.** `npm run tv` shows the playlist's real artwork, dead hosts and all,
 because the entire point of the headful simulator is that somebody looks at it and believes what
@@ -507,7 +399,7 @@ they see.
 
 ## The Xtream fixture
 
-`scripts/present.mjs` owns a synthetic Player API account used by the test server, parity walk and desktop diagnostics. It returns 3,200 live summaries, 840 movies, 560 series, duplicate and empty category names, fixed movie details, three seasons with twelve episodes each, short programme data, archived catchup and finite media routes. Every value is invented. Responses contain no username or password, while requests still exercise the credential transport required by Xtream.
+[`scripts/present.mjs`](../scripts/present.mjs) owns the synthetic Player API account used by the test server, parity walk and desktop diagnostics. It supplies Live, Movie and Series catalogues with category edge cases, episode data, programme information, catchup and finite media routes. Responses contain no username or password, while requests exercise the credential transport required by Xtream.
 
 The fixture filters live, movie, and series lists by opaque category identifier, so duplicate display names cannot route a request. Its empty categories return successful empty arrays. This distinction lets the harness detect a repeated request that mistakes empty for unloaded.
 
@@ -570,12 +462,12 @@ When changing a gate, confirm that missing evidence fails the run.
   reference is the oldest and slowest engine. `compare()` walks the union.
 - A recording can omit a renamed phase. `sim.mjs` checks expected and recorded phase labels in both directions.
 - A benchmark that drops long frame gaps can flatter a window that went quiet. `bench.js` retains long gaps and terminal stalls, divides callback count by the whole phase duration, and rejects visibility loss.
-- Retired hardware and budget flags must fail before a browser starts. Silently ignoring them would give old automation a misleading success.
+- Unsupported flags must fail before a browser starts so automation cannot report a check it did not run.
 - Ask the browser its version rather than trusting the path it came from. `engine-parity.mjs` does,
   because a stale lock entry otherwise tests the wrong engine and passes.
 
 ## Known weaknesses
 
-Desktop throttling changes one renderer thread without reproducing TV processors, workers, GPU work, native decoding, storage, memory bandwidth or thermals. The API shim cannot expose firmware faults or the physical remote path. Use the [observation table](#desktop-diagnostics) when interpreting callback, DOM and heap measurements.
+Desktop diagnostics do not reproduce TV processors, workers, GPU work, native decoding, storage, memory bandwidth or thermals. The API shim cannot expose firmware faults or the physical remote path. Use the [observation table](#desktop-diagnostics) when interpreting callback, DOM and heap measurements.
 
 The [hardware evidence section](#tv-performance-evidence) defines what `tv:on-set` can measure. Inspector attachment changes the runtime and excludes a true cold boot. Report unavailable measurements and untested hardware explicitly.

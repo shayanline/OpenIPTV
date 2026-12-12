@@ -42,7 +42,7 @@ Pairing and dashboard commands use the shared protocol. A platform requires a su
 | Target | Native route | Limit |
 |:--|:--|:--|
 | Samsung Tizen | Samsung Network API and the socket worker. | Requires a private IPv4 address and working socket bindings. |
-| Android TV | The host listener on port 8976. | Requires the app in the foreground and a private IPv4 network. Physical device validation remains pending. |
+| Android TV | The host listener on port 8976. | Requires the app in the foreground and a private IPv4 network. Validate the transport on the target device. |
 | LG webOS | No supported listener. | [LG's developer guidance](https://forum.webostv.developer.lge.com/t/open-http-server/9585) prohibits using the TV as a server. A JavaScript service does not bypass that restriction. |
 | Titan OS, VIDAA and VIZIO | No listener in the hosted candidates. | Browser JavaScript cannot accept incoming HTTP connections. A permitted vendor integration is required. |
 | Amazon Vega | No listener in the SDK kit. | The SDK integration must provide a permitted native transport. |
@@ -136,11 +136,9 @@ Some Samsung Matroska streams expose text tracks without either language or name
 
 Pause requested during loading remains the viewer's intent when readiness arrives before the engine permits the command. The existing clock sampling retries that pending Pause once the engine can accept it. A new item or a later Play action cancels the deferred request.
 
-**Reload** is still nobody's button. It existed for the commonest fault these relays have, a picture that freezes while the connection stays open and the engine reports nothing wrong. That is a machine's job, not a viewer's: the player watches the playhead and, if it has not moved in twelve seconds and nobody pressed pause, reports it as an ordinary failure, which the automatic retry picks up like any other.
+The player detects a stalled playhead while playback is expected to advance and reports it through the automatic retry path. Intentional pauses do not trigger recovery.
 
-Choosing the channel that is already playing does nothing except put the list away. It used to
-tear the stream down and rebuild it, which is a second of black and a re-buffer as the answer to
-a viewer who opened the list, looked, and decided they were happy where they were.
+Choosing the channel that is already playing dismisses the list without restarting the stream.
 
 ## The picture reports on the picture, the banner reports on the channel
 
@@ -222,24 +220,9 @@ the search would land the viewer somewhere unrelated to what they are watching.
 
 ## Launching
 
-Switch the television on and it comes back to the channel you were watching, with nothing over
-it. The panel used to open on every launch and close again once the remembered channel had been
-found, so the viewer watched a menu appear, wait out the playlist, and slide away from a channel
-they had not chosen. The decision is now made on the first render, from what localStorage already
-knows, which is the only way for it not to be visible. A remembered channel that has since gone
-from the playlist is the one case that opens the list, because the alternative is a black screen
-that has silently given up.
+The initial render uses persisted state to restore the remembered channel without showing the navigation panel. If that channel is absent from the loaded playlist, the channel list opens so the viewer can select another.
 
-A launch shows the cached playlist and stops there. It used to show the cache and then go to the
-network regardless, so every launch paid for the playlist twice before the first picture: a
-download, a second parse of text that was almost always identical, and a synchronous write of the
-whole file back to the set's flash, all on the main thread and all between the button being
-pressed and the channel starting.
-
-A playlist is a file somebody edits occasionally, not a feed, so the copy is stamped and trusted
-for six hours. Past that it is still shown first and refreshed behind the picture, in idle time,
-and if the bytes come back identical, which is the ordinary case, nothing is parsed and nothing is
-written. Settings has a Refresh that ignores all of it.
+Launch uses the cached playlist without an unconditional network fetch. Expired cache entries refresh in idle time behind the picture. An unchanged response avoids parsing and storage writes. Settings provides an explicit Refresh action.
 
 ## Phone setup on the local network
 
@@ -349,7 +332,7 @@ Playlist loading failures retain the selected content section and keep the appli
 
 Movie, Series and finite Details country flags use only structured provider country metadata. A private table matches normalized ISO2 codes, ISO3 codes, canonical English names and reviewed aliases exactly. The whole field is matched before splitting on `;`, `/`, `|`, `&` or `+`. Each resulting chunk is matched as a whole name before splitting on commas or the word `and` surrounded by whitespace. Unsupported or ambiguous segments are omitted, while recognized list entries retain provider order after deduplication. At most 6 flags appear, and inputs longer than 512 characters are rejected. No country is inferred from a title, group or language, and provider data is never rewritten.
 
-Flags use 48 bundled 4x3 SVGs from [flag-icons v7.3.2](https://github.com/lipis/flag-icons/tree/v7.3.2), without a runtime package or CSP change. The [third party notices](../public/THIRD-PARTY-NOTICES.md) and [licence](../public/licenses/flag-icons.txt) retain attribution. Extend the private country table and its bundled assets together.
+Flags use bundled SVGs from [flag-icons](https://github.com/lipis/flag-icons). The [third party notices](../public/THIRD-PARTY-NOTICES.md) record the dependency details and attribution. Extend the country table and its bundled assets together.
 
 ### Progress and detail drawers
 
@@ -451,31 +434,9 @@ Network, HTTP, timeout and decode failures receive up to 5 retries after the ini
 
 ## Compatibility mode, and why it is off
 
-One firmware defect is worth a whole feature. AVPlay keeps `EXT-X-MEDIA-SEQUENCE` in a **signed**
-32 bit integer, and some packagers derive that field from a microsecond clock, so it arrives with
-sixteen digits. The set then plays one segment, reports the entire live stream as 2000ms, and
-stops. Measured on a 2025 model by serving it manifests that differed in one property:
+Compatibility mode handles AVPlay firmware that stores `EXT-X-MEDIA-SEQUENCE` in a signed 32 bit integer. Sequences outside that range can make playback stop after one segment. Repair changes the sequence only when that defect is detected.
 
-| Sequence in the manifest | What AVPlay did |
-|--:|:--|
-| 2,147,483,000, just under 2³¹ | played, and reported its window correctly |
-| 2,147,484,000, just over 2³¹ | reported the whole stream as 2000ms |
-| 4,294,966,000, just under 2³² | the same failure, so the field is signed |
-
-The size of the playlist has nothing to do with it: 3600 segments and 813KB played perfectly well
-with a small sequence. One number is the whole problem.
-
-Repairing it means changing that number, and there is nowhere on the television to put the result.
-AVPlay refuses `blob:` and `data:` URLs, refuses a `file://` playlist, and fetches over its own
-native HTTP client, which nothing in the page can see: with the inspector's network domain open and
-a channel playing, CDP recorded zero requests for it. What it does accept is `http://127.0.0.1`,
-proven by pointing it at a live loopback port (`NOT_SUPPORTED_FORMAT`, so it connected and read the
-bytes) against dead ones (`CONNECTION_FAILED`).
-
-So the app serves it. Tizen provides real sockets to WebAssembly, needing only the internet
-privilege we already declare, and `services/repair` fetches the playlist, renumbers the sequence,
-and hands it to the set's own player from a socket inside the widget. Hardware decode is kept: 23%
-of one core against 25% through a hosted rewriter and 64% through hls.js.
+AVPlay fetches through its native HTTP client and cannot consume a repaired playlist through page `blob:`, `data:` or `file:` addresses. `services/repair` serves the corrected manifest over a private loopback socket so AVPlay retains ownership of native playback. The socket uses Samsung's WebAssembly API and closes when repair is unnecessary.
 
 In a desktop browser, the same functions in `services/manifest` run through hls.js's playlist
 loader instead. The loader keeps hls.js responsible for network requests and live refreshes, then
@@ -519,69 +480,22 @@ never needed them.
 
 ## Frosted glass, and why this app cannot have it over a picture
 
-Samsung's recent sets draw their own on screen displays as blurred glass rather than as flat
-translucent panels, and One UI's [visual depth guidance](https://developer.samsung.com/one-ui/structure/visual-depth.html)
-describes the technique: blur applied evenly across a backdrop, always paired with a dim, since blur
-alone weakens readability rather than helping it. The obvious question is why this app's panels are
-dim without being blurred, and the answer is not taste.
+Samsung's [visual depth guidance](https://developer.samsung.com/one-ui/structure/visual-depth.html) pairs blur with dimming for readability. Native TV video is composited beneath the browser, so `backdrop-filter` cannot sample its pixels. Desktop video inside a `<video>` element can participate in the browser's backdrop.
 
-**The browser has no picture to blur.** On a television the video is decoded to a hardware plane that
-the display pipeline composites *underneath* the browser, and the page shows it through a transparent
-hole. `backdrop-filter` samples what is behind an element within the page, and behind these panels
-there is nothing: measured on a 2025 set, with AVPlay reporting `PLAYING` and its clock at 97
-seconds, a capture of the page is pure black everywhere the picture is. The firmware supports the
-property, `CSS.supports("backdrop-filter", "blur(20px)")` answers true, and it would blur an empty
-region.
+The channel list and banner use a feature query to select their translucent surface and optional blur. Engines without the property retain a heavier readable surface. Only one of these overlays is visible at a time.
 
-**What is done about it.** The channel list and the banner ask for the blur anyway, behind an
-`@supports` query, together with a lighter surface: `--over-video-glass` at 0.78 rather than the 0.92
-those panels used to carry. That pairing is what One UI's guidance actually prescribes, and each half
-earns its place differently.
+Use a clear edge and internal dividers to keep controls readable over the picture. Measure compositing costs on the target TV before making performance claims.
 
-The lighter surface is the half a viewer sees on a television. More of the programme comes through the
-panel, which is the look those newer sets have, and it is the only part of the effect that does not
-need pixels the browser has never been given.
-
-The blur is the half that pays off in a desktop browser, where the picture is a `<video>` element in
-the page and there is something to sample. On a set it is a no-op, so the question is whether a no-op
-costs anything, and it was worth measuring rather than assuming. Opening and closing the panel five
-times on a 2025 set, with the blur and then with the same surface and no blur:
-
-| | With the blur | Blur off |
-|:--|--:|--:|
-| Process CPU | 70% | 75% |
-| Median frame | 17ms | 17ms |
-| Worst frame | 67ms | 83ms |
-| Frames over 50ms | 2 | 2 |
-
-Both runs are the same within noise, and the 70% belongs to the panel sliding and its logos rather
-than to the blur. So the blur is free here, which is the opposite of what the fear was, and the
-earlier worry about stacked compositing layers stays valid only for stacking them: these two surfaces
-never overlap, since the banner belongs to the picture and the panel covers it.
-
-The sets from 2020 and 2021 run Chromium 69, which does not have the property, so they never enter
-the block and keep the heavier surface they need to stay readable. That is why this costs no
-capability branch to reason about: it is a feature query rather than a decision the code makes.
-
-The rest of the language is adopted where it always applied: one surface over the picture rather than
-two, a soft shadow marking its edge rather than a gradient that fades out with no edge at all, and a
-hairline dividing what is inside it. That last one is why the channel name and the keys that act on it
-are one box in two parts.
-
-## Why a web app
+## Shared application
 
 A packaged web app keeps the interface and development tools shared across platforms. Samsung playback uses the native `webapis.avplay` pipeline, while the desktop browser uses hls.js and `<video>`. Native playback handles TV codecs and stream behaviours that desktop testing cannot establish.
 
 ## One artifact, built for the floor
 
-The supported engines are defined only in `scripts/tv/platforms.json`. The shared build targets es2019, and CSS must work on the oldest supported engine. The engine gate tests the range endpoints. Additional engine specific behaviour requires corresponding matrix coverage.
+The supported engines are defined only in [the platform matrix](../scripts/tv/platforms.json), while [Vite's configuration](../vite.config.ts) owns the shared build target. CSS must work on the oldest supported engine. The engine gate tests the range endpoints. Additional engine specific behaviour requires corresponding matrix coverage.
 
 Flex gap has a runtime probe and a separate layout gate. Adaptive artwork limits use the same scheduler across model years, with optional hardware hints and observed responsiveness. See [testing and measurement](testing.md) for gate scope and hardware evidence.
 
 Marquee geometry reads share one animation frame and complete before overflow state writes, so a column replacement does not interleave each label's measurement with another label's style update. Fitted and vertical text avoid computed direction reads. Number formatters are reused per locale, and the language option array is already in its tested English name order when the module loads.
 
 Diagnostics reports the device identity, flex gap result and raw remote key codes for problems that require evidence from a real TV.
-
-## Not there yet
-
-External XMLTV guides for M3U sources and recording management. Xtream short programme information and provider catchup are supported through the Player API.

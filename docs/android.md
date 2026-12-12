@@ -1,22 +1,16 @@
 # Android TV
 
-OpenIPTV runs on Android TV and Google TV with Android 6.0 or newer. Installation does not require Android Studio or developer tools.
-
 ## Install on a TV
 
-1. Download `OpenIPTV-android.apk` from a [release](https://github.com/shayanline/OpenIPTV/releases) containing the signed APK.
+1. Download `OpenIPTV-android.apk` from the [latest release](https://github.com/shayanline/OpenIPTV/releases/latest).
 2. Transfer the file to your TV using USB or an installer you trust, then open it.
 3. Allow installation from that installer if Android asks, then install OpenIPTV Direct.
 
-Use the signed APK. Older downloads named `OpenIPTV-android-unsigned.apk` cannot be installed directly.
-
 ## Compatibility
 
-Supported video, audio and subtitle formats depend on your TV and its firmware. Android 8 and newer include additional software audio decoding for some formats that the TV cannot decode itself. Video playback still depends on the device.
+Supported video, audio and subtitle formats depend on your TV and its firmware.
 
 Update Android System WebView if the app asks you to.
-
-Recording, background playback and DRM account integration are not supported.
 
 ## Updates and rollback
 

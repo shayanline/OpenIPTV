@@ -9,9 +9,7 @@ This guide is for release maintainers. App installation belongs in the [README](
 
 ## Samsung seller account
 
-Membership is free with a Samsung account. Individuals can register without a company, while Company accounts require a business registration number. The listing publishes a representative name, support email, telephone number and postal address.
-
-A Public Seller can launch only in the United States. Other countries require Partner Seller status, an offline contract with Samsung and content manager approval. Confirm eligibility before preparing a submission. Samsung gives no fixed review duration.
+Register through [TV Seller Office](https://seller.samsungapps.com/tv) and follow [Samsung's seller guidance](https://developer.samsung.com/tv-seller-office/guides/overview.html) for account and distribution requirements. Review which contact details will be public before completing the profile.
 
 ## Certificates
 
@@ -20,7 +18,7 @@ A Public Seller can launch only in the United States. Other countries require Pa
 | Author | Identifies the application author through `author-signature.xml`. Updates require the same identity. Back up the certificate and password outside the repository because losing them prevents updates to the existing app. |
 | Distributor | Authorises sideloading onto specific televisions. Samsung replaces this signature for store distribution, so its device identifiers do not limit store availability. |
 
-Create certificates through Tizen Studio with Samsung Certificate Extension 2.0.73 or newer. Choose the Samsung certificate type, sign in to your Samsung account locally and keep the TV connected in Developer mode while its identifier is read. Generic Tizen certificates are unsuitable for retail Samsung TVs.
+Create certificates through Tizen Studio with Samsung Certificate Extension. Choose the Samsung certificate type, sign in to your Samsung account locally and keep the TV connected in Developer mode while its identifier is read. Generic Tizen certificates are unsuitable for retail Samsung TVs.
 
 ## Workflow setup
 
@@ -35,7 +33,7 @@ Manual runs produce the following Actions artifacts after their builds and check
 | `OpenIPTV-Android` | The signed direct APK and corresponding source, checksums and metadata. |
 | `OpenIPTV-Google-Play` | The separate Play upload bundle and corresponding source, checksums and metadata. |
 
-The Android release uses `package.json` for its displayed version and the release workflow run number for its numeric version code. A rerun keeps that run's version code. If the workflow is replaced or releases are built elsewhere, choose a code greater than the last distributed Android build through `OPENIPTV_ANDROID_VERSION_CODE`. The value must be between 1 and 2100000000. Debug and local builds default to 1 when no value is provided.
+The [release workflow](../.github/workflows/release.yml) supplies Android version codes, while [package.json](../package.json) owns the displayed version. Local builds must supply a code higher than the last distributed build for that edition.
 
 The workflow signs Android artifacts with the permanent project key but never submits to Google Play. Do not substitute an ephemeral debug key or include private signing material in downloadable artifacts. Follow the [Play submission instructions](#google-play-submission) for store requirements.
 
@@ -60,27 +58,27 @@ Configure these repository or `release` environment secrets through [GitHub Acti
 
 CI restores the key only for release packaging and removes its temporary copy afterwards. Missing credentials fail the release instead of publishing an unsigned APK. Never include private signing material in source, public logs or downloadable artifacts.
 
-To build locally, choose a version code greater than the previous distributed build.
+To build locally, set `VERSION_CODE` higher than the last distributed build for this edition, then run:
 
 ```bash
-OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:release
+OPENIPTV_ANDROID_VERSION_CODE="${VERSION_CODE:?}" npm run android:release
 ```
 
-The APK, checksum, metadata and corresponding FFmpeg source are written to `build/android/`. Gradle also accepts `-PandroidVersionCode=42`. External signing systems can set `OPENIPTV_ANDROID_KEYSTORE`, `OPENIPTV_ANDROID_STORE_PASSWORD`, `OPENIPTV_ANDROID_KEY_ALIAS` and `OPENIPTV_ANDROID_KEY_PASSWORD` instead of using local JSON credentials.
+The APK, checksum, metadata and corresponding FFmpeg source are written to `build/android/`. Gradle also accepts the `androidVersionCode` project property. External signing systems can set `OPENIPTV_ANDROID_KEYSTORE`, `OPENIPTV_ANDROID_STORE_PASSWORD`, `OPENIPTV_ANDROID_KEY_ALIAS` and `OPENIPTV_ANDROID_KEY_PASSWORD` instead of using local JSON credentials.
 
 ### Google Play submission
 
-Build the upload bundle with a version code greater than the previous Play upload.
+Set `VERSION_CODE` higher than the last Play upload, then build the bundle:
 
 ```bash
-OPENIPTV_ANDROID_VERSION_CODE=42 npm run android:play
+OPENIPTV_ANDROID_VERSION_CODE="${VERSION_CODE:?}" npm run android:play
 ```
 
 Upload `build/android-play/OpenIPTV-google-play.aab` to the matching app in Play Console. Enable Play App Signing and let Google manage its distribution key. The [Gradle configuration](../android/app/build.gradle.kts) defines the separate application identities, which must remain stable after publication. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
 
 Complete developer account verification, the TV listing, privacy policy, Data safety, content rating and app access declarations before requesting review. Google may require testing before production access. Obtain approval of the exact listing and declarations before submission.
 
-TV submissions require an AAB, 32 bit and 64 bit native support, and 16 KB page size compatibility under the current [TV quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality). The FFmpeg native binaries must meet these requirements. A successful build does not establish compliance or store approval.
+Check the AAB and its native libraries against Google's [TV quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality), including ABI and memory page compatibility. A successful build does not establish compliance or store approval.
 
 ## Signing a store submission
 
@@ -114,7 +112,7 @@ npm version patch          # or minor, which writes package.json and makes the c
 git push && git push --tags
 ```
 
-Tags have no `v` prefix because `.npmrc` sets an empty `tag-version-prefix`. The workflow requires the tag to match `package.json` and Samsung's `major.minor.micro` format, bounded at 255, 255 and 65535. Each submission must exceed the previous version. Prerelease suffixes such as `-beta.1` are invalid. Use Samsung's testing channels for prereleases.
+The tag must match `package.json` and pass the [release workflow's version validation](../.github/workflows/release.yml). Each store submission must exceed the previous version. Use the store's testing channels for prereleases.
 
 ## Samsung submission
 
@@ -122,9 +120,9 @@ Tags have no `v` prefix because `.npmrc` sets an empty `tag-version-prefix`. The
 
 2. **App Package.** Upload the locally signed `build/OpenIPTV.wgt` described in [Signing a store submission](#signing-a-store-submission). The unsigned GitHub release download is unsuitable for store submission. Samsung runs an automated check before registering the package. The manifest must declare the screen size, its `<name>` must exactly match the default language App Title, and its version must be higher than any already uploaded.
 
-3. **App information.** Provide a title, description of up to 4000 characters, at least three tags, category, age rating, service countries and support email. State that OpenIPTV supplies no content or analytics. Confirm the privacy requirements for the delivery route, including any hosting origin.
+3. **App information.** Complete the required listing and contact fields in Seller Office. State that OpenIPTV supplies no content or analytics. Confirm the privacy requirements for the delivery route, including any hosting origin.
 
-4. **Images.** Run `npm run store:assets` to generate `build/store/`. It contains four 1920 by 1080 JPEG screenshots under 500 KB each and two PNG icon layers of the same dimensions under 300 KB each. Keep the icon mark within the central 512 by 423 area. AVPlay video is absent from browser captures, so the script uses interface screens with fictional content. Do not include unauthorised broadcaster names or artwork.
+4. **Images.** Run `npm run store:assets` to generate `build/store/`, then review the files against Seller Office's asset requirements. AVPlay video is absent from browser captures, so the script uses interface screens with fictional content. Do not include unauthorised broadcaster names or artwork.
 
 5. **UI description.** Complete the Seller Office PowerPoint template for every screen and remapped remote key, then resubmit it with each update. Document that Return goes back and offers an exit confirmation at the home screen, while Exit is never intercepted.
 
@@ -134,9 +132,9 @@ Tags have no `v` prefix because `.npmrc` sets an empty `tag-version-prefix`. The
 
 ## Testing and rollout
 
-Samsung's alpha test supports up to fifty named TVs for thirty days. Phased rollout supports 3 percent, 10 percent and full distribution, with stop and rollback options.
+Use the testing and rollout options available in Seller Office. Confirm eligibility and recovery options before starting distribution.
 
-Before submission, use the [hardware checks](testing.md#on-the-set-itself) to confirm Return and Exit behaviour, AVPlay suspend and restore, remote input during buffering, relaunch stability and launch within ten seconds. Record results from the target TV rather than treating the implementation as proof of acceptance.
+Before submission, use the [hardware checks](testing.md#on-the-set-itself) to confirm Return and Exit behaviour, AVPlay suspend and restore, remote input during buffering, relaunch stability and startup. Compare the target TV's recorded results with Samsung's acceptance requirements.
 
 ## Store availability
 
