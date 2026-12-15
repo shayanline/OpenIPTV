@@ -2479,6 +2479,7 @@ export function LiveScreen({
         surface === "settings" ||
         surface === "onboarding" ||
         surface === "exit" ||
+        surface === "update" ||
         surface === "confirmation"
       )
         return;
@@ -2540,6 +2541,7 @@ export function LiveScreen({
     surface === "confirmation" ||
     surface === "settings" ||
     surface === "exit" ||
+    surface === "update" ||
     surface === "onboarding"; // layer 4
   const panelOpen = liveSurface === "panel" && !loadFailed; // layer 3
   const covered = surface !== "picture"; // any focus owning surface covers the player

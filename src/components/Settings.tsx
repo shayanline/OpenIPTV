@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../hooks/useLocale";
 import { pointerInputActive, pointerOnly } from "../hooks/usePointerAwake";
 import { KEY, useRemote } from "../hooks/useRemote";
@@ -14,6 +14,8 @@ import { Appearance } from "./settings/Appearance";
 import { Playback } from "./settings/Behaviour";
 import { Devices } from "./settings/Devices";
 import { Playlists } from "./settings/Playlists";
+import { Updates } from "./settings/Updates";
+import { useUpdateBadge } from "../stores/updates";
 import { textInputExit } from "./TextInput";
 
 export interface SettingsDetailNavigation {
@@ -39,7 +41,13 @@ type DetailEntry = {
   scrollTop: number;
 };
 
-export type SettingsSection = "appearance" | "playback" | "playlists" | "devices" | "about";
+export type SettingsSection =
+  | "appearance"
+  | "playback"
+  | "playlists"
+  | "devices"
+  | "updates"
+  | "about";
 
 export interface SettingsEntry {
   session: number;
@@ -63,9 +71,9 @@ const SECTIONS: { id: SettingsSection; label: MessageKey; icon: IconName }[] = [
   { id: "playback", label: "settings.playback", icon: "tv" },
   { id: "playlists", label: "settings.content", icon: "playlists" },
   { id: "devices", label: "settings.remoteAccess", icon: "remoteAccess" },
+  { id: "updates", label: "updates.title", icon: "update" },
   { id: "about", label: "settings.about", icon: "about" },
 ];
-const DESKTOP_SECTIONS = SECTIONS.filter((section) => section.id !== "devices");
 
 export function settingsGuideLabel(
   target: HTMLElement,
@@ -154,6 +162,7 @@ export function Settings({
   remoteAccess,
   entry,
   showRemoteAccess = false,
+  showUpdates = false,
   inputEnabled = true,
 }: {
   onClose: () => void;
@@ -163,10 +172,19 @@ export function Settings({
   remoteAccess: RemoteAccessControl;
   entry: SettingsEntry;
   showRemoteAccess?: boolean;
+  showUpdates?: boolean;
   inputEnabled?: boolean;
 }) {
   const { t, direction } = useLocale();
-  const sections = showRemoteAccess ? SECTIONS : DESKTOP_SECTIONS;
+  const sections = useMemo(
+    () =>
+      SECTIONS.filter(
+        (item) =>
+          (item.id !== "devices" || showRemoteAccess) && (item.id !== "updates" || showUpdates),
+      ),
+    [showRemoteAccess, showUpdates],
+  );
+  const updateBadge = useUpdateBadge();
   const inlineStart = direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
   const inlineEnd = direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
   const inlineEndArrow = direction === "rtl" ? "←" : "→";
@@ -873,6 +891,11 @@ export function Settings({
                     setSectionFocus(s.id);
                   })
                 }
+                aria-label={
+                  s.id === "updates" && updateBadge
+                    ? `${t(s.label)}, ${t("updates.dialogTitle")}`
+                    : undefined
+                }
                 onClick={() => activateSection(s.id, true)}
               >
                 <Icon name={s.icon} />
@@ -883,6 +906,9 @@ export function Settings({
                  * The glyph and the word would touch on exactly the televisions tv:gap exists for.
                  */}
                 <span className="row-label">{t(s.label)}</span>
+                {s.id === "updates" && updateBadge && (
+                  <span className="update-dot" aria-hidden="true" />
+                )}
               </button>
             ))}
           </div>
@@ -959,6 +985,7 @@ export function Settings({
           {section === "devices" && (
             <Devices remoteAccess={remoteAccess} onAsking={ask} navigation={detailNavigation} />
           )}
+          {section === "updates" && <Updates />}
           {section === "about" && <About onAsking={ask} navigation={detailNavigation} />}
         </div>
         {showEdgeBack && <NavigationGuide className="page-key-guide" />}

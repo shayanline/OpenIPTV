@@ -627,4 +627,38 @@ export default {
   "lineup.hideAllCategoriesQuestion": "إخفاء كل الفئات؟",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `سيؤدي هذا إلى إخفاء كل الفئات في ${section} لـ ${playlist}، بما في ذلك الصفحات الأخرى والفئات خارج البحث الحالي.`,
+  "updates.title": "التحديثات",
+  "updates.installed": "الإصدار المثبت",
+  "updates.latest": "أحدث إصدار",
+  "updates.upToDate": "OpenIPTV محدّث.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} متاح.`,
+  "updates.checking": "جارٍ التحقق من التحديثات…",
+  "updates.failed": "تعذّر التحقق من التحديثات. تحقق من اتصال الشبكة وحاول مرة أخرى.",
+  "updates.notChecked": "لم يتم التحقق من التحديثات بعد.",
+  "updates.lastChecked": ({ time }) => `آخر تحقق ${time}`,
+  "updates.check": "التحقق من التحديثات",
+  "updates.checkNow": "تحقق الآن",
+  "updates.automatic": "التحديثات التلقائية",
+  "updates.modeNotify": "تحقق وأشعِر",
+  "updates.modeNotifyHint": "يتحقق مرة يوميًا عند بدء OpenIPTV ويعرض رسالة عند توفر تحديث.",
+  "updates.modeBadge": "تحقق فقط",
+  "updates.modeBadgeHint": "يتحقق مرة يوميًا عند بدء OpenIPTV ويضع نقطة على الإعدادات.",
+  "updates.modeOff": "إيقاف",
+  "updates.modeOffHint": "يتحقق OpenIPTV فقط عند اختيار تحقق الآن.",
+  "updates.notes": "الجديد",
+  "updates.howTo": "كيفية التحديث",
+  "updates.samsungSteps":
+    "امسح الرمز بهاتفك أو حاسوبك. ثبّت أحدث OpenIPTV.wgt باستخدام Apps2Samsung أو TizenBrew وبالشهادة نفسها المستخدمة سابقًا.",
+  "updates.directSteps":
+    "امسح الرمز بهاتفك أو حاسوبك. ثبّت أحدث OpenIPTV-android.apk فوق هذا التطبيق من المصدر نفسه الذي استخدمته سابقًا.",
+  "updates.keepData":
+    "لا تُلغِ تثبيت OpenIPTV أولًا، لأن إلغاء التثبيت يحذف قوائم التشغيل والإعدادات.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "يثبّت Google Play تحديثات OpenIPTV.",
+  "updates.openGooglePlay": "فتح في Google Play",
+  "updates.dialogTitle": "يتوفر تحديث",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} متاح. يفتح الإعدادات لمعلومات التحديث.`,
+  "updates.info": "معلومات التحديث",
+  "updates.later": "لاحقًا",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

@@ -660,4 +660,41 @@ export default {
   "lineup.hideAllCategoriesQuestion": "Скрыть все категории?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `Это скроет все категории в ${section} для ${playlist}, включая другие страницы и категории вне текущего поиска.`,
+  "updates.title": "Обновления",
+  "updates.installed": "Установленная версия",
+  "updates.latest": "Последняя версия",
+  "updates.upToDate": "OpenIPTV обновлён.",
+  "updates.available": ({ version }) => `Доступна версия OpenIPTV ${version}.`,
+  "updates.checking": "Проверка обновлений…",
+  "updates.failed":
+    "Не удалось проверить обновления. Проверьте подключение к сети и повторите попытку.",
+  "updates.notChecked": "Обновления ещё не проверялись.",
+  "updates.lastChecked": ({ time }) => `Последняя проверка ${time}`,
+  "updates.check": "Проверить обновления",
+  "updates.checkNow": "Проверить сейчас",
+  "updates.automatic": "Автоматические обновления",
+  "updates.modeNotify": "Проверять и уведомлять",
+  "updates.modeNotifyHint":
+    "Проверяет раз в день при запуске OpenIPTV и показывает сообщение, когда доступно обновление.",
+  "updates.modeBadge": "Только проверять",
+  "updates.modeBadgeHint":
+    "Проверяет раз в день при запуске OpenIPTV и отмечает настройки точкой.",
+  "updates.modeOff": "Выкл.",
+  "updates.modeOffHint": "OpenIPTV проверяет только когда вы выбираете «Проверить сейчас».",
+  "updates.notes": "Что нового",
+  "updates.howTo": "Как обновить",
+  "updates.samsungSteps":
+    "Отсканируйте код телефоном или компьютером. Установите последний OpenIPTV.wgt через Apps2Samsung или TizenBrew с тем же сертификатом, что и раньше.",
+  "updates.directSteps":
+    "Отсканируйте код телефоном или компьютером. Установите последний OpenIPTV-android.apk поверх этого приложения из того же источника, что и раньше.",
+  "updates.keepData":
+    "Не удаляйте OpenIPTV заранее: удаление стирает ваши плейлисты и настройки.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play устанавливает обновления OpenIPTV.",
+  "updates.openGooglePlay": "Открыть в Google Play",
+  "updates.dialogTitle": "Доступно обновление",
+  "updates.dialogBody": ({ version }) =>
+    `Доступна версия OpenIPTV ${version}. Открывает настройки со сведениями об обновлении.`,
+  "updates.info": "Об обновлении",
+  "updates.later": "Позже",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

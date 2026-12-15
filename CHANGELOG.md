@@ -2,6 +2,11 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.2.0
+
+- Samsung and Android TV check for a newer version once a day at startup and tell you when one is available, with a message or a dot on Settings.
+- Settings > Updates shows the installed and latest versions, lets you check manually or turn the daily check off, and links to where your edition is updated.
+
 ## 2.1.4
 
 - Large Xtream providers with tens of thousands of Live channels load instead of reporting that the provider response exceeded its limit.

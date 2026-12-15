@@ -18,6 +18,9 @@ import {
 } from "./components/AppNavigation";
 import { Clock } from "./components/Clock";
 import { ExitDialog, exitApp } from "./components/ExitDialog";
+import { UpdateDialog } from "./components/UpdateDialog";
+import { updatesSupported } from "./services/updates";
+import { scheduleStartupUpdateCheck, useUpdateBadge, useUpdates } from "./stores/updates";
 import { Onboarding } from "./components/Onboarding";
 import { PlaylistShortcut } from "./components/PlaylistShortcut";
 import { PointerPad } from "./components/PointerPad";
@@ -191,6 +194,7 @@ function Application({
     () => availableContentModes(appNavigationSourceKind, { showLive, showMovies, showSeries }),
     [appNavigationSourceKind, showLive, showMovies, showSeries],
   );
+  const updateBadge = useUpdateBadge();
   const appNavigationItems = useMemo(
     () =>
       buildAppNavigationItems(
@@ -202,8 +206,9 @@ function Application({
               number: playlists.findIndex((item) => item.id === activePlaylist.id) + 1,
             }
           : undefined,
+        updateBadge ? t("updates.dialogTitle") : undefined,
       ),
-    [activePlaylist, enabledModes, playlistShortcutAvailable, playlists, t],
+    [activePlaylist, enabledModes, playlistShortcutAvailable, playlists, t, updateBadge],
   );
   const [initialLiveChannel] = useState(rememberedLiveChannel);
   const [liveSurface, setLiveSurface] = useState<LiveSurface>(() =>
@@ -261,6 +266,10 @@ function Application({
   }, [configured, playlistShortcutAvailable, playlistShortcutOpen]);
   const [showExit, setShowExit] = useState(false);
   const requestExit = useCallback(() => setShowExit(true), []);
+  const updatePrompt = useUpdates((state) => state.prompt);
+  const updateVersion = useUpdates((state) => state.latest);
+  const dismissUpdatePrompt = useUpdates((state) => state.dismissPrompt);
+  useEffect(() => scheduleStartupUpdateCheck(), []);
   const chrome = useChrome(
     `playback:${activePlaylist?.id ?? "setup"}:${activePlaylist?.sourceVersion ?? 0}`,
   );
@@ -1043,13 +1052,18 @@ function Application({
   useEffect(() => {
     if (playlistWarning) chrome.say(playlistWarning, true);
   }, [chrome.say, playlistWarning]);
+  // The update message opens over everything except Settings and the exit question.
+  const showUpdate = updatePrompt && !!updateVersion && !showSettings && !showExit;
+  const dialogOpen = showExit || showUpdate;
   const modalSurface = showSettings
     ? "settings"
     : showExit
       ? "exit"
-      : !configured
-        ? "onboarding"
-        : null;
+      : showUpdate
+        ? "update"
+        : !configured
+          ? "onboarding"
+          : null;
   const surfaceStack = useMemo<SurfaceStack>(
     () => ({
       picture: "picture",
@@ -1177,7 +1191,7 @@ function Application({
   useRemote(
     useCallback(
       (code, event) => {
-        if (event.defaultPrevented || showExit) return;
+        if (event.defaultPrevented || dialogOpen) return;
         if (pageTransitionPhase === "leaving") {
           if (code === KEY.BACK || code === KEY.ESC) {
             cancelPageTransition();
@@ -1206,7 +1220,7 @@ function Application({
         handleAppNavigationKey,
         pageTransitionPhase,
         playlistHandoff,
-        showExit,
+        dialogOpen,
       ],
     ),
     true,
@@ -1503,7 +1517,7 @@ function Application({
                 !playlistHandoff &&
                 !appNavigationFocused &&
                 !showSettings &&
-                !showExit &&
+                !dialogOpen &&
                 !playlistShortcutOpen &&
                 (playlistRecovery || appMode === "live" || vodPhase === "playing")
               }
@@ -1531,7 +1545,7 @@ function Application({
                   !appNavigationFocused &&
                   !playlistShortcutOpen &&
                   !showSettings &&
-                  !showExit
+                  !dialogOpen
                 }
                 visible={vodPageVisible}
                 catalogueReady={catalogueReady}
@@ -1632,6 +1646,7 @@ function Application({
             onPopupChange={setSettingsPopupOpen}
             remoteAccess={remoteAccess}
             showRemoteAccess={remoteAccessSupported}
+            showUpdates={updatesSupported()}
             inputEnabled={
               showSettings && !appNavigationFocused && pageTransitionPhase !== "leaving"
             }
@@ -1647,6 +1662,16 @@ function Application({
       )}
       {showExit && (
         <ExitDialog onConfirm={() => playback.stop()} onCancel={() => setShowExit(false)} />
+      )}
+      {showUpdate && updateVersion && (
+        <UpdateDialog
+          version={updateVersion}
+          onInfo={() => {
+            dismissUpdatePrompt();
+            requestSettings({ section: "updates" });
+          }}
+          onLater={dismissUpdatePrompt}
+        />
       )}
       {!configured && (
         <Onboarding

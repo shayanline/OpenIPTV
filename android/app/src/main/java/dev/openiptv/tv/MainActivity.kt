@@ -1,7 +1,9 @@
 package dev.openiptv.tv
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.media.AudioManager
 import android.os.Build
@@ -161,12 +163,14 @@ class MainActivity : ComponentActivity() {
         when (command.optString("action")) {
             "ready" -> {
                 reply = proxy
+                send(JSONObject().put("type", "host").put("distribution", BuildConfig.DISTRIBUTION))
                 send(JSONObject().put("type", "visibility").put("hidden", !foreground))
                 engine.publishState()
             }
             "editing" -> setEditing(command.optBoolean("value"))
             "exit" -> finish()
             "privacy" -> startActivity(Intent(this, PrivacyActivity::class.java))
+            "store" -> if (BuildConfig.DISTRIBUTION == "play") openStoreListing()
             "remote:start", "remote:stop", "remote:response" -> management.handle(command)
             "play" -> engine.play(command, foreground)
             "fit" -> engine.setFit(command.optString("fit"))
@@ -275,6 +279,21 @@ class MainActivity : ComponentActivity() {
 
     private fun send(message: JSONObject) {
         reply?.postMessage(message.toString())
+    }
+
+    // Play installs Play updates, so the app only opens its listing, with the web listing as a fallback.
+    private fun openStoreListing() {
+        for (address in listOf(
+            "market://details?id=$packageName",
+            "https://play.google.com/store/apps/details?id=$packageName",
+        )) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Try the next address.
+            }
+        }
     }
 
     override fun onResume() {

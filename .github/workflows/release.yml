@@ -244,6 +244,15 @@ jobs:
           mkdir -p dist/demo
           cp demo/nasa.m3u dist/demo/nasa.m3u
 
+      # The TV apps check this once a day. It names the latest published release, so a manual
+      # redeploy from another ref still announces only a version people can install.
+      - name: Add the update manifest to Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          node scripts/update-manifest.mjs "$version" dist/update.json
+
       # Relative asset URLs need no configure-pages step. Enable Pages once in repository settings.
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

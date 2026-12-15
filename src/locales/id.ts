@@ -643,4 +643,41 @@ export default {
   "lineup.hideAllCategoriesQuestion": "Sembunyikan semua kategori?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `Ini menyembunyikan semua kategori di ${section} untuk ${playlist}, termasuk halaman lain dan kategori di luar pencarian saat ini.`,
+  "updates.title": "Pembaruan",
+  "updates.installed": "Versi terpasang",
+  "updates.latest": "Versi terbaru",
+  "updates.upToDate": "OpenIPTV sudah versi terbaru.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} tersedia.`,
+  "updates.checking": "Memeriksa pembaruan…",
+  "updates.failed":
+    "Pembaruan tidak dapat diperiksa. Periksa koneksi jaringan, lalu coba lagi.",
+  "updates.notChecked": "Pembaruan belum diperiksa.",
+  "updates.lastChecked": ({ time }) => `Terakhir diperiksa ${time}`,
+  "updates.check": "Periksa pembaruan",
+  "updates.checkNow": "Periksa sekarang",
+  "updates.automatic": "Pembaruan otomatis",
+  "updates.modeNotify": "Periksa dan beri tahu",
+  "updates.modeNotifyHint":
+    "Memeriksa sekali sehari saat OpenIPTV dibuka dan menampilkan pesan saat pembaruan tersedia.",
+  "updates.modeBadge": "Periksa saja",
+  "updates.modeBadgeHint":
+    "Memeriksa sekali sehari saat OpenIPTV dibuka dan menandai Setelan dengan titik.",
+  "updates.modeOff": "Mati",
+  "updates.modeOffHint": "OpenIPTV hanya memeriksa saat Anda memilih Periksa sekarang.",
+  "updates.notes": "Yang baru",
+  "updates.howTo": "Cara memperbarui",
+  "updates.samsungSteps":
+    "Pindai kode dengan ponsel atau komputer. Pasang OpenIPTV.wgt terbaru dengan Apps2Samsung atau TizenBrew, menggunakan sertifikat yang sama seperti sebelumnya.",
+  "updates.directSteps":
+    "Pindai kode dengan ponsel atau komputer. Pasang OpenIPTV-android.apk terbaru di atas aplikasi ini, dari sumber yang sama seperti sebelumnya.",
+  "updates.keepData":
+    "Jangan copot OpenIPTV terlebih dahulu, karena mencopot akan menghapus playlist dan setelan Anda.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play memasang pembaruan OpenIPTV.",
+  "updates.openGooglePlay": "Buka di Google Play",
+  "updates.dialogTitle": "Pembaruan tersedia",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} tersedia. Membuka Setelan untuk info pembaruan.`,
+  "updates.info": "Info pembaruan",
+  "updates.later": "Nanti",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;
