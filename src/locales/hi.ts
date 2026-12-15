@@ -623,4 +623,40 @@ export default {
   "lineup.hideAllCategoriesQuestion": "सभी श्रेणियाँ छिपाएँ?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `यह ${playlist} के लिए ${section} में सभी श्रेणियाँ छिपाता है, जिसमें अन्य पेज और वर्तमान खोज से बाहर की श्रेणियाँ भी शामिल हैं।`,
+  "updates.title": "अपडेट",
+  "updates.installed": "इंस्टॉल किया गया संस्करण",
+  "updates.latest": "नवीनतम संस्करण",
+  "updates.upToDate": "OpenIPTV अप टू डेट है।",
+  "updates.available": ({ version }) => `OpenIPTV ${version} उपलब्ध है।`,
+  "updates.checking": "अपडेट जाँचे जा रहे हैं…",
+  "updates.failed": "अपडेट जाँचे नहीं जा सके। नेटवर्क कनेक्शन जाँचें और फिर से कोशिश करें।",
+  "updates.notChecked": "अभी तक अपडेट नहीं जाँचे गए हैं।",
+  "updates.lastChecked": ({ time }) => `पिछली जाँच ${time}`,
+  "updates.check": "अपडेट जाँचें",
+  "updates.checkNow": "अभी जाँचें",
+  "updates.automatic": "स्वचालित अपडेट",
+  "updates.modeNotify": "जाँचें और सूचित करें",
+  "updates.modeNotifyHint":
+    "OpenIPTV शुरू होने पर दिन में एक बार जाँचता है और अपडेट उपलब्ध होने पर संदेश दिखाता है।",
+  "updates.modeBadge": "केवल जाँचें",
+  "updates.modeBadgeHint":
+    "OpenIPTV शुरू होने पर दिन में एक बार जाँचता है और सेटिंग्स पर एक बिंदु दिखाता है।",
+  "updates.modeOff": "बंद",
+  "updates.modeOffHint": "OpenIPTV केवल तब जाँचता है जब आप अभी जाँचें चुनते हैं।",
+  "updates.notes": "नया क्या है",
+  "updates.howTo": "अपडेट कैसे करें",
+  "updates.samsungSteps":
+    "अपने फ़ोन या कंप्यूटर से कोड स्कैन करें। पहले वाले ही प्रमाणपत्र के साथ Apps2Samsung या TizenBrew से नवीनतम OpenIPTV.wgt इंस्टॉल करें।",
+  "updates.directSteps":
+    "अपने फ़ोन या कंप्यूटर से कोड स्कैन करें। पहले वाले ही स्रोत से नवीनतम OpenIPTV-android.apk इस ऐप के ऊपर इंस्टॉल करें।",
+  "updates.keepData":
+    "पहले OpenIPTV अनइंस्टॉल न करें, क्योंकि अनइंस्टॉल करने से आपकी प्लेलिस्ट और सेटिंग्स मिट जाती हैं।",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play OpenIPTV के अपडेट इंस्टॉल करता है।",
+  "updates.openGooglePlay": "Google Play में खोलें",
+  "updates.dialogTitle": "अपडेट उपलब्ध है",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} उपलब्ध है। अपडेट की जानकारी के लिए सेटिंग्स खोलता है।`,
+  "updates.info": "अपडेट जानकारी",
+  "updates.later": "बाद में",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

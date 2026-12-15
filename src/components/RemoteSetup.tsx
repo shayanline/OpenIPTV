@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
-import { encode } from "uqr";
 import { useLocale } from "../hooks/useLocale";
 import type { PairingSessionView } from "../services/deviceAccess";
+import { qrPath } from "../services/qr";
 import type { RemoteAccessState } from "../services/remoteServer";
 import { Icon } from "./Icon";
 
@@ -59,17 +59,7 @@ export function RemoteSetup({
     remoteAccess.pairing && address
       ? `${address}#pair=${encodeURIComponent(remoteAccess.pairing.secret)}`
       : "";
-  const qr = useMemo(() => {
-    if (!setupUrl) return null;
-    const encoded = encode(setupUrl, { ecc: "M" });
-    const pieces: string[] = [];
-    for (let y = 0; y < encoded.data.length; y += 1) {
-      for (let x = 0; x < encoded.data[y].length; x += 1) {
-        if (encoded.data[y][x]) pieces.push(`M${x + 2} ${y + 2}h1v1h-1z`);
-      }
-    }
-    return { path: pieces.join(""), size: encoded.size + 4 };
-  }, [setupUrl]);
+  const qr = useMemo(() => (setupUrl ? qrPath(setupUrl) : null), [setupUrl]);
 
   const status = remoteAccess.connectedDevice
     ? t("remote.connected", { name: remoteAccess.connectedDevice })

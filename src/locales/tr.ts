@@ -641,4 +641,41 @@ export default {
   "lineup.hideAllCategoriesQuestion": "Tüm kategoriler gizlensin mi?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `Bu, ${playlist} için ${section} içindeki tüm kategorileri, diğer sayfalar ve geçerli aramanın dışındaki kategoriler dahil, gizler.`,
+  "updates.title": "Güncellemeler",
+  "updates.installed": "Yüklü sürüm",
+  "updates.latest": "En son sürüm",
+  "updates.upToDate": "OpenIPTV güncel.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} kullanılabilir.`,
+  "updates.checking": "Güncellemeler denetleniyor…",
+  "updates.failed":
+    "Güncellemeler denetlenemedi. Ağ bağlantınızı kontrol edip yeniden deneyin.",
+  "updates.notChecked": "Güncellemeler henüz denetlenmedi.",
+  "updates.lastChecked": ({ time }) => `Son denetim ${time}`,
+  "updates.check": "Güncellemeleri denetle",
+  "updates.checkNow": "Şimdi denetle",
+  "updates.automatic": "Otomatik güncellemeler",
+  "updates.modeNotify": "Denetle ve bildir",
+  "updates.modeNotifyHint":
+    "OpenIPTV açılırken günde bir kez denetler ve güncelleme olduğunda bir ileti gösterir.",
+  "updates.modeBadge": "Yalnızca denetle",
+  "updates.modeBadgeHint":
+    "OpenIPTV açılırken günde bir kez denetler ve Ayarlar'ı bir noktayla işaretler.",
+  "updates.modeOff": "Kapalı",
+  "updates.modeOffHint": "OpenIPTV yalnızca Şimdi denetle'yi seçtiğinizde denetler.",
+  "updates.notes": "Yenilikler",
+  "updates.howTo": "Nasıl güncellenir",
+  "updates.samsungSteps":
+    "Kodu telefonunuz veya bilgisayarınızla tarayın. En son OpenIPTV.wgt dosyasını Apps2Samsung veya TizenBrew ile, önceki sertifikanın aynısını kullanarak yükleyin.",
+  "updates.directSteps":
+    "Kodu telefonunuz veya bilgisayarınızla tarayın. En son OpenIPTV-android.apk dosyasını önceki kaynaktan bu uygulamanın üzerine yükleyin.",
+  "updates.keepData":
+    "Önce OpenIPTV'yi kaldırmayın, çünkü kaldırmak oynatma listelerinizi ve ayarlarınızı siler.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "OpenIPTV güncellemelerini Google Play yükler.",
+  "updates.openGooglePlay": "Google Play'de aç",
+  "updates.dialogTitle": "Güncelleme var",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} kullanılabilir. Güncelleme bilgisi için Ayarlar'ı açar.`,
+  "updates.info": "Güncelleme bilgisi",
+  "updates.later": "Daha sonra",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

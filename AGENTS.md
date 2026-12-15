@@ -162,7 +162,10 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
   restate it in prose. It was in three files and two of them were a year and an engine wrong.
 - **Nothing interprets playlist content.** Names, groups and languages appear exactly as the
   file writes them. No bundled channels, no analytics, no network calls beyond the playlist,
-  the streams and the logos.
+  the streams, the logos and the daily update check. The update check fetches only
+  `update.json` from GitHub Pages, sends no app data, and the viewer can turn it off. The app
+  reports updates and links to where they are installed. It never downloads or installs a
+  package itself.
 - **Compatibility mode is off by default and must stay opt in.** It exists for one firmware
   defect: AVPlay holds a playlist's media sequence in a *signed* 32 bit integer, so a packager
   numbering segments from a microsecond clock overflows it and the channel shows one frame and
@@ -189,6 +192,9 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
 
 ## Things that have wasted time here
 
+- **Run `npm ci` in a new worktree before any `npx` command.** Without `node_modules`, `npx biome`
+  downloads and runs an unrelated public package called `biome` instead of the project's
+  formatter. Use the npm scripts or `node_modules/.bin/biome`.
 - **Never assert a DOM node against null with `node:assert`.** `assert.equal(queryByText(x),
   null)` sends assert off to serialise a jsdom element for its diff, which exhausts the worker's
   memory and kills it with exit 137: no stack trace and no failing test name. Assert on

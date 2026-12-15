@@ -69,7 +69,9 @@ LG webOS, Titan OS, VIDAA, VIZIO and Amazon Vega have experimental downloads wit
 
 ## Updates
 
-Install Samsung updates with the same author certificate to keep your saved data. If an update reports a certificate mismatch, return to the original computer and installer. For Android, follow the [update instructions](docs/android.md#updates-and-rollback).
+OpenIPTV checks for a newer version once a day when it starts and tells you when one is available. Open **Settings > Updates** to see your installed and latest versions, check manually, or choose whether the app shows a message, only marks Settings with a dot, or stops checking.
+
+To update on a Samsung TV, install the latest `OpenIPTV.wgt` from the [latest release](https://github.com/shayanline/OpenIPTV/releases/latest) with the same installer and author certificate you used before, so your saved data is kept. If an update reports a certificate mismatch, return to the original computer and installer. For Android, follow the [update instructions](docs/android.md#updates-and-rollback). The Google Play edition updates through Google Play.
 
 > [!WARNING]
 > Uninstalling deletes your playlists, favourites and settings. Keep your playlist addresses and provider logins before removing the app.

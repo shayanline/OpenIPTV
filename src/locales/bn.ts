@@ -624,4 +624,39 @@ export default {
   "lineup.hideAllCategoriesQuestion": "সব ক্যাটাগরি লুকাবেন?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `এটি ${playlist}-এর জন্য ${section}-এর সব ক্যাটাগরি লুকাবে, যার মধ্যে অন্যান্য পৃষ্ঠা এবং বর্তমান অনুসন্ধানের বাইরের ক্যাটাগরিগুলোও রয়েছে।`,
+  "updates.title": "আপডেট",
+  "updates.installed": "ইনস্টল করা সংস্করণ",
+  "updates.latest": "সর্বশেষ সংস্করণ",
+  "updates.upToDate": "OpenIPTV হালনাগাদ আছে।",
+  "updates.available": ({ version }) => `OpenIPTV ${version} উপলব্ধ।`,
+  "updates.checking": "আপডেট খোঁজা হচ্ছে…",
+  "updates.failed": "আপডেট খোঁজা যায়নি। নেটওয়ার্ক সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
+  "updates.notChecked": "এখনও আপডেট খোঁজা হয়নি।",
+  "updates.lastChecked": ({ time }) => `শেষ খোঁজা হয়েছে ${time}`,
+  "updates.check": "আপডেট খুঁজুন",
+  "updates.checkNow": "এখনই খুঁজুন",
+  "updates.automatic": "স্বয়ংক্রিয় আপডেট",
+  "updates.modeNotify": "খুঁজুন ও জানান",
+  "updates.modeNotifyHint":
+    "OpenIPTV চালু হলে দিনে একবার খোঁজে এবং আপডেট উপলব্ধ হলে একটি বার্তা দেখায়।",
+  "updates.modeBadge": "শুধু খুঁজুন",
+  "updates.modeBadgeHint": "OpenIPTV চালু হলে দিনে একবার খোঁজে এবং সেটিংসে একটি বিন্দু দেখায়।",
+  "updates.modeOff": "বন্ধ",
+  "updates.modeOffHint": "আপনি এখনই খুঁজুন বেছে নিলেই কেবল OpenIPTV খোঁজে।",
+  "updates.notes": "নতুন কী",
+  "updates.howTo": "কীভাবে আপডেট করবেন",
+  "updates.samsungSteps":
+    "ফোন বা কম্পিউটারে কোডটি স্ক্যান করুন। আগের মতো একই সার্টিফিকেট দিয়ে Apps2Samsung বা TizenBrew ব্যবহার করে সর্বশেষ OpenIPTV.wgt ইনস্টল করুন।",
+  "updates.directSteps":
+    "ফোন বা কম্পিউটারে কোডটি স্ক্যান করুন। আগের একই উৎস থেকে সর্বশেষ OpenIPTV-android.apk এই অ্যাপের উপর ইনস্টল করুন।",
+  "updates.keepData":
+    "আগে OpenIPTV আনইনস্টল করবেন না, কারণ আনইনস্টল করলে আপনার প্লেলিস্ট ও সেটিংস মুছে যায়।",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play OpenIPTV আপডেট ইনস্টল করে।",
+  "updates.openGooglePlay": "Google Play-এ খুলুন",
+  "updates.dialogTitle": "আপডেট উপলব্ধ",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} উপলব্ধ। আপডেটের তথ্যের জন্য সেটিংস খোলে।`,
+  "updates.info": "আপডেটের তথ্য",
+  "updates.later": "পরে",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

@@ -12,6 +12,8 @@ export interface AppNavigationItem {
   label: string;
   icon: IconName;
   playlist?: { name: string; number: number };
+  /** Spoken after the label when a dot marks the item, such as an available update. */
+  badge?: string;
 }
 
 const CONTENT_ITEMS = [
@@ -32,6 +34,7 @@ export function appNavigationItems(
       | "common.settings",
   ) => string,
   playlist?: { name: string; number: number },
+  settingsBadge?: string,
 ): AppNavigationItem[] {
   return [
     ...(playlist
@@ -49,7 +52,12 @@ export function appNavigationItems(
       label: t(item.label),
       icon: item.icon,
     })),
-    { id: "settings", label: t("common.settings"), icon: "settings" },
+    {
+      id: "settings",
+      label: t("common.settings"),
+      icon: "settings",
+      ...(settingsBadge ? { badge: settingsBadge } : {}),
+    },
   ];
 }
 
@@ -393,7 +401,9 @@ function Action({
   available = true,
   buttonRef,
 }: ActionProps) {
-  const accessibleName = item.playlist ? `${item.label}, ${item.playlist.name}` : item.label;
+  const accessibleName = [item.label, item.playlist?.name, item.badge]
+    .filter(Boolean)
+    .join(", ");
   const content = (
     <>
       <span className="app-navigation-icon">
@@ -402,6 +412,7 @@ function Action({
         ) : (
           <Icon name={item.icon} />
         )}
+        {item.badge && <span className="update-dot" aria-hidden="true" />}
       </span>
       <span className="app-navigation-label">{item.label}</span>
     </>

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useSettings } from "../stores/settings";
 import {
   directionFor,
+  formatDateTime,
   formatNumber,
   formatTime,
   resolveLocale,
@@ -21,6 +22,7 @@ export function useLocale() {
       t: (key: MessageKey, values?: MessageValues) => translate(locale, key, values),
       number: (value: number) => formatNumber(locale, value),
       time: (value: Date) => formatTime(locale, value),
+      dateTime: (value: Date) => formatDateTime(locale, value),
     }),
     [locale],
   );

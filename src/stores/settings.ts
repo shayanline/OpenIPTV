@@ -50,6 +50,10 @@ export const ASPECTS = [
 
 export type AspectId = (typeof ASPECTS)[number]["id"];
 
+/** How the daily startup check reports a newer version. Off leaves only the manual check. */
+export const UPDATE_MODES = ["notify", "badge", "off"] as const;
+export type UpdateMode = (typeof UPDATE_MODES)[number];
+
 export const FONT_SIZES = [
   { id: "s", label: "Small", scale: 0.85 },
   { id: "m", label: "Medium", scale: 1 },
@@ -121,6 +125,7 @@ interface Settings extends ContentSectionVisibility {
    * never meet such a channel.
    */
   compatibility: boolean;
+  updateMode: UpdateMode;
 
   set: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   addPlaylist: (name: string, source: PlaylistSource) => void;
@@ -168,6 +173,7 @@ const DEFAULTS = {
   resumeLast: true,
   /* Off. Nothing that only some channels need should cost the others anything. */
   compatibility: false,
+  updateMode: "notify" as UpdateMode,
 };
 
 /**
@@ -272,6 +278,9 @@ function load(): typeof DEFAULTS {
     if (key in saved) merged[key] = saved[key];
   }
   if (!isLocalePreference(merged.locale)) merged.locale = DEFAULTS.locale;
+  if (!UPDATE_MODES.includes(merged.updateMode as UpdateMode)) {
+    merged.updateMode = DEFAULTS.updateMode;
+  }
   if (typeof merged.continuousReconnect !== "boolean") {
     merged.continuousReconnect = DEFAULTS.continuousReconnect;
   }

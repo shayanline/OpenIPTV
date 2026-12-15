@@ -14,7 +14,9 @@ Update Android System WebView if the app asks you to.
 
 ## Updates and rollback
 
-Install updates over the existing app from the same download source to keep your saved data. Android may reject an update from another source or refuse an older version.
+OpenIPTV tells you when a newer version is available and shows it in Settings > Updates, where you can also check manually or turn the daily check off. The app never installs updates itself. The Google Play edition updates through Google Play.
+
+To update OpenIPTV Direct, download the latest `OpenIPTV-android.apk` from the [latest release](https://github.com/shayanline/OpenIPTV/releases/latest) and install it over the existing app from the same download source to keep your saved data. Android may reject an update from another source or refuse an older version.
 
 Do not uninstall the app to bypass an installation error unless you accept losing its playlists, favourites and settings. Keep your provider details before removing it.
 

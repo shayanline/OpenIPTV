@@ -775,6 +775,43 @@ const ENGLISH = {
   "exit.browserBody": "This will close the current browser tab if your browser allows it.",
   "exit.browserBlocked":
     "Your browser did not close this tab. Close it using the browser's tab controls.",
+  "updates.title": "Updates",
+  "updates.installed": "Installed version",
+  "updates.latest": "Latest version",
+  "updates.upToDate": "OpenIPTV is up to date.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} is available.`,
+  "updates.checking": "Checking for updates…",
+  "updates.failed":
+    "Updates could not be checked. Check your network connection and try again.",
+  "updates.notChecked": "Updates have not been checked yet.",
+  "updates.lastChecked": ({ time }) => `Last checked ${time}`,
+  "updates.check": "Check for updates",
+  "updates.checkNow": "Check now",
+  "updates.automatic": "Automatic updates",
+  "updates.modeNotify": "Check and notify",
+  "updates.modeNotifyHint":
+    "Checks once a day when OpenIPTV starts and shows a message when an update is available.",
+  "updates.modeBadge": "Check only",
+  "updates.modeBadgeHint":
+    "Checks once a day when OpenIPTV starts and marks Settings with a dot.",
+  "updates.modeOff": "Off",
+  "updates.modeOffHint": "OpenIPTV checks only when you select Check now.",
+  "updates.notes": "What's new",
+  "updates.howTo": "How to update",
+  "updates.samsungSteps":
+    "Scan the code with your phone or computer. Install the latest OpenIPTV.wgt with Apps2Samsung or TizenBrew, using the same certificate as before.",
+  "updates.directSteps":
+    "Scan the code with your phone or computer. Install the latest OpenIPTV-android.apk over this app, from the same source you used before.",
+  "updates.keepData":
+    "Do not uninstall OpenIPTV first, because uninstalling deletes your playlists and settings.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play installs OpenIPTV updates.",
+  "updates.openGooglePlay": "Open in Google Play",
+  "updates.dialogTitle": "Update available",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} is available. Opens Settings for update info.`,
+  "updates.info": "Update info",
+  "updates.later": "Later",
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof ENGLISH;
@@ -1440,6 +1477,42 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "exit.browserBody": "اگر مرورگر اجازه دهد، زبانهٔ فعلی مرورگر بسته می‌شود.",
   "exit.browserBlocked":
     "مرورگر این زبانه را نبست. آن را با کنترل‌های زبانه در مرورگر ببندید.",
+  "updates.title": "به‌روزرسانی‌ها",
+  "updates.installed": "نسخهٔ نصب‌شده",
+  "updates.latest": "آخرین نسخه",
+  "updates.upToDate": "OpenIPTV به‌روز است.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} در دسترس است.`,
+  "updates.checking": "در حال بررسی به‌روزرسانی…",
+  "updates.failed": "بررسی به‌روزرسانی ممکن نشد. اتصال شبکه را بررسی کنید و دوباره تلاش کنید.",
+  "updates.notChecked": "هنوز به‌روزرسانی بررسی نشده است.",
+  "updates.lastChecked": ({ time }) => `آخرین بررسی ${time}`,
+  "updates.check": "بررسی به‌روزرسانی",
+  "updates.checkNow": "اکنون بررسی کن",
+  "updates.automatic": "به‌روزرسانی خودکار",
+  "updates.modeNotify": "بررسی و اعلان",
+  "updates.modeNotifyHint":
+    "روزی یک بار هنگام اجرای OpenIPTV بررسی می‌کند و وقتی به‌روزرسانی در دسترس باشد پیامی نشان می‌دهد.",
+  "updates.modeBadge": "فقط بررسی",
+  "updates.modeBadgeHint":
+    "روزی یک بار هنگام اجرای OpenIPTV بررسی می‌کند و تنظیمات را با یک نقطه علامت می‌زند.",
+  "updates.modeOff": "خاموش",
+  "updates.modeOffHint": "OpenIPTV فقط وقتی «اکنون بررسی کن» را انتخاب کنید بررسی می‌کند.",
+  "updates.notes": "تازه‌ها",
+  "updates.howTo": "روش به‌روزرسانی",
+  "updates.samsungSteps":
+    "کد را با تلفن یا رایانه اسکن کنید. آخرین OpenIPTV.wgt را با Apps2Samsung یا TizenBrew و با همان گواهی قبلی نصب کنید.",
+  "updates.directSteps":
+    "کد را با تلفن یا رایانه اسکن کنید. آخرین OpenIPTV-android.apk را از همان منبع قبلی روی این برنامه نصب کنید.",
+  "updates.keepData":
+    "ابتدا OpenIPTV را حذف نکنید، چون حذف برنامه فهرست‌های پخش و تنظیمات شما را پاک می‌کند.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play به‌روزرسانی‌های OpenIPTV را نصب می‌کند.",
+  "updates.openGooglePlay": "باز کردن در Google Play",
+  "updates.dialogTitle": "به‌روزرسانی در دسترس است",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} در دسترس است. تنظیمات را برای اطلاعات به‌روزرسانی باز می‌کند.`,
+  "updates.info": "اطلاعات به‌روزرسانی",
+  "updates.later": "بعداً",
 };
 
 const completedCatalog = (
@@ -1685,6 +1758,27 @@ export function formatTime(locale: Locale, value: Date): string {
     );
   } catch {
     return value.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+}
+
+const dateTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+
+/** Day, month and time without dateStyle, which Chromium 69 does not have. */
+export function formatDateTime(locale: Locale, value: Date): string {
+  try {
+    let formatter = dateTimeFormatters.get(locale);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      dateTimeFormatters.set(locale, formatter);
+    }
+    return formatter.format(value);
+  } catch {
+    return value.toLocaleString();
   }
 }
 

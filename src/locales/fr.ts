@@ -664,4 +664,41 @@ export default {
   "lineup.hideAllCategoriesQuestion": "Masquer toutes les catégories ?",
   "lineup.hideAllCategoriesBody": ({ section, playlist }) =>
     `Cela masque toutes les catégories dans ${section} pour ${playlist}, y compris les autres pages et les catégories hors de la recherche actuelle.`,
+  "updates.title": "Mises à jour",
+  "updates.installed": "Version installée",
+  "updates.latest": "Dernière version",
+  "updates.upToDate": "OpenIPTV est à jour.",
+  "updates.available": ({ version }) => `OpenIPTV ${version} est disponible.`,
+  "updates.checking": "Recherche de mises à jour…",
+  "updates.failed":
+    "Impossible de vérifier les mises à jour. Vérifiez votre connexion réseau et réessayez.",
+  "updates.notChecked": "Les mises à jour n'ont pas encore été vérifiées.",
+  "updates.lastChecked": ({ time }) => `Dernière vérification ${time}`,
+  "updates.check": "Rechercher des mises à jour",
+  "updates.checkNow": "Vérifier",
+  "updates.automatic": "Mises à jour automatiques",
+  "updates.modeNotify": "Vérifier et avertir",
+  "updates.modeNotifyHint":
+    "Vérifie une fois par jour au démarrage d'OpenIPTV et affiche un message lorsqu'une mise à jour est disponible.",
+  "updates.modeBadge": "Vérifier seulement",
+  "updates.modeBadgeHint":
+    "Vérifie une fois par jour au démarrage d'OpenIPTV et marque les Paramètres d'un point.",
+  "updates.modeOff": "Désactivées",
+  "updates.modeOffHint": "OpenIPTV vérifie uniquement lorsque vous sélectionnez Vérifier.",
+  "updates.notes": "Nouveautés",
+  "updates.howTo": "Comment mettre à jour",
+  "updates.samsungSteps":
+    "Scannez le code avec votre téléphone ou ordinateur. Installez le dernier OpenIPTV.wgt avec Apps2Samsung ou TizenBrew, avec le même certificat qu'auparavant.",
+  "updates.directSteps":
+    "Scannez le code avec votre téléphone ou ordinateur. Installez le dernier OpenIPTV-android.apk par-dessus cette application, depuis la même source qu'auparavant.",
+  "updates.keepData":
+    "Ne désinstallez pas OpenIPTV d'abord, car la désinstallation supprime vos listes de lecture et vos paramètres.",
+  "updates.googlePlay": "Google Play",
+  "updates.googlePlayHint": "Google Play installe les mises à jour d'OpenIPTV.",
+  "updates.openGooglePlay": "Ouvrir dans Google Play",
+  "updates.dialogTitle": "Mise à jour disponible",
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} est disponible. Ouvre les Paramètres pour les informations de mise à jour.`,
+  "updates.info": "Infos de mise à jour",
+  "updates.later": "Plus tard",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

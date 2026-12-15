@@ -41,6 +41,7 @@ android {
         versionName = packageInfo["version"] as String
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_name", if (distribution == "play") "OpenIPTV" else "OpenIPTV Direct")
+        buildConfigField("String", "DISTRIBUTION", "\"$distribution\"")
     }
 
     if (releaseSigningAvailable) {

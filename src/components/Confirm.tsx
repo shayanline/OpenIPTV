@@ -26,6 +26,8 @@ export function Confirm({
   confirmIcon,
   cancelIcon = "close",
   busy = false,
+  focusConfirm = false,
+  captureInput = false,
   onConfirm,
   onCancel,
 }: {
@@ -40,12 +42,20 @@ export function Confirm({
   cancelIcon?: IconName | null;
   /** The answer is already on its way: the question cannot be dismissed or re-answered. */
   busy?: boolean;
+  /** For a question whose confirming answer changes nothing, such as opening a page. */
+  focusConfirm?: boolean;
+  /**
+   * Take remote keys ahead of every screen below, for a dialog that can open over any of them
+   * rather than only over the one that asked the question.
+   */
+  captureInput?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const { move } = useSpatialNav(box, true);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
 
   /*
    * The safe answer takes the focus, said here rather than left to the spatial navigation.
@@ -55,8 +65,8 @@ export function Confirm({
    * two buttons cannot quietly hand the opening focus to the destructive one.
    */
   useEffect(() => {
-    cancelRef.current?.focus();
-  }, []);
+    (focusConfirm ? confirmRef : cancelRef).current?.focus();
+  }, [focusConfirm]);
 
   /*
    * While the answer is in flight the dialog itself holds focus, because neither button
@@ -142,7 +152,7 @@ export function Confirm({
       }
       return;
     }
-  });
+  }, captureInput);
 
   return (
     <div className="dialog-scrim" onClick={() => dismiss.current()}>
@@ -174,6 +184,7 @@ export function Confirm({
           </button>
           <button
             type="button"
+            ref={confirmRef}
             className={`btn tonal ${destructive ? "danger" : confirmIcon ? "confirm-emphasis" : ""}`}
             disabled={busy}
             onPointerEnter={(event) => pointerOnly(() => event.currentTarget.focus())}

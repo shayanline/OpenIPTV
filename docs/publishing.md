@@ -114,6 +114,14 @@ git push && git push --tags
 
 The tag must match `package.json` and pass the [release workflow's version validation](../.github/workflows/release.yml). Each store submission must exceed the previous version. Use the store's testing channels for prereleases.
 
+## Update notifications
+
+The Pages deployment publishes `update.json`, which Samsung and Android TV installations read once a day to tell viewers about a newer version. [scripts/update-manifest.mjs](../scripts/update-manifest.mjs) writes it from the latest published GitHub release and that release's CHANGELOG entry, so a release without a changelog entry fails the Pages job. The Samsung widget and the direct APK are told about every GitHub release.
+
+Google Play reviews each upload, so the Play edition is told only about the version in [scripts/google-play.json](../scripts/google-play.json). After a release reaches production on Google Play, set `liveVersion` to that version, merge the change and redeploy Pages with a manual release run that clears `dry-run`.
+
+A Samsung store build would currently show the sideloading guide in Settings > Updates. Give store builds their own update channel before submitting one.
+
 ## Samsung submission
 
 1. **Applications, then Create.** Choose Tizen Web Application, and enter a management name.
