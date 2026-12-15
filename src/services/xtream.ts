@@ -198,6 +198,8 @@ export interface XtreamRequestOptions {
   maxBytes: number;
   maxResponseBytes?: number;
   mapRecord?: (record: Record<string, unknown>) => unknown;
+  /** Treat valid JSON other than an array as an empty index. */
+  nonArrayAsEmpty?: boolean;
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -206,13 +208,14 @@ const INDEX_SLICE_MS = 8;
 const INDEX_SCAN_CHARACTERS = 8192;
 const INDEX_RECORD_CHARACTERS = 8 * 1024 * 1024;
 
-/** Endpoint response ceilings and the retained normalized index budget, in bytes. */
+/** Endpoint response ceilings and the retained normalized index budgets, in bytes. */
 export const XTREAM_LIMITS = {
   categories: 1 * 1024 * 1024,
   contents: 8 * 1024 * 1024,
   detail: 4 * 1024 * 1024,
   index: 12 * 1024 * 1024,
   indexResponse: 128 * 1024 * 1024,
+  live: 32 * 1024 * 1024,
 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -352,7 +355,7 @@ async function readIndex(
   const result: unknown[] = [];
   let received = 0;
   let retained = 2;
-  const parser: { state: "start" | "value" | "done" } = { state: "start" };
+  const parser: { state: "start" | "value" | "done" | "ignored" } = { state: "start" };
   let allowEnd = true;
   const parts: string[] = [];
   let reading = false;
@@ -363,7 +366,13 @@ async function readIndex(
   let scanned = 0;
   let yieldedAt = performance.now();
   const malformed = () => new XtreamRequestError("malformed");
+  const ignore = (rest: string) => {
+    parts.push(rest);
+    recordCharacters += rest.length;
+    if (recordCharacters > INDEX_RECORD_CHARACTERS) throw new XtreamRequestError("too-large");
+  };
   const consume = async (chunk: string) => {
+    if (parser.state === "ignored") return ignore(chunk);
     let from = reading ? 0 : -1;
     for (let index = 0; index < chunk.length; index += 1) {
       const character = chunk[index];
@@ -378,6 +387,10 @@ async function readIndex(
       }
       if (parser.state === "start") {
         if (/\s/.test(character)) continue;
+        if (character !== "[" && options.nonArrayAsEmpty) {
+          parser.state = "ignored";
+          return ignore(chunk.slice(index));
+        }
         if (character !== "[") throw malformed();
         parser.state = "value";
         continue;
@@ -443,6 +456,14 @@ async function readIndex(
       await consume(decoder.decode(value, { stream: true }));
     }
     await consume(decoder.decode());
+    if (parser.state === "ignored") {
+      try {
+        JSON.parse(parts.join(""));
+      } catch {
+        throw malformed();
+      }
+      return result;
+    }
     if (parser.state !== "done") throw malformed();
     return result;
   } catch (error) {
@@ -858,20 +879,10 @@ export async function loadXtreamLive(
   playlistId: string,
   signal?: AbortSignal,
 ): Promise<Channel[]> {
-  const payload = await api(
-    session,
-    "get_live_streams",
-    {},
-    {
-      signal,
-      maxBytes: XTREAM_LIMITS.index,
-    },
-  );
-  const result: Channel[] = [];
   const seen = new Set<string>();
-  for (const stream of records(payload)) {
+  const normalize = (stream: Record<string, unknown>): Channel | null => {
     const streamId = text(stream.stream_id);
-    if (!streamId || seen.has(streamId)) continue;
+    if (!streamId || seen.has(streamId)) return null;
     seen.add(streamId);
     const categoryKey = `live:${text(stream.category_id)}`;
     const directSource = address(stream.direct_source, session.streamOrigin);
@@ -880,7 +891,7 @@ export async function loadXtreamLive(
     const addresses = buildXtreamLiveUrls(session, streamId);
     const url = directSource || addresses.url;
     const fallbackUrl = directSource ? addresses.url : addresses.fallbackUrl;
-    result.push({
+    return {
       id: itemKey(playlistId, "live", streamId),
       name: text(stream.name),
       logo: address(stream.stream_icon, session.streamOrigin),
@@ -891,7 +902,7 @@ export async function loadXtreamLive(
       number:
         /^\d+$/.test(numberText) && Number.isSafeInteger(providerNumber) && providerNumber > 0
           ? providerNumber
-          : result.length + 1,
+          : seen.size,
       xtream: {
         playlistId,
         streamId,
@@ -899,9 +910,20 @@ export async function loadXtreamLive(
         archiveDays: integer(stream.tv_archive_duration) ?? 0,
         directSource,
       },
-    });
-  }
-  return result;
+    };
+  };
+  return (await api(
+    session,
+    "get_live_streams",
+    {},
+    {
+      signal,
+      maxBytes: XTREAM_LIMITS.live,
+      mapRecord: normalize,
+      nonArrayAsEmpty: true,
+      timeoutMs: INDEX_TIMEOUT_MS,
+    },
+  )) as Channel[];
 }
 
 const RELEASE_YEAR_MIN = 1888;

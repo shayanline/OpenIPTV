@@ -5,6 +5,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 ## Unreleased
 
 - Playback recovers automatically when the network reconnects, while paused content waits for Play.
+- Large Xtream providers with tens of thousands of Live channels load instead of reporting that the provider response exceeded its limit.
 - Android TV requires Android 7 or newer.
 
 ## 2.1.2
