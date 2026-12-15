@@ -2,12 +2,13 @@ import { create } from "zustand";
 import { networkUrl, onAndroid } from "../services/android";
 import { useStartup } from "./startup";
 import type { Channel } from "../types";
-import { groupByCategory, parseM3U, UNCATEGORISED } from "../services/m3u";
+import { groupByCategory, parseM3UInSlices, UNCATEGORISED } from "../services/m3u";
 import { legacyLineupOrderMode, useSettings, type Playlist } from "./settings";
 import { usePersonal } from "./personal";
 import { keys, read, remove, write } from "../services/store";
 import * as disk from "../services/disk";
 import { whenIdle } from "../services/idle";
+import { blobText } from "../services/slices";
 import { clearEmptyCategories, loadEmptyCategories } from "../services/emptyCategories";
 import { cancelArtworkWork } from "../services/artwork";
 import { translate, resolveLocale, type MessageKey } from "../services/locale";
@@ -24,13 +25,13 @@ import {
   authenticateXtream,
   loadXtreamCategories,
   loadXtreamLive,
-  restoreXtreamLiveAddress,
   XtreamRequestError,
   type XtreamAccount,
   type XtreamCategory,
   type XtreamSession,
 } from "../services/xtream";
-import type { PlaylistSource, XtreamSource } from "../services/playlistUrl";
+import type { PlaylistSource } from "../services/playlistUrl";
+import { decodeXtreamLiveCache, encodeXtreamLiveCache } from "../services/xtreamLiveCache";
 import {
   assertPlaylistContent,
   PLAYLIST_ENTRY_MESSAGE,
@@ -197,6 +198,41 @@ const parseJSON = <T>(value: Blob | string | null): T | null => {
   }
 };
 
+/** Cached playlist text, from a UTF-8 Blob or a legacy string entry. */
+const cachedText = async (value: Blob | string | null): Promise<string> => {
+  if (typeof value === "string") return value;
+  if (!(value instanceof Blob)) return "";
+  try {
+    return await blobText(value);
+  } catch {
+    return "";
+  }
+};
+
+/** Playlist text is cached as UTF-8 so the catalogue budget counts its bytes, not UTF-16. */
+const textBlob = (text: string) => new Blob([text], { type: "audio/x-mpegurl" });
+
+/**
+ * The newest Live cache write for each key. Encoding yields, so an older refresh could
+ * otherwise finish after a newer one and replace current data with stale data. Clearing a
+ * playlist's cache forgets its generations, so a late write cannot bring a removed entry back.
+ */
+const liveCacheGenerations = new Map<string, number>();
+
+const writeLiveCache = async (
+  playlist: Pick<Playlist, "id" | "sourceVersion">,
+  live: Channel[],
+  fallbackStreamOrigin?: string,
+): Promise<boolean> => {
+  const key = xtreamCacheKey(playlist, "live");
+  const generation = (liveCacheGenerations.get(key) ?? 0) + 1;
+  liveCacheGenerations.set(key, generation);
+  const blob = await encodeXtreamLiveCache(live, fallbackStreamOrigin);
+  if (liveCacheGenerations.get(key) !== generation) return false;
+  liveCacheGenerations.delete(key);
+  return disk.write(key, blob, "catalogue");
+};
+
 const accountSummary = (value: unknown): XtreamAccount | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const saved = value as Record<string, unknown>;
@@ -220,8 +256,13 @@ const accountSummary = (value: unknown): XtreamAccount | null => {
   };
 };
 
-const m3uCatalogue = (text: string) => {
-  const channels = parseM3U(text);
+/** An M3U catalogue, parsed in slices. Null when `cancelled` reports it is no longer wanted. */
+const m3uCatalogueInSlices = async (text: string, cancelled: () => boolean) => {
+  const channels = await parseM3UInSlices(text, cancelled);
+  return channels ? catalogueOf(channels) : null;
+};
+
+const catalogueOf = (channels: Channel[]) => {
   const categories = groupByCategory(channels).map((category) => ({
     key: category.name,
     ...category,
@@ -237,15 +278,11 @@ const m3uCatalogue = (text: string) => {
   };
 };
 
-const liveCatalogue = (
-  categories: XtreamCategory[],
-  loaded: Channel[],
-  source?: XtreamSource,
-) => {
+const liveCatalogue = (categories: XtreamCategory[], loaded: Channel[]) => {
   const live = categories.filter((category) => category.kind === "live");
   const names = new Map(live.map((category) => [category.key, category.name]));
   const channels = loaded.map((channel) => ({
-    ...(source ? restoreXtreamLiveAddress(source, channel) : channel),
+    ...channel,
     group: names.get(channel.xtream?.categoryKey ?? "") ?? UNCATEGORISED,
   }));
   const grouped = new Map<string, Channel[]>();
@@ -290,57 +327,35 @@ const staleRefresh = (): ProviderLoadResult => ({
   errorKey: "remote.changeFailed",
 });
 
+const idle = () =>
+  new Promise<void>((resolve) => {
+    whenIdle(resolve, 1000);
+  });
+
 export function readCachedProvider(playlist: Playlist): Promise<ProviderLineup | null> {
   return (async () => {
     try {
-      if (playlist.source.kind === "m3u") {
-        const cached = await disk.read(cacheKey(playlist.source.url));
-        if (typeof cached !== "string" || !cached) return null;
-        return await new Promise<ProviderLineup | null>((resolve) => {
-          whenIdle(() => {
-            try {
-              const catalogue = m3uCatalogue(cached);
-              resolve(catalogue.channels.length ? catalogue.provider : null);
-            } catch {
-              resolve(null);
-            }
-          }, 1000);
-        });
+      const source = playlist.source;
+      if (source.kind === "m3u") {
+        const cached = await cachedText(await disk.read(cacheKey(source.url)));
+        if (!cached) return null;
+        await idle();
+        const catalogue = await m3uCatalogueInSlices(cached, () => false);
+        return catalogue?.channels.length ? catalogue.provider : null;
       }
       const [categoriesRaw, liveRaw] = await Promise.all([
         disk.read(xtreamCacheKey(playlist, "categories")),
         disk.read(xtreamCacheKey(playlist, "live")),
       ]);
-      return await new Promise<ProviderLineup | null>((resolve) => {
-        whenIdle(() => {
-          try {
-            const categories = parseJSON<XtreamCategory[]>(categoriesRaw);
-            const live = parseJSON<Channel[]>(liveRaw);
-            const hasLibrary =
-              Array.isArray(categories) &&
-              categories.some(
-                (category) => category.kind === "movie" || category.kind === "series",
-              );
-            if (
-              !Array.isArray(categories) ||
-              !Array.isArray(live) ||
-              (!live.length && !hasLibrary)
-            ) {
-              resolve(null);
-              return;
-            }
-            resolve(
-              liveCatalogue(
-                categories,
-                live,
-                playlist.source.kind === "xtream" ? playlist.source : undefined,
-              ).provider,
-            );
-          } catch {
-            resolve(null);
-          }
-        }, 1000);
-      });
+      await idle();
+      const categories = parseJSON<XtreamCategory[]>(categoriesRaw);
+      if (!Array.isArray(categories)) return null;
+      const live = await decodeXtreamLiveCache(liveRaw, source, playlist.id);
+      const hasLibrary = categories.some(
+        (category) => category.kind === "movie" || category.kind === "series",
+      );
+      if (!live || (!live.length && !hasLibrary)) return null;
+      return liveCatalogue(categories, live).provider;
     } catch {
       return null;
     }
@@ -413,9 +428,10 @@ export const useChannels = create<State>((set, get) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const text = await response.text();
         if (!savedCurrent(playlist)) return staleRefresh();
-        const catalogue = m3uCatalogue(text);
+        const catalogue = await m3uCatalogueInSlices(text, () => !savedCurrent(playlist));
+        if (!catalogue) return staleRefresh();
         assertPlaylistContent(text, catalogue.channels.length);
-        await disk.write(cacheKey(playlist.source.url), text, "catalogue");
+        await disk.write(cacheKey(playlist.source.url), textBlob(text), "catalogue");
         await refreshCatalogue(playlist, catalogue.provider, () => savedCurrent(playlist));
         if (!savedCurrent(playlist)) return staleRefresh();
         write(stampKey(playlist.source.url), String(Date.now()));
@@ -445,7 +461,7 @@ export const useChannels = create<State>((set, get) => {
           JSON.stringify(categories),
           "catalogue",
         ),
-        disk.write(xtreamCacheKey(playlist, "live"), JSON.stringify(live), "catalogue"),
+        writeLiveCache(playlist, live, session.fallbackStreamOrigin),
       ]);
       if (!savedCurrent(playlist)) return staleRefresh();
       const provider = liveCatalogue(categories, live).provider;
@@ -538,12 +554,13 @@ export const useChannels = create<State>((set, get) => {
         commit(attempt, token, { loading: false, error: "", errorKey: "", errorDetail: "" });
         return { count: get().channels.length, error: "" };
       }
-      const catalogue = m3uCatalogue(text);
+      const catalogue = await m3uCatalogueInSlices(text, () => !owns(attempt, token));
+      if (!catalogue || !owns(attempt, token)) return { count: get().channels.length, error: "" };
       assertPlaylistContent(text, catalogue.channels.length);
       adoptPersonal(playlist, catalogue.channels);
       const effective = await adopt(playlist, catalogue.provider, prepared);
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
-      void disk.write(cacheKey(url), text, "catalogue");
+      void disk.write(cacheKey(url), textBlob(text), "catalogue");
       write(stampKey(url), String(Date.now()));
       rememberCounts(playlist.id, catalogue.categories.length, effective.channels.length);
       commit(attempt, token, {
@@ -599,7 +616,7 @@ export const useChannels = create<State>((set, get) => {
         JSON.stringify(categories),
         "catalogue",
       );
-      void disk.write(xtreamCacheKey(playlist, "live"), JSON.stringify(live), "catalogue");
+      void writeLiveCache(playlist, live, session.fallbackStreamOrigin);
       for (const scope of XTREAM_SCOPES) {
         write(xtreamStampKey(playlist, scope), String(Date.now()));
       }
@@ -662,9 +679,10 @@ export const useChannels = create<State>((set, get) => {
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const text = await response.text();
-        const count = parseM3U(text).length;
+        const parsed = await parseM3UInSlices(text, () => controller.signal.aborted);
+        if (!parsed || controller.signal.aborted) throw abortReason();
+        const count = parsed.length;
         assertPlaylistContent(text, count);
-        if (controller.signal.aborted) throw abortReason();
         validatedSource = { source, kind: "m3u", text };
         return { count, error: "" };
       } catch (error) {
@@ -774,10 +792,13 @@ export const useChannels = create<State>((set, get) => {
 
       if (playlist.source.kind === "m3u") {
         const url = playlist.source.url;
-        const cached = force ? null : await disk.read(cacheKey(url));
+        const cached = force ? "" : await cachedText(await disk.read(cacheKey(url)));
         if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
-        if (typeof cached === "string" && cached) {
-          const catalogue = m3uCatalogue(cached);
+        const catalogue = cached
+          ? await m3uCatalogueInSlices(cached, () => !owns(attempt, token))
+          : null;
+        if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
+        if (catalogue) {
           let usableCache = false;
           try {
             assertPlaylistContent(cached, catalogue.channels.length);
@@ -843,7 +864,13 @@ export const useChannels = create<State>((set, get) => {
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
       const account = accountSummary(parseJSON(cached[0]));
       const categories = parseJSON<XtreamCategory[]>(cached[1]);
-      const live = parseJSON<Channel[]>(cached[2]);
+      const live =
+        account && Array.isArray(categories)
+          ? await decodeXtreamLiveCache(cached[2], playlist.source, playlist.id, () =>
+              !owns(attempt, token),
+            )
+          : null;
+      if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
       const hasLibrary =
         Array.isArray(categories) &&
         categories.some((category) => category.kind === "movie" || category.kind === "series");
@@ -853,7 +880,7 @@ export const useChannels = create<State>((set, get) => {
         Array.isArray(live) &&
         (live.length || hasLibrary)
       ) {
-        const catalogue = liveCatalogue(categories, live, playlist.source);
+        const catalogue = liveCatalogue(categories, live);
         const managedCategories = categories.map(({ key, name }) => ({ key, name }));
         adoptPersonal(playlist, catalogue.channels);
         const effective = await adopt(playlist, catalogue.provider, prepared);
@@ -952,6 +979,9 @@ export const useChannels = create<State>((set, get) => {
 
 export async function clearPlaylistCache(playlist: Playlist): Promise<void> {
   const diskPrefix = `xtream:${playlist.id}:`;
+  for (const key of [...liveCacheGenerations.keys()]) {
+    if (key.startsWith(diskPrefix)) liveCacheGenerations.delete(key);
+  }
   await disk.forget((key) =>
     playlist.source.kind === "m3u"
       ? key === cacheKey(playlist.source.url)
@@ -975,6 +1005,7 @@ export async function clearCache(): Promise<void> {
   inFlight?.abort();
   inFlight = null;
   requestToken += 1;
+  liveCacheGenerations.clear();
   await disk.forgetAll();
   for (const key of keys()) {
     if (

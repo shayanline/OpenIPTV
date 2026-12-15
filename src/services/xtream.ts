@@ -26,6 +26,23 @@ export interface XtreamSession {
   account: XtreamAccount;
 }
 
+/** The account parts that Live playback addresses are built from. */
+export type XtreamLiveOrigin = Pick<
+  XtreamSession,
+  "username" | "password" | "output" | "streamOrigin" | "fallbackStreamOrigin"
+>;
+
+/** The provider facts of one Live channel, from which everything else is derived. */
+export interface XtreamLiveFields {
+  streamId: string;
+  name: string;
+  logo: string;
+  categoryId: string;
+  number: number;
+  archiveDays: number;
+  directSource: string;
+}
+
 export interface XtreamCategory {
   key: string;
   id: string;
@@ -737,14 +754,14 @@ const pathAt = (
 };
 
 const pathUrl = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   kind: "live" | "movie" | "series",
   id: string,
   extension?: string,
 ): string => pathAt(session.streamOrigin, session, kind, id, extension);
 
 const fallbackPathUrl = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   kind: "live" | "movie" | "series",
   id: string,
   extension?: string,
@@ -757,7 +774,7 @@ const withFallback = (url: string, fallbackUrl: string): XtreamStreamUrls =>
   fallbackUrl && fallbackUrl !== url ? { url, fallbackUrl } : { url };
 
 export const buildXtreamLiveUrls = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   streamId: string,
 ): XtreamStreamUrls =>
   withFallback(
@@ -856,10 +873,14 @@ export function buildXtreamDirectUrls(
 }
 
 /** Upgrade cached Live addresses without waiting for another provider request. */
-export function restoreXtreamLiveAddress(source: XtreamSource, channel: Channel): Channel {
+export function restoreXtreamLiveAddress(
+  source: XtreamSource,
+  channel: Channel,
+  origin = configuredStreamOrigin(source.server),
+): Channel {
   if (!channel.xtream) return channel;
   const configured = pathAt(
-    configuredStreamOrigin(source.server),
+    origin,
     source,
     "live",
     channel.xtream.streamId,
@@ -874,6 +895,48 @@ export function restoreXtreamLiveAddress(source: XtreamSource, channel: Channel)
   return restored;
 }
 
+/** Live addressing for a saved source, as authentication would have produced it. */
+export const xtreamLiveOrigin = (
+  source: XtreamSource,
+  fallbackStreamOrigin?: string,
+): XtreamLiveOrigin => ({
+  username: source.username,
+  password: source.password,
+  output: source.output,
+  streamOrigin: configuredStreamOrigin(source.server),
+  ...(fallbackStreamOrigin ? { fallbackStreamOrigin } : {}),
+});
+
+/** One Live channel, identical whether it came from the provider or the launch cache. */
+export function xtreamLiveChannel(
+  origin: XtreamLiveOrigin,
+  playlistId: string,
+  fields: XtreamLiveFields,
+): Channel {
+  const { streamId, directSource } = fields;
+  const categoryKey = `live:${fields.categoryId}`;
+  const addresses = buildXtreamLiveUrls(origin, streamId);
+  const url = directSource || addresses.url;
+  const fallbackUrl = directSource ? addresses.url : addresses.fallbackUrl;
+  return {
+    id: itemKey(playlistId, "live", streamId),
+    name: fields.name,
+    logo: fields.logo,
+    group: categoryKey,
+    url,
+    ...(fallbackUrl && fallbackUrl !== url ? { fallbackUrl } : {}),
+    quality: "",
+    number: fields.number,
+    xtream: {
+      playlistId,
+      streamId,
+      categoryKey,
+      archiveDays: fields.archiveDays,
+      directSource,
+    },
+  };
+}
+
 export async function loadXtreamLive(
   session: XtreamSession,
   playlistId: string,
@@ -884,33 +947,20 @@ export async function loadXtreamLive(
     const streamId = text(stream.stream_id);
     if (!streamId || seen.has(streamId)) return null;
     seen.add(streamId);
-    const categoryKey = `live:${text(stream.category_id)}`;
-    const directSource = address(stream.direct_source, session.streamOrigin);
     const numberText = text(stream.num).trim();
     const providerNumber = Number(numberText);
-    const addresses = buildXtreamLiveUrls(session, streamId);
-    const url = directSource || addresses.url;
-    const fallbackUrl = directSource ? addresses.url : addresses.fallbackUrl;
-    return {
-      id: itemKey(playlistId, "live", streamId),
+    return xtreamLiveChannel(session, playlistId, {
+      streamId,
       name: text(stream.name),
       logo: address(stream.stream_icon, session.streamOrigin),
-      group: categoryKey,
-      url,
-      ...(fallbackUrl && fallbackUrl !== url ? { fallbackUrl } : {}),
-      quality: "",
+      categoryId: text(stream.category_id),
       number:
         /^\d+$/.test(numberText) && Number.isSafeInteger(providerNumber) && providerNumber > 0
           ? providerNumber
           : seen.size,
-      xtream: {
-        playlistId,
-        streamId,
-        categoryKey,
-        archiveDays: integer(stream.tv_archive_duration) ?? 0,
-        directSource,
-      },
-    };
+      archiveDays: integer(stream.tv_archive_duration) ?? 0,
+      directSource: address(stream.direct_source, session.streamOrigin),
+    });
   };
   return (await api(
     session,

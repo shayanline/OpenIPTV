@@ -4,6 +4,7 @@ import {
   UNCATEGORISED,
   groupByCategory,
   parseM3U,
+  parseM3UInSlices,
   sourceFingerprint,
 } from "../src/services/m3u";
 
@@ -417,3 +418,26 @@ http://example.com/a.m3u8`);
   assert.equal(c.name, "A");
   assert.equal(c.group, "General");
 });
+
+const largePlaylist = (count: number) => {
+  const lines = ["#EXTM3U"];
+  for (let index = 1; index <= count; index += 1) {
+    const id = index % 7 === 0 ? "shared.id" : `ch${index}`;
+    const number = index % 5 === 0 ? ` tvg-chno="${index * 10}"` : "";
+    lines.push(
+      `#EXTINF:-1 tvg-id="${id}"${number} group-title="Group ${index % 40}",Channel ${index}`,
+      index % 11 === 0 ? "#EXTGRP:Ignored" : "#EXTVLCOPT:network-caching=1000",
+      `http://example.com/live/${index % 9 === 0 ? 1 : index}.m3u8`,
+    );
+  }
+  return lines.join("\r\n");
+};
+
+test("the sliced parse returns exactly what the one piece parse returns", async () => {
+  const text = largePlaylist(30_000);
+  assert.deepEqual(await parseM3UInSlices(text), parseM3U(text));
+}, 30_000);
+
+test("a sliced parse that is no longer wanted publishes nothing", async () => {
+  assert.equal(await parseM3UInSlices(largePlaylist(30_000), () => true), null);
+}, 30_000);
