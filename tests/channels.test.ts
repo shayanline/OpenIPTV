@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { parseXtreamPlaylistUrl, type XtreamSource } from "../src/services/playlistUrl";
 import { channelRef } from "../src/services/lineup";
 import { parseM3U } from "../src/services/m3u";
+import { xtreamLiveChannel, xtreamLiveOrigin } from "../src/services/xtream";
+import { decodeXtreamLiveCache, encodeXtreamLiveCache } from "../src/services/xtreamLiveCache";
 
 /**
  * Loading a playlist, which is the one thing here that talks to the network.
@@ -294,7 +296,14 @@ test("a VOD only Xtream account loads and caches its account status and categori
   expect(s.useChannels.getState().accounts[playlist.id]).toMatchObject({ status: "Active" });
   expect(disk.has(`xtream:${playlist.id}:v1:account`)).toBe(true);
   expect(disk.has(`xtream:${playlist.id}:v1:categories`)).toBe(true);
-  expect(disk.get(`xtream:${playlist.id}:v1:live`)).toBe("[]");
+  await vi.waitFor(() => expect(disk.get(`xtream:${playlist.id}:v1:live`)).toBeInstanceOf(Blob));
+  await expect(
+    decodeXtreamLiveCache(
+      disk.get(`xtream:${playlist.id}:v1:live`) ?? null,
+      XTREAM_SOURCE,
+      playlist.id,
+    ),
+  ).resolves.toEqual([]);
 });
 
 test("an Xtream account fails only when every supported content kind is empty", async () => {
@@ -384,7 +393,9 @@ test("refreshing an inactive playlist caches it without replacing active channel
     "Alpha",
     "Beta",
   ]);
-  expect(disk.get("playlist:http://list.invalid/inactive.m3u")).toBe(OTHER);
+  const cachedInactive = disk.get("playlist:http://list.invalid/inactive.m3u");
+  expect(cachedInactive).toBeInstanceOf(Blob);
+  expect(await (cachedInactive as Blob).text()).toBe(OTHER);
   expect(
     fetchMock.mock.calls.filter(([input]) => String(input).includes("inactive")),
   ).toHaveLength(1);
@@ -1259,3 +1270,130 @@ http://example.invalid/1.m3u8`,
     "Sport 10",
   ]);
 });
+
+test("Xtream startup rebuilds channels from the compact cache without contacting the provider", async () => {
+  const s = await load();
+  const playlist = configureXtream(s);
+  const prefix = `xtream:${playlist.id}:v${playlist.sourceVersion}`;
+  const origin = xtreamLiveOrigin(XTREAM_SOURCE, "http://fallback.example");
+  const cached = [
+    xtreamLiveChannel(origin, playlist.id, {
+      streamId: "1",
+      name: "Cached News",
+      logo: "http://logos.example/1.png",
+      categoryId: "news",
+      number: 5,
+      archiveDays: 2,
+      directSource: "",
+    }),
+    xtreamLiveChannel(origin, playlist.id, {
+      streamId: "2",
+      name: "Cached Sport",
+      logo: "",
+      categoryId: "sport",
+      number: 6,
+      archiveDays: 0,
+      directSource: "https://direct.example/2.m3u8",
+    }),
+  ];
+  disk.set(`${prefix}:account`, JSON.stringify({ status: "Active", isTrial: false }));
+  disk.set(
+    `${prefix}:categories`,
+    JSON.stringify([
+      { key: "live:news", id: "news", kind: "live", name: "News" },
+      { key: "live:sport", id: "sport", kind: "live", name: "Sport" },
+    ]),
+  );
+  disk.set(`${prefix}:live`, await encodeXtreamLiveCache(cached, "http://fallback.example"));
+  for (const scope of ["account", "categories", "live"]) {
+    localStorage.setItem(`openiptv.at.${prefix}:${scope}`, String(Date.now()));
+  }
+  const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const result = await s.useChannels.getState().load();
+
+  expect(result).toEqual({ count: 2, error: "" });
+  expect(
+    s.useChannels.getState().channels.map(({ name, group, url, fallbackUrl, number }) => ({
+      name,
+      group,
+      url,
+      fallbackUrl,
+      number,
+    })),
+  ).toEqual([
+    {
+      name: "Cached News",
+      group: "News",
+      url: "http://provider.example/live/viewer/secret/1.m3u8",
+      fallbackUrl: "http://fallback.example/live/viewer/secret/1.m3u8",
+      number: 5,
+    },
+    {
+      name: "Cached Sport",
+      group: "Sport",
+      url: "https://direct.example/2.m3u8",
+      fallbackUrl: "http://provider.example/live/viewer/secret/2.m3u8",
+      number: 6,
+    },
+  ]);
+  await afterIdle();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("switching away while a large cached playlist is still parsing publishes only the new playlist", async () => {
+  vi.useRealTimers();
+  const s = await load();
+  configure(s, "http://list.invalid/large.m3u");
+  s.useSettings
+    .getState()
+    .addPlaylist("Second", { kind: "m3u", url: "http://list.invalid/second.m3u" });
+  const second = s.useSettings.getState().playlists[1];
+  const lines = ["#EXTM3U"];
+  for (let index = 1; index <= 30_000; index += 1) {
+    lines.push(`#EXTINF:-1 group-title="Group ${index % 50}",Large ${index}`);
+    lines.push(`http://list.invalid/live/${index}.m3u8`);
+  }
+  disk.set("playlist:http://list.invalid/large.m3u", new Blob([lines.join("\n")]));
+  localStorage.setItem("openiptv.at.http://list.invalid/large.m3u", String(Date.now()));
+  disk.set("playlist:http://list.invalid/second.m3u", OTHER);
+  localStorage.setItem("openiptv.at.http://list.invalid/second.m3u", String(Date.now()));
+  const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+  const published: number[] = [];
+  const unsubscribe = s.useChannels.subscribe((state) => published.push(state.channels.length));
+
+  const first = s.useChannels.getState().load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const switched = await s.useChannels.getState().activatePlaylist(second.id);
+  await first;
+  unsubscribe();
+
+  expect(switched).toMatchObject({ activated: true, count: 1, error: "" });
+  expect(s.useChannels.getState().channels.map((channel) => channel.name)).toEqual(["Gamma"]);
+  expect(s.useLineup.getState().channels.map((channel) => channel.name)).toEqual(["Gamma"]);
+  expect(published).not.toContain(30_000);
+  expect(fetchMock).not.toHaveBeenCalled();
+}, 30_000);
+
+test("a large cached playlist answers startup from its UTF-8 cache entry", async () => {
+  vi.useRealTimers();
+  const s = await load();
+  configure(s, "http://list.invalid/large.m3u");
+  const lines = ["#EXTM3U"];
+  for (let index = 1; index <= 30_000; index += 1) {
+    lines.push(`#EXTINF:-1 group-title="Group ${index % 50}",Large ${index}`);
+    lines.push(`http://list.invalid/live/${index}.m3u8`);
+  }
+  disk.set("playlist:http://list.invalid/large.m3u", new Blob([lines.join("\n")]));
+  localStorage.setItem("openiptv.at.http://list.invalid/large.m3u", String(Date.now()));
+  const fetchMock = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const result = await s.useChannels.getState().load();
+
+  expect(result).toEqual({ count: 30_000, error: "" });
+  expect(s.useChannels.getState().channels[29_999].name).toBe("Large 30000");
+  expect(fetchMock).not.toHaveBeenCalled();
+}, 30_000);

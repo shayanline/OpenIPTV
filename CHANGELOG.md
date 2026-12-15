@@ -2,7 +2,12 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.1.4
+
+- Large Xtream providers with tens of thousands of Live channels load instead of reporting that the provider response exceeded its limit.
+- Large Xtream and M3U playlists start from the saved copy instead of downloading again at every launch, and switching playlists stays responsive while they load.
+
+## 2.1.3
 
 - Playback recovers automatically when the network reconnects, while paused content waits for Play.
 - Android TV requires Android 7 or newer.

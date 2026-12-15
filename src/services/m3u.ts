@@ -1,4 +1,5 @@
 import type { Channel } from "../types";
+import { createWorkSlicer } from "./slices";
 
 /**
  * Parse an extended M3U playlist.
@@ -39,8 +40,36 @@ export function sourceFingerprint(
 }
 
 export function parseM3U(text: string): Channel[] {
+  const parser = m3uParser();
+  for (const raw of text.split(/\r?\n/)) parser.consume(raw);
+  return parser.channels;
+}
+
+/**
+ * The same parse, handing the main thread back between short slices of lines.
+ *
+ * A playlist of tens of thousands of entries takes long enough to parse on a television that
+ * doing it in one piece would hold every key press behind it, including the one that switches
+ * to another playlist. Answers null once `cancelled` reports that nobody wants the result.
+ */
+export async function parseM3UInSlices(
+  text: string,
+  cancelled: () => boolean = () => false,
+): Promise<Channel[] | null> {
+  const parser = m3uParser();
+  const slicer = createWorkSlicer();
+  for (const raw of text.split(/\r?\n/)) {
+    parser.consume(raw);
+    if (slicer.due()) {
+      await slicer.pause();
+      if (cancelled()) return null;
+    }
+  }
+  return cancelled() ? null : parser.channels;
+}
+
+function m3uParser() {
   const channels: Channel[] = [];
-  const lines = text.split(/\r?\n/);
   let pending: Partial<Channel> | null = null;
   let group = "";
   let previousNumber = 0;
@@ -77,9 +106,9 @@ export function parseM3U(text: string): Channel[] {
     return fresh;
   };
 
-  for (const raw of lines) {
+  const consume = (raw: string) => {
     const line = raw.trim();
-    if (!line) continue;
+    if (!line) return;
 
     if (line.startsWith("#EXTINF:")) {
       let comma = -1;
@@ -130,16 +159,16 @@ export function parseM3U(text: string): Channel[] {
       }
       // Prefer the on screen title, since it is the bilingual one.
       if (title) pending.name = title;
-      continue;
+      return;
     }
 
     if (line.startsWith("#EXTGRP:")) {
       group = line.slice(8).trim();
-      continue;
+      return;
     }
     // Any other directive, and any tag someone forgot the '#' on, is not a url.
-    if (line.startsWith("#") || KNOWN_TAG.test(line)) continue;
-    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(line)) continue;
+    if (line.startsWith("#") || KNOWN_TAG.test(line)) return;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(line)) return;
 
     if (pending) {
       const name = pending.name || "Unnamed";
@@ -167,8 +196,8 @@ export function parseM3U(text: string): Channel[] {
       previousNumber = number;
       pending = null;
     }
-  }
-  return channels;
+  };
+  return { consume, channels };
 }
 
 /**

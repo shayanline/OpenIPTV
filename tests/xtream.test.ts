@@ -1128,6 +1128,102 @@ describe("bounded requests", () => {
     await expect(request).rejects.toMatchObject({ reason: "aborted" });
   });
 
+  test("a Live catalogue above the former raw ceiling loads when its channels fit the retained budget", async () => {
+    const session = await authenticate();
+    const payload = JSON.stringify(
+      Array.from({ length: 40_000 }, (_, index) => ({
+        num: index + 1,
+        name: `Channel ${index + 1}`,
+        stream_type: "live",
+        stream_id: index + 1,
+        stream_icon: `http://logos.example/channels/${index + 1}.png`,
+        epg_channel_id: `channel-${index + 1}.example`,
+        added: "1700000000",
+        custom_sid: "",
+        tv_archive: 0,
+        direct_source: "",
+        tv_archive_duration: 0,
+        category_id: "1",
+        category_ids: [1],
+        thumbnail: "",
+      })),
+    );
+    expect(payload.length).toBeGreaterThan(12 * 1024 * 1024);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(payload, { headers: { "Content-Length": String(payload.length) } }),
+    );
+
+    const channels = await loadXtreamLive(session, "pl");
+
+    expect(channels).toHaveLength(40_000);
+    expect(channels[39_999]).toMatchObject({ name: "Channel 40000", number: 40_000 });
+    expect(JSON.stringify(channels).length).toBeGreaterThan(12 * 1024 * 1024);
+  }, 30_000);
+
+  test.each(["{}", "null", '{"user_info":{"auth":1}}'])(
+    "a valid non-array Live response is treated as no channels: %s",
+    async (payload) => {
+      const session = await authenticate();
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(payload));
+      await expect(loadXtreamLive(session, "pl")).resolves.toEqual([]);
+    },
+  );
+
+  test.each(["{", "nul", '{"channels":[}'])(
+    "a malformed non-array Live response still fails: %s",
+    async (payload) => {
+      const session = await authenticate();
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(payload));
+      await expect(loadXtreamLive(session, "pl")).rejects.toMatchObject({ reason: "malformed" });
+    },
+  );
+
+  test("Live channels beyond the retained budget fail without partial results", async () => {
+    const session = await authenticate();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      response(
+        Array.from({ length: 40_000 }, (_, index) => ({
+          stream_id: index + 1,
+          name: "n".repeat(900),
+        })),
+      ),
+    );
+
+    await expect(loadXtreamLive(session, "pl")).rejects.toMatchObject({ reason: "too-large" });
+  }, 30_000);
+
+  test("a declared Live response above the complete index ceiling rejects before reading", async () => {
+    const session = await authenticate();
+    const cancel = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), {
+        headers: { "Content-Length": String(129 * 1024 * 1024) },
+      }),
+    );
+
+    await expect(loadXtreamLive(session, "pl")).rejects.toMatchObject({ reason: "too-large" });
+    expect(cancel).toHaveBeenCalled();
+  });
+
+  test("a large Live catalogue has the complete index deadline", async () => {
+    const session = await authenticate();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}));
+      let settled = false;
+      const request = loadXtreamLive(session, "pl").finally(() => {
+        settled = true;
+      });
+      const rejected = expect(request).rejects.toMatchObject({ reason: "timeout" });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(90_000);
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("the complete index and the detail endpoints use their own ceilings", async () => {
     const session = await authenticate();
     const over = (megabytes: number) =>
