@@ -2,9 +2,9 @@
 /**
  * Write update.json, which the TV apps read once a day to tell viewers about a newer version.
  *
- * The GitHub release version serves the Samsung widget and the direct APK. Google Play reviews
- * each upload, so its version comes from google-play.json and is raised by hand once a release is
- * live there. Until then the Play edition is never told about an update it cannot install.
+ * The GitHub release version serves the Samsung widget and the direct APK. The optional version
+ * from google-play.json remains for older Play builds. Current Play builds open their store listing
+ * because Google's in app update API does not support Android TV.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

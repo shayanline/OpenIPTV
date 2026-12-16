@@ -1213,36 +1213,35 @@ export function normalizeBackdrops(value: unknown, base: string): string[] {
   return result;
 }
 
-/**
- * At most ten cast members, each cut to one hundred twenty code points. Arrays pass
- * through, a string splits on commas, and anything else keeps nobody.
- */
-export function normalizeCast(value: unknown): string[] {
-  const raw =
-    typeof value === "string"
-      ? value.split(",")
-      : Array.isArray(value)
-        ? value.filter((member): member is string => typeof member === "string")
-        : [];
+const CREDIT_SEPARATORS = /[,;|\u060c\u061b\u3001\uff0c\uff1b\r\n]+/;
+
+export const splitCreditNames = (value: string): string[] =>
+  value
+    .split(CREDIT_SEPARATORS)
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+function normalizeCreditNames(value: unknown, limit = Number.POSITIVE_INFINITY): string[] {
+  const raw = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
   const people: string[] = [];
   for (const member of raw) {
-    const person = normalizeProviderText(member, 120);
-    if (person) people.push(person);
-    if (people.length === 10) break;
+    if (typeof member !== "string") continue;
+    for (const name of splitCreditNames(member)) {
+      const person = normalizeProviderText(name, 120);
+      if (person) people.push(person);
+      if (people.length === limit) return people;
+    }
   }
   return people;
 }
 
-/** Directors arrive as a comma string or an array; both end as one display string. */
+/** Preserve spaces within names while accepting the provider's explicit list separators. */
+export function normalizeCast(value: unknown): string[] {
+  return normalizeCreditNames(value, 10);
+}
+
 export function normalizeDirector(value: unknown): string {
-  if (Array.isArray(value)) {
-    return value
-      .filter((member): member is string => typeof member === "string")
-      .map((member) => normalizeProviderText(member, 120))
-      .filter(Boolean)
-      .join(", ");
-  }
-  return normalizeProviderText(value, 120);
+  return normalizeCreditNames(value).join(", ");
 }
 
 /**
@@ -1310,6 +1309,9 @@ export async function searchXtreamCatalogue(
   };
 }
 
+const vodName = (value: Record<string, unknown>): string =>
+  normalizeProviderText(value.title) || normalizeProviderText(value.name);
+
 export async function loadXtreamMovies(
   session: XtreamSession,
   playlistId: string,
@@ -1319,7 +1321,7 @@ export async function loadXtreamMovies(
 ): Promise<XtreamMovie[]> {
   const seen = new Set<string>();
   const normalize = (movie: Record<string, unknown>): XtreamMovie | null => {
-    const name = normalizeProviderText(movie.name);
+    const name = vodName(movie);
     const rank = selection?.rank(name) ?? 0;
     if (rank < 0) return null;
     const streamId = text(movie.stream_id);
@@ -1338,7 +1340,7 @@ export async function loadXtreamMovies(
       logo: address(movie.stream_icon, session.streamOrigin),
       ...(extension !== undefined ? { extension } : {}),
       directSource,
-      year: yearFrom([movie.year, movie.releaseDate, movie.release_date]),
+      year: yearFrom([movie.year, movie.releaseDate, movie.release_date, movie.releasedate]),
       rating: normalizeXtreamRating(movie.rating, movie.rating_5based),
     };
   };
@@ -1371,7 +1373,7 @@ export async function loadXtreamSeries(
 ): Promise<XtreamSeries[]> {
   const seen = new Set<string>();
   const normalize = (series: Record<string, unknown>): XtreamSeries | null => {
-    const name = normalizeProviderText(series.name);
+    const name = vodName(series);
     const rank = selection?.rank(name) ?? 0;
     if (rank < 0) return null;
     const seriesId = text(series.series_id);
@@ -1385,7 +1387,7 @@ export async function loadXtreamSeries(
       categoryKey: vodCategoryKey("series", itemCategory),
       name,
       logo: address(series.cover, session.streamOrigin),
-      year: yearFrom([series.year, series.releaseDate, series.release_date]),
+      year: yearFrom([series.year, series.releaseDate, series.release_date, series.releasedate]),
       rating: normalizeXtreamRating(series.rating, series.rating_5based),
     };
   };
@@ -1419,16 +1421,20 @@ const detailRecord = (payload: unknown, field: string): Record<string, unknown> 
  * The shared metadata block a detail response carries. Both detail loaders assemble the
  * same shape so the interface never has to ask which endpoint a value came from.
  */
-const vodMetadata = (info: Record<string, unknown>, base: string): VodMetadata => ({
-  backdrops: normalizeBackdrops(info.backdrop_path, base),
-  rating: normalizeXtreamRating(info.rating, info.rating_5based),
-  cast: normalizeCast(info.cast ?? info.actors),
-  director: normalizeDirector(info.director),
-  genre: normalizeProviderText(info.genre, 200),
-  releaseDate: normalizeReleaseDate([info.releasedate, info.releaseDate, info.release_date]),
-  country: normalizeProviderText(info.country, 120),
-  ageRating: normalizeProviderText(info.age ?? info.mpaa_rating, 30),
-});
+const vodMetadata = (info: Record<string, unknown>, base: string): VodMetadata => {
+  const cast = normalizeCast(info.cast);
+  const actors = cast.length < 2 ? normalizeCast(info.actors) : [];
+  return {
+    backdrops: normalizeBackdrops(info.backdrop_path, base),
+    rating: normalizeXtreamRating(info.rating, info.rating_5based),
+    cast: actors.length > cast.length ? actors : cast,
+    director: normalizeDirector(info.director),
+    genre: normalizeProviderText(info.genre, 200),
+    releaseDate: normalizeReleaseDate([info.releasedate, info.releaseDate, info.release_date]),
+    country: normalizeProviderText(info.country, 120),
+    ageRating: normalizeProviderText(info.age ?? info.mpaa_rating, 30),
+  };
+};
 
 export async function loadXtreamMovieDetail(
   session: XtreamSession,
@@ -1454,14 +1460,17 @@ export async function loadXtreamMovieDetail(
     key: itemKey(playlistId, "movie", streamId),
     streamId,
     categoryKey: vodCategoryKey("movie", movie.category_id),
-    name: normalizeProviderText(info.name || movie.name),
+    name: vodName(info) || vodName(movie),
     logo: address(
       info.movie_image || info.cover_big || movie.stream_icon,
       session.streamOrigin,
     ),
     ...(extension !== undefined ? { extension } : {}),
     directSource: address(movie.direct_source, session.streamOrigin),
-    year: yearFrom([movie.year, info.year]) || metadata.releaseDate.slice(0, 4),
+    year:
+      yearFrom([movie.year, info.year]) ||
+      metadata.releaseDate.slice(0, 4) ||
+      yearFrom([movie.releasedate, movie.releaseDate, movie.release_date]),
     rating: metadata.rating || normalizeXtreamRating(movie.rating, movie.rating_5based),
     plot: normalizeProviderText(info.plot, 2000),
     cast: metadata.cast.join(", "),
@@ -1488,7 +1497,8 @@ export async function loadXtreamSeriesDetail(
   if (!isRecord(payload)) throw new Error("Xtream detail returned an invalid response");
   const info = isRecord(payload.info) ? payload.info : {};
   const seriesKey = itemKey(playlistId, "series", seriesId);
-  const seriesName = normalizeProviderText(info.name);
+  const seriesName = vodName(info);
+  const episodeSeriesName = normalizeProviderText(info.name) || seriesName;
   const episodes: XtreamEpisode[] = [];
   const seen = new Set<string>();
   const seasonNumbers = new Set<number>();
@@ -1502,7 +1512,7 @@ export async function loadXtreamSeriesDetail(
         const declaredEpisode = integer(episode.episode_num);
         const normalizedTitle = normalizeEpisodeTitle(
           episode.title || episodeInfo.title,
-          seriesName,
+          episodeSeriesName,
           numbered ? numeric : undefined,
           declaredEpisode,
         );

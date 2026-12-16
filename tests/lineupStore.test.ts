@@ -1469,6 +1469,86 @@ test.each([
   assert.deepEqual(orderNames(), [entries[0].name, entries[1].name]);
 });
 
+test.each(["rating", "release-date"] as const)(
+  "%s remains a content item order even when a Live category has a VOD shaped key",
+  async (mode) => {
+    const { applyLineupMutation, useLineup } = await loaded(null, {
+      ...sectioned,
+      categories: [
+        ...sectioned.categories,
+        { ...sectioned.categories[0], key: "movie:looks-like-content", kind: "live" },
+      ],
+    });
+    for (const categoryKey of ["News", "movie:looks-like-content"]) {
+      const result = await applyLineupMutation(useLineup.getState().revision, {
+        type: "item-order.mode",
+        categoryKey,
+        mode,
+      });
+      assert.equal(result.ok, false);
+    }
+    const categoryOrder = await applyLineupMutation(useLineup.getState().revision, {
+      type: "category-order.mode",
+      section: "movie",
+      mode,
+    });
+    assert.equal(categoryOrder.ok, false);
+  },
+);
+
+test.each(["alphabetical", "rating", "release-date"] as const)(
+  "%s content ordering survives a controller restart for provider and synthetic categories",
+  async (mode) => {
+    const store = await import("../src/stores/lineup");
+    const controller = store.createLineupController();
+    disk.read.mockResolvedValueOnce(null);
+    await controller.adoptCatalogue(playlist, sectioned, controller.prepareLineup(playlist));
+    const keys = ["movie:10", "series:20", "movie:all", "movie:favourites"];
+    for (const categoryKey of keys) {
+      const mutation = controller.applyLineupMutation(controller.store.getState().revision, {
+        type: "item-order.mode",
+        categoryKey,
+        mode,
+      });
+      await controller.flushWrites();
+      assert.equal((await mutation).ok, true);
+    }
+    const saved = JSON.parse(JSON.stringify(disk.write.mock.calls.at(-1)?.[1]));
+    await controller.dispose(false);
+    disk.read.mockResolvedValueOnce(saved);
+    const restored = store.createLineupController();
+    await restored.adoptCatalogue(playlist, sectioned, restored.prepareLineup(playlist));
+    const items = Object.freeze([
+      Object.freeze({ id: "a", name: "Zulu", rating: "7", year: "2023" }),
+      Object.freeze({ id: "b", name: "Alpha", rating: "8", year: "2022" }),
+      Object.freeze({ id: "c", name: "Beta", rating: "9", year: "2024" }),
+      Object.freeze({ id: "d", name: "No metadata", rating: "", year: "" }),
+    ]);
+    const expected = {
+      alphabetical: ["b", "c", "d", "a"],
+      rating: ["c", "b", "a", "d"],
+      "release-date": ["c", "a", "b", "d"],
+    }[mode];
+    for (const categoryKey of keys) {
+      assert.equal(restored.store.getState().itemOrderModes[categoryKey], mode);
+      assert.deepEqual(
+        restored.orderedCategoryItems(
+          categoryKey,
+          items,
+          (item) => item.id,
+          (item) => item.name,
+          (item) => ({ rating: item.rating, year: item.year }),
+        ).map((item) => item.id),
+        expected,
+      );
+    }
+    assert.equal(restored.store.getState().unavailable.some(
+      (item) => item.itemId === "movie:all" || item.itemId === "movie:favourites",
+    ), false);
+    await restored.dispose(false);
+  },
+);
+
 test("order resets reject stale revisions, unknown categories and invalid sections", async () => {
   const store = await loaded(null, sectioned);
   const revision = store.useLineup.getState().revision;

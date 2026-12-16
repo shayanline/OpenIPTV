@@ -83,6 +83,7 @@ export default {
   "vod.sortTitle": "Titre",
   "vod.sortRating": "Note",
   "vod.sortReleaseDate": "Date de sortie",
+  "vod.sortLastWatched": "Dernier visionnage",
   "playlist.validating": "Validation de la playlist…",
   "playlist.saving": "Enregistrement de la playlist…",
   "vod.untitled": "Sans titre",
@@ -272,7 +273,7 @@ export default {
   "settings.stretchHint": "Remplit l’écran en déformant l’image",
   "settings.continuousReconnect": "Reconnexion continue",
   "settings.continuousReconnectHint":
-    "Continue d’essayer de restaurer une chaîne en direct au lieu d’abandonner après quelques tentatives.",
+    "Réessaie automatiquement la lecture en cas d’échec.",
   "settings.playbackInfo": "Informations de lecture",
   "settings.playbackInfoHint": "Afficher les détails de lecture par défaut.",
   "playbackInfo.title": "Informations de lecture",
@@ -391,6 +392,7 @@ export default {
   "search.channelName": "Nom de la chaîne",
   "search.ariaLabel": "Rechercher des chaînes par nom",
   "picture.connecting": "Connexion",
+  "picture.retry": "Appuyez sur OK pour réessayer.",
   "picture.connectingPercent": ({ percent }) => `Connexion ${percent}%`,
   "picture.slow": "Cette chaîne est lente. Nouvelle tentative en cours…",
   "picture.failedAfterRetries":

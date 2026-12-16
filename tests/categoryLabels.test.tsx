@@ -142,6 +142,7 @@ function expectScrolling(row: HTMLElement) {
 test.each([
   { className: "row-label", display: "inline-block", whiteSpace: "nowrap" },
   { className: "poster-title", display: "inline-block", whiteSpace: "nowrap" },
+  { className: "poster-meta", display: "inline-block", whiteSpace: "nowrap" },
   { className: "guide-description", display: "inline-block", whiteSpace: "nowrap" },
 ])(
   "$className keeps the same clamped layout through transient focus",
@@ -218,6 +219,13 @@ test.each([
   {
     name: "poster",
     className: "poster-title",
+    scope: "",
+    owner: "poster-card cursor",
+    controlled: true,
+  },
+  {
+    name: "poster category",
+    className: "poster-meta",
     scope: "",
     owner: "poster-card cursor",
     controlled: true,

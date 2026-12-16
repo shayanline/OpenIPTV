@@ -77,10 +77,23 @@ test("Live safety and hysteresis use exact approved thresholds", () => {
   expect(isAtLiveEdge(183.9, 196, 4, true)).toBe(false);
 });
 
-test("held seek allows time at each tier before reaching five and ten minutes", () => {
-  expect([0, 999, 1000, 2499, 2500, 4500, 7000, 10000, 13500].map(seekStepForHold)).toEqual([
-    10, 10, 20, 20, 40, 60, 120, 300, 600,
-  ]);
+test("held seek keeps its initial precision and approaches the measured maximum", () => {
+  expect([0, 1000, 1350].map(seekStepForHold)).toEqual([10, 10, 10]);
+  expect(seekStepForHold(30000)).toBe(189);
+});
+
+test.each([
+  [1449, 22],
+  [1555, 33],
+  [2067, 80],
+  [3097, 136],
+  [4036, 161],
+  [5594, 180],
+  [6007, 182],
+  [8279, 188],
+  [9631, 189],
+])("held seek matches the captured YouTube TV preview near %d ms", (heldMs, seconds) => {
+  expect(Math.abs(seekStepForHold(heldMs) - seconds)).toBeLessThanOrEqual(1);
 });
 
 test("repeat bursts cannot accelerate seeking and release or reversal resets the hold", () => {
@@ -92,8 +105,8 @@ test("repeat bursts cannot accelerate seeking and release or reversal resets the
   expect(seekStepFromKey(held, 1, true, 1100)).toBe(10);
   expect(seekStepFromKey(held, 1, true, 1199)).toBe(0);
   expect(seekStepFromKey(held, 1, true, 1200)).toBe(10);
-  expect(seekStepFromKey(held, 1, true, 2600)).toBe(20);
-  expect(seekStepFromKey(held, -1, true, 2601)).toBe(10);
+  expect(seekStepFromKey(held, 1, true, 3067)).toBe(80);
+  expect(seekStepFromKey(held, -1, true, 3068)).toBe(10);
   expect(seekStepFromKey(held, -1, false, 5000)).toBe(10);
 });
 

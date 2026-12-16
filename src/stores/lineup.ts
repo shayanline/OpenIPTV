@@ -16,6 +16,7 @@ import {
   categoryOverrideFor,
   channelRef,
   emptyPersonalisation,
+  isSyntheticVodOrder,
   materialiseLineup,
   orderedItems,
   parseStoredLineup,
@@ -25,6 +26,7 @@ import {
   type ChannelRef,
   type LineupMaterialisation,
   type LineupOrderMode,
+  type LineupOrderValues,
   type ManagedChannel,
   type LineupPersonalisation,
   type LineupSection,
@@ -1010,6 +1012,7 @@ export function createLineupController(options?: {
 
   function hasCategory(key: string) {
     return (
+      isSyntheticVodOrder(key) ||
       catalogue.categories.some((category) => category.key === key) ||
       personalisation.personalCategories.some(
         (category) => personalCategoryKey(category.id) === key,
@@ -1098,6 +1101,7 @@ export function createLineupController(options?: {
     items: readonly T[],
     idOf: (item: T) => string,
     nameOf: (item: T) => string,
+    valuesOf?: (item: T) => LineupOrderValues,
   ): T[] {
     const override = categoryOverrideFor(personalisation.categories, categoryKey);
     return orderedItems(
@@ -1107,6 +1111,8 @@ export function createLineupController(options?: {
       override?.itemOrder ?? [],
       idOf,
       nameOf,
+      undefined,
+      valuesOf,
     );
   }
 
@@ -1169,8 +1175,21 @@ export function createLineupController(options?: {
       mutation.type === "category-order.mode" ||
       mutation.type === "item-order.mode"
     ) {
-      if (!["provider", "alphabetical", "number", "custom"].includes(mutation.mode)) {
+      if (
+        !["provider", "alphabetical", "number", "custom", "rating", "release-date"].includes(
+          mutation.mode,
+        )
+      ) {
         return invalid(state.revision, "invalid");
+      }
+      const metadataOrder = mutation.mode === "rating" || mutation.mode === "release-date";
+      if (metadataOrder) {
+        if (mutation.type !== "item-order.mode") return invalid(state.revision, "invalid");
+        const category = catalogue.categories.find((item) => item.key === mutation.categoryKey);
+        const content = category
+          ? category.kind === "movie" || category.kind === "series"
+          : isSyntheticVodOrder(mutation.categoryKey);
+        if (!content) return invalid(state.revision, "invalid");
       }
       if (mutation.type === "category-order.mode") {
         personalisation.categoryOrderModes[mutation.section] = mutation.mode;
@@ -1609,6 +1628,7 @@ export interface LineupController {
     items: readonly T[],
     idOf: (item: T) => string,
     nameOf: (item: T) => string,
+    valuesOf?: (item: T) => LineupOrderValues,
   ): T[];
   applyLineupMutation(
     expectedRevision: number,
@@ -2060,8 +2080,9 @@ export function orderedCategoryItems<T>(
   items: readonly T[],
   idOf: (item: T) => string,
   nameOf: (item: T) => string,
+  valuesOf?: (item: T) => LineupOrderValues,
 ): T[] {
-  return facadeEngine().orderedCategoryItems(categoryKey, items, idOf, nameOf);
+  return facadeEngine().orderedCategoryItems(categoryKey, items, idOf, nameOf, valuesOf);
 }
 
 export function applyLineupMutation(

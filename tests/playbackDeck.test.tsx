@@ -40,6 +40,31 @@ const advance = (ms: number) =>
     vi.advanceTimersByTime(ms);
   });
 
+const point = (element: HTMLElement, type: string, clientX: number) =>
+  act(() => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    Object.defineProperty(event, "pointerType", { value: "touch" });
+    element.dispatchEvent(event);
+  });
+
+function seekTrack() {
+  const track = document.querySelector<HTMLElement>(".seekbar-track");
+  assert.ok(track);
+  vi.spyOn(track, "getBoundingClientRect").mockReturnValue({
+    left: 100,
+    width: 800,
+    top: 0,
+    height: 32,
+    right: 900,
+    bottom: 32,
+    x: 100,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  return track;
+}
+
 const finiteSnapshot = (overrides: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   phase: "playing",
   paused: overrides.phase === "paused",
@@ -75,6 +100,7 @@ const renderDeckProps = (
   previousEnabled: true,
   nextEnabled: true,
   onSeek: vi.fn(),
+  onSeekPreview: vi.fn(),
   onAction: vi.fn(),
   onClose: vi.fn(),
   onInteraction: vi.fn(),
@@ -291,6 +317,8 @@ test("an active finite seek retains its timeline and accepts a replacement while
   const slider = view.getByRole("slider");
   expect(document.activeElement).toBe(slider);
   press(KEY.RIGHT);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenCalledOnce();
   vi.mocked(props.onSeek).mockClear();
   view.rerender(
@@ -304,6 +332,8 @@ test("an active finite seek retains its timeline and accepts a replacement while
   expect(selectedControl()).toBe("seek");
   expect(document.activeElement).toBe(slider);
   press(KEY.RIGHT);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenLastCalledWith(80, true);
   view.rerender(<Harness {...props} snapshot={finiteSnapshot({ phase: "paused" })} />);
   expect(view.getByRole("slider")).toBe(slider);
@@ -311,6 +341,8 @@ test("an active finite seek retains its timeline and accepts a replacement while
   expect(document.activeElement).toBe(slider);
   expect(selectedControl()).toBe("seek");
   press(KEY.RIGHT);
+  expect(props.onSeek).toHaveBeenCalledOnce();
+  press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenCalledTimes(2);
 });
 
@@ -321,6 +353,8 @@ test("buffering Live TV accepts seeks only while its window remains available", 
   });
   const view = render(<Harness {...props} initialFocus="seek" />);
   press(KEY.RIGHT);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenLastCalledWith(70, true);
   vi.mocked(props.onSeek).mockClear();
   view.rerender(<Harness {...props} initialFocus="seek"
@@ -1164,21 +1198,222 @@ test("Live timing keeps the oldest wall clock label", () => {
   expect(document.querySelector(".seekbar-end")?.textContent).toBe("−0:10");
 });
 
-test("Left and Right adjust the target and commit once input settles", () => {
+test("Left and Right preview until OK confirms the latest target exactly once", () => {
   const props = renderDeckProps();
   render(<Harness {...props} initialFocus="seek" />);
+  expect(props.onSeekPreview).not.toHaveBeenCalled();
   press(KEY.RIGHT);
   press(KEY.RIGHT);
+  expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
   assert.equal(document.querySelector(".seekbar-target")?.textContent, "1:20");
-  expect(props.onSeek).toHaveBeenNthCalledWith(1, 70, true);
-  expect(props.onSeek).toHaveBeenNthCalledWith(2, 80, true);
+  expect(parseFloat(
+    document.querySelector<HTMLElement>(".seekbar-preview-fill")?.style.width ?? "",
+  )).toBeCloseTo(80 / 300 * 100);
   advance(400);
-  expect(props.onSeek).toHaveBeenCalledTimes(2);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(80, true);
+  expect(props.onSeekPreview).toHaveBeenLastCalledWith("commit", props.snapshot.target);
+  press(KEY.ENTER);
+  expect(props.onSeek).toHaveBeenCalledOnce();
 
   // The target clamps at the media edges rather than running past them.
   for (let index = 0; index < 40; index += 1) press(KEY.RIGHT);
   advance(400);
+  expect(props.onSeek).toHaveBeenCalledOnce();
+  press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenLastCalledWith(300, true);
+  expect(props.onSeek).toHaveBeenCalledTimes(2);
+});
+
+test.each([false, true])(
+  "OK on the focused seekbar toggles playback without starting a preview when paused is %s",
+  (paused) => {
+    const props = renderDeckProps({
+      snapshot: finiteSnapshot({ paused, phase: paused ? "paused" : "playing" }),
+    });
+    render(<Harness {...props} initialFocus="seek" />);
+    press(KEY.ENTER);
+    expect(props.onAction).toHaveBeenCalledExactlyOnceWith("play-pause");
+    expect(props.onSeek).not.toHaveBeenCalled();
+    expect(props.onSeekPreview).not.toHaveBeenCalled();
+  },
+);
+
+test("returning a draft to its initial position stays paused until it is dismissed", () => {
+  const props = renderDeckProps();
+  render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  press(KEY.LEFT);
+  expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("60");
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(true);
+  expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
+  press(KEY.BACK);
+  expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+test("a boundary preview does not pause until the pointer actually moves", () => {
+  const props = renderDeckProps({ snapshot: finiteSnapshot({ position: 0 }), seekPreview: 0 });
+  render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.LEFT);
+  expect(props.onSeekPreview).not.toHaveBeenCalled();
+  press(KEY.RIGHT);
+  expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
+});
+
+test("OK does not toggle playback while a confirmed seek is still in progress", () => {
+  const props = renderDeckProps({ seeking: true });
+  render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.ENTER);
+  expect(props.onAction).not.toHaveBeenCalled();
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+test("a replacement playback target cancels the previous preview without pausing the new item", () => {
+  const props = renderDeckProps();
+  const view = render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  const next = {
+    ...props.snapshot.target!,
+    id: "another-movie",
+    url: "http://example.invalid/another.mp4",
+  };
+  view.rerender(
+    <Harness {...props} snapshot={finiteSnapshot({ target: next, position: 0 })} />,
+  );
+  expect(props.onSeekPreview).toHaveBeenNthCalledWith(2, "cancel", props.snapshot.target);
+  expect(props.onSeekPreview).toHaveBeenCalledTimes(2);
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("0");
+});
+
+test.each(["movie", "episode", "live"] as const)(
+  "Return cancels a %s seek into normal seekbar focus before closing the deck",
+  (kind) => {
+    const snapshot = finiteSnapshot();
+    const props = renderDeckProps({
+      snapshot: {
+        ...snapshot,
+        target: {
+          ...snapshot.target!,
+          kind,
+          mode: kind === "live" ? "live" : "finite",
+        },
+      },
+      metadata: { kind, title: "Playback" },
+    });
+    render(<Harness {...props} initialFocus="seek" />);
+    press(KEY.RIGHT);
+    press(KEY.BACK);
+    expect(deckVisible()).toBe(true);
+    expect(selectedControl()).toBe("seek");
+    expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("60");
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+    expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(props.onSeek).not.toHaveBeenCalled();
+    press(KEY.BACK);
+    expect(deckVisible()).toBe(false);
+    expect(props.onClose).toHaveBeenCalledOnce();
+  },
+);
+
+test("Return dismisses a confirmed seek without undoing it or trapping the controls", () => {
+  const props = renderDeckProps();
+  const view = render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  press(KEY.ENTER);
+  view.rerender(<Harness {...props} seeking />);
+  press(KEY.BACK);
+  expect(deckVisible()).toBe(true);
+  expect(selectedControl()).toBe("seek");
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
+  press(KEY.BACK);
+  expect(deckVisible()).toBe(false);
+  expect(props.onSeek).toHaveBeenCalledOnce();
+});
+
+test.each([KEY.DOWN, KEY.UP])(
+  "leaving the seek bar with key %s discards its preview without a delayed request",
+  (code) => {
+    const props = renderDeckProps();
+    render(<Harness {...props} initialFocus="seek" />);
+    press(KEY.RIGHT);
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(true);
+    expect(document.querySelector<HTMLElement>(".seekbar-current")?.style.left).toBe("20%");
+
+    press(code);
+    expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
+    advance(1000);
+    expect(props.onSeek).not.toHaveBeenCalled();
+    if (code === KEY.DOWN) {
+      expect(selectedControl()).toBe("play-pause");
+      expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+      expect(document.querySelector(".seekbar.previewing")).toBeNull();
+      press(KEY.UP);
+      expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:00");
+    } else {
+      expect(deckVisible()).toBe(false);
+    }
+  },
+);
+
+test("an inherited preview is consumed once while the current position marker follows playback", () => {
+  const props = renderDeckProps({ seekPreview: 70 });
+  const view = render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  view.rerender(<Harness {...props} snapshot={finiteSnapshot({ position: 65 })} />);
+
+  expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:20");
+  expect(
+    Number.parseFloat(document.querySelector<HTMLElement>(".seekbar-current")!.style.left),
+  ).toBeCloseTo(65 / 300 * 100, 4);
+  press(KEY.DOWN);
+  press(KEY.UP);
+  expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:05");
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+test.each(["blur", "timeout"])("%s discards a remote preview without seeking", (reason) => {
+  const props = renderDeckProps();
+  render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  if (reason === "blur") fireEvent(window, new Event("blur"));
+  advance(reason === "timeout" ? 8000 : 1000);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  if (reason === "timeout") expect(deckVisible()).toBe(false);
+  else expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:00");
+});
+
+test("physical scan keys preview reversals until OK confirms the selected position", () => {
+  const props = renderDeckProps();
+  render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.FORWARD);
+  press(KEY.FORWARD);
+  press(KEY.REWIND);
+  advance(1000);
+  expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:10");
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
+});
+
+test("a confirmed seek stops dimming controls and restores the actual position after rejection", () => {
+  const props = renderDeckProps({ seeking: false });
+  const view = render(<Harness {...props} initialFocus="seek" />);
+  press(KEY.RIGHT);
+  press(KEY.ENTER);
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  view.rerender(
+    <Harness {...props} seeking snapshot={finiteSnapshot({ phase: "rebuffering", position: null })} />,
+  );
+  expect(document.querySelector<HTMLElement>(".seekbar-current")?.style.left).toBe("20%");
+
+  view.rerender(<Harness {...props} snapshot={finiteSnapshot({ position: 60 })} />);
+  expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:00");
+  expect(document.querySelector(".seekbar.previewing")).toBeNull();
 });
 
 test("held seek accelerates with elapsed time rather than a burst of repeat events", () => {
@@ -1200,38 +1435,44 @@ test("held seek accelerates with elapsed time rather than a burst of repeat even
     window.dispatchEvent(release);
   });
 
-  expect(document.querySelector(".seekbar-target")?.textContent).toBe("3:10");
-  expect(props.onSeek).toHaveBeenLastCalledWith(190, true);
+  expect(document.querySelector(".seekbar-target")?.textContent).toBe("3:04");
+  expect(props.onSeek).not.toHaveBeenCalled();
+  press(KEY.ENTER);
+  expect(props.onSeek).toHaveBeenLastCalledWith(184, true);
 });
 
-test("pointer seeking clamps through the range and commits like the remote", () => {
+test("touch scrubbing previews through the range and commits on release without OK", () => {
   const props = renderDeckProps();
   render(<Harness {...props} />);
-  const track = document.querySelector<HTMLElement>(".seekbar-track");
-  assert.ok(track);
-  vi.spyOn(track, "getBoundingClientRect").mockReturnValue({
-    left: 100,
-    width: 800,
-    top: 0,
-    height: 32,
-    right: 900,
-    bottom: 32,
-    x: 100,
-    y: 0,
-    toJSON: () => ({}),
-  });
-  act(() => {
-    track.dispatchEvent(
-      new (window.PointerEvent ?? MouseEvent)("pointerdown", {
-        bubbles: true,
-        clientX: 900,
-      }),
-    );
-  });
-  advance(400);
-  expect(props.onSeek).toHaveBeenCalledWith(300);
+  const track = seekTrack();
+  point(track, "pointerdown", 900);
+  advance(1000);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  point(track, "pointermove", 500);
+  advance(500);
+  expect(props.onSeek).not.toHaveBeenCalled();
+  expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
+  point(track, "pointerup", 950);
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(300);
+  expect(props.onSeekPreview).toHaveBeenLastCalledWith("commit", props.snapshot.target);
   expect(selectedControl()).toBe("seek");
 });
+
+test.each(["pointercancel", "lostpointercapture"])(
+  "%s discards a touch preview and leaves playback at the actual position",
+  (type) => {
+    const props = renderDeckProps();
+    render(<Harness {...props} />);
+    const track = seekTrack();
+    point(track, "pointerdown", 500);
+    expect(track.getAttribute("aria-valuenow")).toBe("150");
+    point(track, type, 500);
+    expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
+    advance(1000);
+    expect(track.getAttribute("aria-valuenow")).toBe("60");
+    expect(props.onSeek).not.toHaveBeenCalled();
+  },
+);
 
 test("delayed Live offers Go live one press past the safe edge and restores on Left", () => {
   const snapshot = finiteSnapshot({
@@ -1508,6 +1749,7 @@ test("finite hints retain seeking and context specific dismissal actions", () =>
   expect(selectedControl()).toBe("seek");
   expect(deckHints()).toEqual([
     { keys: ["\u2190", "\u2192"], text: "\u2190\u2192Seek" },
+    { keys: ["OK"], text: `OK${translate("en", "common.playPause")}` },
     { keys: ["\u2191", "Return"], text: "\u2191ReturnClose" },
   ]);
   view.unmount();
@@ -1579,6 +1821,7 @@ test("delayed Live hints cover the seek window and the Go live focus", () => {
   );
   expect(deckHints()).toEqual([
     { keys: ["\u2190", "\u2192"], text: "\u2190\u2192Seek" },
+    { keys: ["OK"], text: `OK${translate("en", "common.playPause")}` },
     { keys: ["\u2191", "Return"], text: "\u2191ReturnClose" },
   ]);
 
@@ -1628,6 +1871,7 @@ test("hint arrows follow the reading direction", () => {
     expect(selectedControl()).toBe("seek");
     expect(deckHints()).toEqual([
       { keys: ["\u2192", "\u2190"], text: `\u2192\u2190${translate("fa", "deck.seek")}` },
+      { keys: ["OK"], text: `OK${translate("fa", "common.playPause")}` },
       { keys: ["\u2191", "Return"], text: `\u2191Return${translate("fa", "common.close")}` },
     ]);
   } finally {

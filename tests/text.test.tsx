@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { act, cleanup, render } from "@testing-library/react";
 import { type ReactElement, useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { DEFAULT_MARQUEE_DWELL_MS, DEFAULT_MARQUEE_SPEED, Text } from "../src/components/Text";
+import {
+  createMarqueeGroup,
+  DEFAULT_MARQUEE_DWELL_MS,
+  DEFAULT_MARQUEE_SPEED,
+  Text,
+} from "../src/components/Text";
 
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -227,6 +232,121 @@ test("each completed leg swaps to its counterpart and back", async () => {
   expect(phase(run)).toBe("teleprompter-x");
   legEnd(run, "teleprompter-x");
   expect(phase(run)).toBe("teleprompter-x-back");
+});
+
+test.each([
+  { titleWidth: 460, categoryWidth: 820, shorter: "poster-title", longer: "poster-meta" },
+  { titleWidth: 820, categoryWidth: 460, shorter: "poster-meta", longer: "poster-title" },
+])(
+  "paired labels with widths $titleWidth and $categoryWidth wait at both endpoints",
+  async ({ titleWidth, categoryWidth, shorter, longer }) => {
+    mockWidths(100, 460);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.closest(".poster-meta") ? categoryWidth : titleWidth;
+    });
+    stubLegName({ active: true });
+    const group = createMarqueeGroup();
+    const { container } = await renderMeasured(
+      <div className="poster-card">
+        <Text value="A long title" className="poster-title" marquee marqueeGroup={group} />
+        <Text value="A long category" className="poster-meta" marquee marqueeGroup={group} />
+      </div>,
+    );
+    const shortRun = container.querySelector<HTMLElement>(`.${shorter} .teleprompter-run`)!;
+    const longRun = container.querySelector<HTMLElement>(`.${longer} .teleprompter-run`)!;
+    expect(shortRun.parentElement?.style.getPropertyValue("--teleprompter-duration")).toBe(
+      "10s",
+    );
+    expect(longRun.parentElement?.style.getPropertyValue("--teleprompter-duration")).toBe(
+      "20s",
+    );
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      legEnd(shortRun, "teleprompter-x");
+      legEnd(shortRun, "teleprompter-x");
+      expect(phase(shortRun)).toBe("teleprompter-x");
+      expect(phase(longRun)).toBe("teleprompter-x");
+
+      legEnd(longRun, "teleprompter-x");
+      expect(phase(shortRun)).toBe("teleprompter-x-back");
+      expect(phase(longRun)).toBe("teleprompter-x-back");
+
+      legEnd(shortRun, "teleprompter-x-back");
+      expect(phase(shortRun)).toBe("teleprompter-x-back");
+      expect(phase(longRun)).toBe("teleprompter-x-back");
+
+      legEnd(longRun, "teleprompter-x-back");
+      expect(phase(shortRun)).toBe("teleprompter-x");
+      expect(phase(longRun)).toBe("teleprompter-x");
+      expect(shortRun.style.animationDelay).toBe("");
+      expect(longRun.style.animationDelay).toBe("");
+    }
+  },
+);
+
+test.each(["poster-title", "poster-meta"])(
+  "a paired marquee never waits for a fitting %s label",
+  async (fitting) => {
+    mockWidths(100, 460);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.closest(`.${fitting}`) ? 100 : 460;
+    });
+    stubLegName({ active: true });
+    const group = createMarqueeGroup();
+    const { container } = await renderMeasured(
+      <div className="poster-card">
+        <Text value="A title" className="poster-title" marquee marqueeGroup={group} />
+        <Text value="A category" className="poster-meta" marquee marqueeGroup={group} />
+      </div>,
+    );
+    const stationary = container.querySelector<HTMLElement>(`.${fitting}`)!;
+    const moving = container.querySelector<HTMLElement>(
+      `.teleprompter.overflowing .teleprompter-run`,
+    )!;
+    expect(stationary.classList.contains("overflowing")).toBe(false);
+    legEnd(moving, "teleprompter-x");
+    expect(phase(moving)).toBe("teleprompter-x-back");
+    legEnd(moving, "teleprompter-x-back");
+    expect(phase(moving)).toBe("teleprompter-x");
+  },
+);
+
+test("removing a paired label releases the waiting label and remounting starts a fresh pair", async () => {
+  mockWidths(100, 460);
+  stubLegName({ active: true });
+  const group = createMarqueeGroup();
+  const draw = (category: boolean) => (
+    <div className="poster-card">
+      <Text value="A title" className="poster-title" marquee marqueeGroup={group} />
+      {category && (
+        <Text value="A category" className="poster-meta" marquee marqueeGroup={group} />
+      )}
+    </div>
+  );
+  const view = await renderMeasured(draw(true));
+  const title = view.container.querySelector<HTMLElement>(".poster-title .teleprompter-run")!;
+  legEnd(title, "teleprompter-x");
+  expect(phase(title)).toBe("teleprompter-x");
+
+  view.rerender(draw(false));
+  expect(phase(title)).toBe("teleprompter-x-back");
+  legEnd(title, "teleprompter-x-back");
+  expect(phase(title)).toBe("teleprompter-x");
+
+  view.rerender(draw(true));
+  await flushFrame();
+  await flushFrame();
+  const category = view.container.querySelector<HTMLElement>(".poster-meta .teleprompter-run")!;
+  legEnd(category, "teleprompter-x");
+  expect(phase(category)).toBe("teleprompter-x");
+  expect(phase(title)).toBe("teleprompter-x");
+  legEnd(title, "teleprompter-x");
+  expect(phase(category)).toBe("teleprompter-x-back");
+  expect(phase(title)).toBe("teleprompter-x-back");
 });
 
 test("an unrelated rerender keeps a running reverse phase", async () => {

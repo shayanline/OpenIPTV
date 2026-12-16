@@ -17,6 +17,7 @@ interface Props {
   category: string;
   index: number;
   focused: boolean;
+  holdActivity?: { current: boolean };
   /**
    * The search, when the column is showing results rather than a category.
    *
@@ -176,6 +177,7 @@ export const ChannelList = memo(function ChannelList({
   category,
   index,
   focused,
+  holdActivity,
   playingId,
   live,
   favourites,
@@ -223,9 +225,17 @@ export const ChannelList = memo(function ChannelList({
   const [settledState, setSettledState] = useState({ channels, index });
   const settled = settledState.channels === channels && settledState.index === index;
   useEffect(() => {
-    const t = window.setTimeout(() => setSettledState({ channels, index }), 120);
-    return () => window.clearTimeout(t);
-  }, [channels, index]);
+    let timer: number;
+    const settle = () => {
+      if (holdActivity?.current) {
+        timer = window.setTimeout(settle, 120);
+        return;
+      }
+      setSettledState({ channels, index });
+    };
+    timer = window.setTimeout(settle, 120);
+    return () => window.clearTimeout(timer);
+  }, [channels, index, holdActivity]);
 
   /**
    * Shrink the logos just beyond the view before they are needed.

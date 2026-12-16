@@ -141,6 +141,35 @@ const episode: PlaybackTarget = {
   url: "http://example.invalid/episode.mp4",
 };
 
+const progressEpisode = (
+  seriesId: string,
+  episodeId: string,
+  playlistId = episode.playlistId,
+  resumeAt = 0,
+): PlaybackTarget => {
+  const itemKey = `xtream:${playlistId}:episode:1:${episodeId}`;
+  return {
+    ...episode,
+    id: itemKey,
+    playlistId,
+    url: `http://example.invalid/episode-${episodeId}.mp4`,
+    resumeAt,
+    progress: {
+      itemKey,
+      playlistId,
+      kind: "episode",
+      providerId: episodeId,
+      episodeIdentity: episodeId,
+      categoryKey: "series:20",
+      name: episode.name,
+      logo: "",
+      parentKey: `xtream:${playlistId}:series:${seriesId}`,
+      parentProviderId: seriesId,
+      season: 1,
+    },
+  };
+};
+
 const cachedPreparation = {
   url: live.url,
   upstream: live.url,
@@ -213,6 +242,8 @@ test("reconnection resumes a movie from the last known clock after its engine lo
     window.dispatchEvent(new Event("online"));
     window.dispatchEvent(new Event("online"));
   });
+  expect(player.play).toHaveBeenCalledTimes(1);
+  act(() => vi.advanceTimersByTime(1000));
   expect(player.play).toHaveBeenCalledTimes(2);
   expect(player.play.mock.calls[1][0]).toMatchObject({
     url: movie.url,
@@ -245,6 +276,7 @@ test.each([live, movie])(
     expect(result.current.snapshot.paused).toBe(true);
 
     act(() => result.current.setPlaying(true));
+    act(() => vi.advanceTimersByTime(1000));
     expect(player.play).toHaveBeenCalledTimes(2);
     expect(result.current.snapshot.paused).toBe(false);
   },
@@ -269,6 +301,7 @@ test.each([false, true])(
     const player = playerMock.instances[0];
     await act(async () => {
       player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+      await vi.advanceTimersByTimeAsync(1000);
     });
     expect(player.play).toHaveBeenCalledTimes(2);
     expect(player.play.mock.calls[1][0].url).toBe(channel.fallbackUrl);
@@ -279,6 +312,7 @@ test.each([false, true])(
 
     await act(async () => {
       player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+      await vi.advanceTimersByTimeAsync(1000);
     });
     const addresses = player.play.mock.calls.map(([request]) => request.url);
     expect(addresses.filter((url) => url === channel.fallbackUrl)).toHaveLength(1);
@@ -298,6 +332,7 @@ test("a finite upstream fallback preserves resume position before the first pict
   const player = playerMock.instances[0];
   await act(async () => {
     player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+    await vi.advanceTimersByTimeAsync(1000);
   });
   expect(player.play.mock.calls[1][0]).toMatchObject({
     url: target.fallbackUrl,
@@ -320,11 +355,12 @@ test("finite fallback and delayed retries retain the last picture position", asy
   act(() => player.emit({ type: "playing" }));
   await act(async () => {
     player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+    await vi.advanceTimersByTimeAsync(1000);
   });
   player.clock.position = 0;
   await act(async () => {
     player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
     player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
   });
   await act(async () => vi.advanceTimersByTimeAsync(4000));
@@ -1248,7 +1284,7 @@ test.each([live, movie, episode])(
     act(() => engine.emit({ type: "playing" }));
     await act(async () => {
       engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
     });
     act(() => result.current.setPlaying(false));
     expect(result.current.snapshot.paused).toBe(true);
@@ -1381,22 +1417,96 @@ test("the browser player follows the visible video element after a screen remoun
   expect(engine.attach).toHaveBeenLastCalledWith(replacement);
 });
 
-test("stopping reports the final engine clock before teardown", () => {
-  const { result, options } = mount();
-  act(() => result.current.start(movie));
-  playerMock.instances[0].clock = {
-    ...playerMock.instances[0].clock,
-    position: 47,
-    duration: 120,
-  };
+test.each([movie, episode])(
+  "stopping $kind reports its own final clock before teardown",
+  (target) => {
+    const { result, options } = mount();
+    act(() => result.current.start(target));
+    playerMock.instances[0].clock = {
+      ...playerMock.instances[0].clock,
+      position: 47,
+      duration: 120,
+    };
+    act(() => playerMock.instances[0].emit({ type: "playing" }));
 
-  act(() => result.current.stop());
+    act(() => result.current.stop());
 
-  expect(options.onStopped).toHaveBeenCalledWith(
-    expect.objectContaining({ id: movie.id }),
-    expect.objectContaining({ position: 47, duration: 120 }),
-  );
-});
+    expect(options.onStopped).toHaveBeenCalledWith(
+      expect.objectContaining({ id: target.id }),
+      expect.objectContaining({ position: 47, duration: 120 }),
+    );
+  },
+);
+
+test.each([
+  {
+    pair: "two movies",
+    first: movie,
+    next: {
+      ...movie,
+      id: "another-movie",
+      url: "http://example.invalid/another.mp4",
+      resumeAt: 0,
+    },
+  },
+  {
+    pair: "sibling episodes",
+    first: progressEpisode("200", "201"),
+    next: progressEpisode("200", "202"),
+  },
+  {
+    pair: "episodes from different Series",
+    first: progressEpisode("200", "201"),
+    next: progressEpisode("300", "301", episode.playlistId, 73),
+  },
+  {
+    pair: "a movie and an episode",
+    first: movie,
+    next: progressEpisode("200", "201"),
+  },
+  {
+    pair: "an episode and a movie",
+    first: progressEpisode("200", "201"),
+    next: { ...movie, resumeAt: 45 },
+  },
+  {
+    pair: "the same episode in different playlists",
+    first: progressEpisode("200", "201"),
+    next: progressEpisode("200", "201", "playlist-2"),
+  },
+])(
+  "a failed resume cannot lend its clock between $pair or to stop callbacks",
+  async ({ first, next }) => {
+    const { result, options, unmount } = mount();
+    const engine = playerMock.instances[0];
+    const failed = { ...first, resumeAt: 2018 };
+    act(() => result.current.start(failed));
+    engine.clock = { ...engine.clock, position: 2018, duration: 6960 };
+    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    act(() => result.current.stop());
+    expect(options.onStopped).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: first.id, playlistId: first.playlistId }),
+      expect.objectContaining({ position: null }),
+    );
+
+    act(() => result.current.start(next));
+    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(result.current.snapshot.target?.id).toBe(next.id);
+    expect(result.current.snapshot.position).toBe(next.resumeAt ?? 0);
+    expect(result.current.snapshot.duration).toBeNull();
+    expect(result.current.snapshot.seekRange).toBeNull();
+    act(() => expect(result.current.retry()).toBe(true));
+    expect(engine.play).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startSeconds: next.resumeAt ?? 0 }),
+    );
+    unmount();
+    expect(options.onStopped).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: next.id, playlistId: next.playlistId }),
+      expect.objectContaining({ position: null }),
+    );
+  },
+);
 
 test("finite targets bypass compatibility preparation and start at their resume position", () => {
   const { result } = mount(true);
@@ -1541,6 +1651,7 @@ test("recovery applies diagnosed buffer measurements to the reopen and its deadl
   );
   await act(async () => {
     engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
+    await vi.advanceTimersByTimeAsync(1000);
   });
   expect(engine.play).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -1707,6 +1818,7 @@ test("HTTP pages retry failed HTTPS media once over HTTP, and only once per sess
   act(() =>
     playerMock.instances[0].emit({ type: "error", code: "manifestLoadError", warmKind: null }),
   );
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
 
   expect(playerMock.instances[0].play).toHaveBeenLastCalledWith(
     expect.objectContaining({ url: "http://example.invalid/movie.mp4" }),
@@ -1726,9 +1838,11 @@ test("HTTP finite media retries once through the local relay at the current cloc
   const { result } = mount();
   act(() => result.current.start(movie));
   playerMock.instances[0].clock = { ...playerMock.instances[0].clock, position: 42 };
+  act(() => playerMock.instances[0].emit({ type: "playing" }));
   act(() =>
     playerMock.instances[0].emit({ type: "error", code: "manifestLoadError", warmKind: null }),
   );
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
 
   const relayed = new URL("/__openiptv_http_relay__", window.location.origin);
   relayed.searchParams.set("url", movie.url);
@@ -1775,6 +1889,23 @@ test("an undecodable format is terminal and is never retried", async () => {
   expect(result.current.snapshot.fault).toBe("PLAYER_ERROR_NOT_SUPPORTED_FILE");
   act(() => vi.advanceTimersByTime(120_000));
   expect(playerMock.instances[0].play).toHaveBeenCalledTimes(1);
+});
+
+test("a terminal finite error can be retried with OK while continuous recovery is off", async () => {
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  const engine = playerMock.instances[0];
+  act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+  await act(async () => vi.advanceTimersByTimeAsync(120000));
+  expect(result.current.snapshot.phase).toBe("failed");
+  expect(engine.play).toHaveBeenCalledOnce();
+
+  act(() => expect(result.current.retry()).toBe(true));
+  expect(engine.play).toHaveBeenCalledTimes(2);
+  act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+  expect(result.current.recovery.stage).toBe("terminal");
+  await act(async () => vi.advanceTimersByTimeAsync(30000));
+  expect(engine.play).toHaveBeenCalledTimes(2);
 });
 
 test("finite pause resumes in place and seek pauses once before one final commit", async () => {
@@ -2075,6 +2206,7 @@ test("finite timing is exposed and completion does not retry", async () => {
     position: 40,
     duration: 120,
   };
+  act(() => playerMock.instances[0].emit({ type: "playing" }));
   act(() => vi.advanceTimersByTime(1000));
   expect(result.current.snapshot.position).toBe(40);
   expect(result.current.snapshot.duration).toBe(120);
@@ -2257,20 +2389,22 @@ test("without the setting the same failures end at the bounded result", async ()
   expect(result.current.snapshot.phase).toBe("failed");
 });
 
-test("finite targets keep the bounded retry policy even with continuous reconnect", async () => {
+test("finite terminal errors stay in automatic recovery with continuous reconnect on", async () => {
   const { result } = mount(false, true);
   act(() => result.current.start(movie));
   const engine = playerMock.instances[0];
 
   for (let round = 0; round < 5; round++) {
-    act(() => engine.emit({ type: "error", code: "socket dropped", warmKind: null }));
-    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    expect(result.current.snapshot.fault).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
   }
 
-  expect(result.current.recovery.stage).toBe("terminal");
+  expect(result.current.recovery.stage).not.toBe("terminal");
+  expect(engine.play).toHaveBeenCalledTimes(6);
 });
 
-test("turning continuous reconnect off during an extended wait ends it", async () => {
+test("turning continuous reconnect off after the bounded budget ends its pending retry", async () => {
   const options = {
     compatibility: false,
     continuousReconnect: true,
@@ -2293,10 +2427,10 @@ test("turning continuous reconnect off during an extended wait ends it", async (
   act(() => result.current.start(live));
   const engine = playerMock.instances[0];
 
-  // Push past the bounded schedule into a continuous wait.
+  // Exhaust the bounded retry budget while continuous recovery remains enabled.
   for (let round = 0; round < 4; round++) {
     act(() => engine.emit({ type: "error", code: "socket dropped", warmKind: null }));
-    await act(async () => vi.advanceTimersByTimeAsync(70_000));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
   }
   act(() => engine.emit({ type: "error", code: "socket dropped", warmKind: null }));
   await act(async () => vi.advanceTimersByTimeAsync(0));
@@ -2307,7 +2441,7 @@ test("turning continuous reconnect off during an extended wait ends it", async (
   expect(result.current.snapshot.phase).toBe("failed");
 });
 
-const mountSeekable = () => {
+const mountSeekable = (target: PlaybackTarget = movie) => {
   const mounted = mount();
   const engine = playerMock.instances[0];
   engine.clock = {
@@ -2318,7 +2452,7 @@ const mountSeekable = () => {
     seekableEnd: 1200,
     engineLiveEdge: 1200,
   };
-  act(() => mounted.result.current.start(movie));
+  act(() => mounted.result.current.start(target));
   act(() => engine.emit({ type: "playing" }));
   act(() => vi.advanceTimersByTime(1000));
   engine.seekTo.mockClear();
@@ -2326,6 +2460,119 @@ const mountSeekable = () => {
   engine.resumePlayback.mockClear();
   return { ...mounted, engine };
 };
+
+test.each(
+  [movie, episode, live].flatMap((target) =>
+    [false, true].map((paused) => ({ target, kind: target.kind, paused })),
+  ),
+)(
+  "cancelling a $kind seek preview restores paused $paused without seeking",
+  ({ target, paused }) => {
+    const { result, engine } = mountSeekable(target);
+    if (paused) act(() => result.current.setPlaying(false));
+    const owner = result.current.snapshot.target;
+    engine.pause.mockClear();
+    engine.resumePlayback.mockClear();
+    engine.play.mockClear();
+    act(() => result.current.previewSeek("start", owner));
+    act(() => result.current.previewSeek("start", owner));
+    expect(result.current.snapshot.paused).toBe(true);
+    expect(engine.pause).toHaveBeenCalledTimes(paused ? 0 : 1);
+    expect(engine.seekTo).not.toHaveBeenCalled();
+    act(() => result.current.previewSeek("cancel", owner));
+    expect(result.current.snapshot.paused).toBe(paused);
+    expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(engine.seekTo).not.toHaveBeenCalled();
+  },
+);
+
+test.each([movie, episode, live])(
+  "a confirmed $kind preview stays paused until its seek commits, then resumes at the target",
+  async (target) => {
+    const { result, engine } = mountSeekable(target);
+    const owner = result.current.snapshot.target;
+    act(() => result.current.previewSeek("start", owner));
+    act(() => result.current.previewSeek("commit", owner));
+    expect(result.current.snapshot.paused).toBe(true);
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    act(() => {
+      result.current.seekTo(125);
+      result.current.flushSeek();
+    });
+    await act(async () => Promise.resolve());
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(125);
+    expect(engine.pause).toHaveBeenCalledOnce();
+    expect(engine.resumePlayback).toHaveBeenCalledOnce();
+    expect(result.current.snapshot.paused).toBe(false);
+  },
+);
+
+test("transport intent cannot resume an active preview and its latest Pause survives cancellation", () => {
+  const { result, engine } = mountSeekable();
+  const owner = result.current.snapshot.target;
+  act(() => result.current.previewSeek("start", owner));
+  act(() => result.current.setPlaying(true));
+  expect(result.current.snapshot.paused).toBe(true);
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  act(() => result.current.setPlaying(false));
+  act(() => result.current.previewSeek("cancel", owner));
+  expect(result.current.snapshot.paused).toBe(true);
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  expect(engine.seekTo).not.toHaveBeenCalled();
+});
+
+test("a preview rejected without a usable timeline restores playback intent", () => {
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  const owner = result.current.snapshot.target;
+  act(() => result.current.previewSeek("start", owner));
+  expect(result.current.snapshot.paused).toBe(true);
+  act(() => {
+    result.current.previewSeek("commit", owner);
+    result.current.seekTo(125);
+    result.current.flushSeek();
+  });
+  expect(result.current.snapshot.paused).toBe(false);
+  expect(playerMock.instances[0].seekTo).not.toHaveBeenCalled();
+});
+
+test("a discarded preview cannot resume the next playback target", () => {
+  const { result, engine } = mountSeekable();
+  const owner = result.current.snapshot.target;
+  act(() => result.current.previewSeek("start", owner));
+  act(() => result.current.start(episode));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  engine.resumePlayback.mockClear();
+  act(() => result.current.previewSeek("cancel", owner));
+  expect(result.current.snapshot.target?.id).toBe(episode.id);
+  expect(result.current.snapshot.paused).toBe(true);
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+});
+
+test("restarting the same item replaces a preview's previously paused intent", () => {
+  const { result, engine } = mountSeekable();
+  act(() => result.current.setPlaying(false));
+  const owner = result.current.snapshot.target;
+  act(() => result.current.previewSeek("start", owner));
+  act(() => result.current.start(movie, { restart: true }));
+  act(() => result.current.previewSeek("cancel", owner));
+  expect(result.current.snapshot.paused).toBe(false);
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 0 }));
+});
+
+test("preview cleanup after unmount cannot resume or reopen the decoder", () => {
+  const { result, engine, unmount } = mountSeekable();
+  const owner = result.current.snapshot.target;
+  act(() => result.current.previewSeek("start", owner));
+  const finishPreview = result.current.previewSeek;
+  engine.play.mockClear();
+  unmount();
+  act(() => finishPreview("cancel", owner));
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  expect(engine.play).not.toHaveBeenCalled();
+});
 
 test.each([
   { tizen: false, paused: false },

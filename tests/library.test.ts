@@ -644,7 +644,7 @@ test("fresh category and detail cache entries avoid network work", async () => {
         name: "Cached Provider Name",
         logo: "",
         extension: "mp4",
-        year: "",
+        year: "2024",
         rating: "",
       },
     ]),
@@ -655,13 +655,17 @@ test("fresh category and detail cache entries avoid network work", async () => {
       key: "xtream:pl-1:movie:100",
       streamId: "100",
       categoryKey: "movie:10",
-      name: "Cached Provider Name",
+      name: "",
       logo: "",
       extension: "mp4",
       year: "",
       rating: "",
       plot: "Cached plot",
-      metadata: emptyMetadata(),
+      metadata: {
+        ...emptyMetadata(),
+        cast: ["سامر المصري؛ أيمن رضا"],
+        director: "زهير قنوع، رامي حنا",
+      },
       cast: "",
       director: "",
       genre: "",
@@ -681,6 +685,16 @@ test("fresh category and detail cache entries avoid network work", async () => {
   expect(useLibrary.getState().movieDetails["xtream:pl-1:movie:100"].value?.plot).toBe(
     "Cached plot",
   );
+  expect(useLibrary.getState().movieDetails["xtream:pl-1:movie:100"].value).toMatchObject({
+    name: "Cached Provider Name",
+    year: "2024",
+    cast: "سامر المصري, أيمن رضا",
+    director: "زهير قنوع, رامي حنا",
+    metadata: {
+      cast: ["سامر المصري", "أيمن رضا"],
+      director: "زهير قنوع, رامي حنا",
+    },
+  });
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -888,6 +902,98 @@ test("movie details and series seasons and episodes are cached independently", a
   expect(disk.has("xtream:pl-1:v1:movie:100")).toBe(true);
   expect(disk.has("xtream:pl-1:v1:series:200")).toBe(true);
 });
+
+test.each(["movie", "series"] as const)(
+  "loaded %s details supply clean titles and years without changing provider catalogues",
+  async (kind) => {
+    const id = kind === "movie" ? "100" : "200";
+    const categoryId = kind === "movie" ? "10" : "20";
+    const categoryKey = `${kind}:${categoryId}`;
+    const itemKey = `xtream:pl-1:${kind}:${id}`;
+    const fetch = provider({
+      [kind === "movie" ? "get_vod_streams" : "get_series"]: [
+        {
+          stream_id: id,
+          series_id: id,
+          category_id: categoryId,
+          name: "PREFIX: Catalogue label",
+        },
+      ],
+      [kind === "movie" ? "get_vod_info" : "get_series_info"]: {
+        info: { name: "Clean provider title", category_id: categoryId, releasedate: "2024" },
+        movie_data: { stream_id: id, category_id: categoryId },
+      },
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { useLibrary } = await loadStore();
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategory(categoryKey);
+    const original = useLibrary.getState().categoryItems[categoryKey].items[0];
+    expect(original).toMatchObject({ name: "PREFIX: Catalogue label", year: "" });
+
+    if (kind === "movie") await useLibrary.getState().loadMovie(itemKey);
+    else await useLibrary.getState().loadSeries(itemKey);
+
+    expect(useLibrary.getState().itemsFor(kind, categoryKey).value[0]).toMatchObject({
+      name: "Clean provider title",
+      year: "2024",
+    });
+    expect(original).toMatchObject({ name: "PREFIX: Catalogue label", year: "" });
+    await useLibrary.getState().loadIndex(kind, "all");
+    const requestCount = fetch.mock.calls.length;
+
+    expect(useLibrary.getState().itemsFor(kind, `${kind}:all`).value[0]).toMatchObject({
+      name: "Clean provider title",
+      year: "2024",
+    });
+    const result = await useLibrary
+      .getState()
+      .searchCatalogue(kind, "Clean provider title", new AbortController().signal);
+    expect(result.matches.map((item) => item.key)).toEqual([itemKey]);
+    expect(fetch).toHaveBeenCalledTimes(requestCount);
+  },
+);
+
+test.each(["movie", "series"] as const)(
+  "%s details fall back to the catalogue title and year when richer metadata is blank",
+  async (kind) => {
+    const id = kind === "movie" ? "100" : "200";
+    const categoryId = kind === "movie" ? "10" : "20";
+    vi.stubGlobal(
+      "fetch",
+      provider({
+        [kind === "movie" ? "get_vod_streams" : "get_series"]: [
+          {
+            stream_id: id,
+            series_id: id,
+            category_id: categoryId,
+            name: "PREFIX: Catalogue title",
+            title: "Clean catalogue title",
+            releasedate: "2024",
+          },
+        ],
+        [kind === "movie" ? "get_vod_info" : "get_series_info"]: {
+          info: { name: " ", plot: "A description without a title or year." },
+          movie_data: { stream_id: id, category_id: categoryId },
+        },
+      }),
+    );
+    const { useLibrary } = await loadStore();
+    useLibrary.getState().selectPlaylist(playlist());
+    await useLibrary.getState().loadCategory(`${kind}:${categoryId}`);
+    const itemKey = `xtream:pl-1:${kind}:${id}`;
+
+    if (kind === "movie") await useLibrary.getState().loadMovie(itemKey);
+    else await useLibrary.getState().loadSeries(itemKey);
+
+    const state = useLibrary.getState();
+    const details = kind === "movie" ? state.movieDetails : state.seriesDetails;
+    expect(details[itemKey].value).toMatchObject({
+      name: "Clean catalogue title",
+      year: "2024",
+    });
+  },
+);
 
 test.each(["movie", "series"] as const)(
   "blank cached %s details recover without repeatedly fetching healthy details",

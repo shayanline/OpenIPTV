@@ -30,6 +30,17 @@ const respond = (body: unknown, ok = true) =>
 const onSamsung = () => {
   (window as unknown as { webapis?: unknown }).webapis = { avplay: {} };
 };
+const onAndroid = (distribution: "direct" | "play") => {
+  const bridge = {
+    postMessage: vi.fn(),
+    onmessage: undefined as ((event: { data: string }) => void) | undefined,
+  };
+  window.OpenIPTVAndroid = bridge;
+  initializeAndroid();
+  bridge.onmessage?.({ data: JSON.stringify({ type: "host", distribution }) });
+  bridge.postMessage.mockClear();
+  return bridge;
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -66,7 +77,7 @@ test("the manifest is validated before anything trusts it", () => {
   expect(parsed?.googlePlay).toBeNull();
 });
 
-test("Google Play only learns about the version marked live there", () => {
+test("legacy Play metadata stays separate from direct release versions", () => {
   const parsed = parseManifest(manifest({ googlePlay: "2.0.0" }));
   expect(parsed && channelVersion(parsed, "play")).toBe("2.0.0");
   expect(parsed && channelVersion(parsed, "samsung")).toBe(NEWER);
@@ -153,18 +164,61 @@ test("the dot stays while an update is available and goes when checks are off", 
   expect(result.current).toBe(false);
 });
 
-test("the Android host names its edition and Play uses the Play version", async () => {
-  const bridge: {
-    postMessage: (message: string) => void;
-    onmessage?: (event: { data: string }) => void;
-  } = {
-    postMessage: vi.fn(),
-  };
-  (window as unknown as { OpenIPTVAndroid: typeof bridge }).OpenIPTVAndroid = bridge;
-  initializeAndroid();
-  bridge.onmessage?.({ data: JSON.stringify({ type: "host", distribution: "play" }) });
+test("the Android Play check opens its store without fetching a release manifest", async () => {
+  const bridge = onAndroid("play");
   expect(currentUpdateChannel()).toBe("play");
-  respond(manifest({ googlePlay: null }));
-  await useUpdates.getState().check("startup");
-  expect(useUpdates.getState()).toMatchObject({ status: "current", prompt: false });
+  respond(manifest({ googlePlay: NEWER }));
+  await useUpdates.getState().check("manual");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(bridge.postMessage).toHaveBeenCalledWith(JSON.stringify({ action: "store" }));
+  expect(useUpdates.getState()).toMatchObject({
+    status: "unknown",
+    latest: null,
+    checkedAt: undefined,
+    prompt: false,
+  });
+});
+
+test("Play startup clears cached release claims without fetching or opening the store", async () => {
+  vi.useFakeTimers();
+  try {
+    const bridge = onAndroid("play");
+    respond(manifest({ googlePlay: NEWER }));
+    useUpdates.setState({
+      status: "available",
+      latest: NEWER,
+      notes: ["A cached release."],
+      checkedAt: Date.now(),
+      prompt: true,
+    });
+    const { result } = renderHook(() => useUpdateBadge());
+    expect(result.current).toBe(false);
+
+    scheduleStartupUpdateCheck(0);
+    await act(async () => vi.runAllTimersAsync());
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(bridge.postMessage).not.toHaveBeenCalled();
+    expect(useUpdates.getState()).toMatchObject({
+      status: "unknown",
+      latest: null,
+      notes: [],
+      checkedAt: undefined,
+      prompt: false,
+    });
+    expect(JSON.parse(localStorage.getItem("openiptv.updates") ?? "{}")).toEqual({});
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("direct Android installations still check the GitHub release feed", async () => {
+  const bridge = onAndroid("direct");
+  respond(manifest());
+
+  await useUpdates.getState().check("manual");
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(bridge.postMessage).not.toHaveBeenCalled();
+  expect(useUpdates.getState()).toMatchObject({ status: "available", latest: NEWER });
 });

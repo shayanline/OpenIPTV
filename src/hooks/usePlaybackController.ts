@@ -49,6 +49,7 @@ import type {
   PlaybackSnapshot,
   PlaybackTarget,
   QuickSeekState,
+  SeekPreviewPhase,
   SeekRange,
   TuneItem,
 } from "../types";
@@ -75,10 +76,12 @@ export interface PlaybackController {
   start(item: TuneItem, options?: { restart?: boolean }): void;
   stop(): void;
   retune(): void;
+  retry(): boolean;
   step(delta: 1 | -1, list: readonly TuneItem[], repeated?: boolean): void;
   commitStep(): void;
   setPlaying(play: boolean): boolean;
   togglePlaying(): boolean;
+  previewSeek(phase: SeekPreviewPhase, owner: PlaybackTarget | null): void;
   seekBy(deltaSeconds: number, waitForRelease?: boolean): void;
   seekTo(seconds: number, waitForRelease?: boolean): void;
   settleSeek(): void;
@@ -297,6 +300,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
      down engine cannot mutate the session that replaced it. */
   const eventToken = useRef(-1);
   const seenPicture = useRef(false);
+  const previewPause = useRef<{ owner: PlaybackTarget; resume: boolean } | null>(null);
+  const previewMounted = useRef(true);
+  // A closing child deck must not resume the decoder during controller teardown.
+  useLayoutEffect(() => {
+    previewMounted.current = true;
+    return () => {
+      previewMounted.current = false;
+    };
+  }, []);
   const holdingPreparation = useRef(false);
   const resumedProgress = useRef(() => {});
   const announced = useRef("");
@@ -318,6 +330,26 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     bufferedPercent: null as number | null,
     fault: null as string | null,
   });
+
+  const ownedClock = useCallback((confirmedOnly = false): PlaybackClock => {
+    const target = currentRef.current;
+    const clock = player.current.getClock();
+    if (target?.mode !== "finite") return clock;
+    const owned = clockOwner.current === keyOf(target);
+    if (owned && seenPicture.current) return clock;
+    // A failed open can leave the previous movie's clock on the shared decoder.
+    return {
+      ...EMPTY_CLOCK,
+      position: confirmedOnly
+        ? null
+        : owned
+          ? openingStartSeconds.current
+          : target.resumeAt ?? 0,
+      duration: owned ? parts.current.duration : null,
+      seekableStart: owned ? parts.current.seekRange?.startSeconds ?? null : null,
+      seekableEnd: owned ? parts.current.seekRange?.endSeconds ?? null : null,
+    };
+  }, []);
 
   const setPlayingIntent = useCallback((play: boolean) => {
     playingIntent.current = play;
@@ -452,7 +484,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const refreshClock = useCallback(() => {
     const target = currentRef.current;
     if (!player.current || !target) return;
-    const clock: PlaybackClock = player.current.getClock();
+    const clock = ownedClock();
     if (
       (readyPausePending.current || readyResumePending.current) &&
       !decoderSuspended.current &&
@@ -478,11 +510,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       return;
     }
     const finite = target.mode === "finite";
-    parts.current.position =
-      finite && !seenPicture.current && target.resumeAt !== undefined &&
-        !(clock.position !== null && clock.position > 0)
-        ? target.resumeAt
-        : clock.position ?? (finite ? parts.current.position : null);
+    parts.current.position = clock.position ?? (finite ? parts.current.position : null);
     parts.current.duration =
       finite && !(clock.duration !== null && clock.duration > 0)
         ? parts.current.duration
@@ -526,7 +554,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         target.mode === "finite" ? finiteSeekRange(parts.current.duration) : null;
     }
     publish();
-  }, [publish, applyReadyIntent]);
+  }, [publish, applyReadyIntent, ownedClock]);
 
   const open = useCallback((request: PlayerOpenRequest) => {
     readyPausePending.current = false;
@@ -579,7 +607,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   if (!coordinator.current) {
     coordinator.current = new PlaybackRecoveryCoordinator({
-      clock: () => player.current?.getClock() ?? EMPTY_CLOCK,
+      clock: () => ownedClock(),
       warmRecover: (kind) => {
         if (!playingIntent.current) {
           deferredRecovery.current = true;
@@ -601,10 +629,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           return request;
         }
         const hadPicture = seenPicture.current;
+        const position = ownedClock().position ?? parts.current.position;
         seenPicture.current = false;
         parts.current.phase = "connecting";
         const target = currentRef.current;
-        const position = player.current?.getClock().position ?? parts.current.position;
         const opened = {
           ...request,
           startSeconds:
@@ -767,6 +795,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   const tuneTo = useCallback(
     (target: PlaybackTarget) => {
+      const preview = previewPause.current;
+      previewPause.current = null;
+      if (preview && sameTarget(target, preview.owner)) setPlayingIntent(preview.resume);
       trackPlaybackReady.current = false;
       deferredRecovery.current = false;
       chosenTracks.current = playbackTrackChoices(target);
@@ -891,7 +922,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         finish(preparing);
       }
     },
-    [open, publish],
+    [open, publish, setPlayingIntent],
   );
 
   const previousCompatibility = useRef(compatibility);
@@ -926,6 +957,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         coordinator.current.stop();
         if (!active) player.current.stop();
       }
+      previewPause.current = null;
       currentRef.current = target;
       setPlayingIntent(true);
       announced.current = "";
@@ -947,10 +979,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   );
 
   const stop = useCallback(() => {
+    previewPause.current = null;
     trackPlaybackReady.current = false;
     flushPlaybackTrackChoices();
     const target = currentRef.current;
-    if (target) hooks.current.onStopped(target, player.current.getClock());
+    if (target) hooks.current.onStopped(target, ownedClock(true));
     tuneToken.current += 1;
     currentRef.current = null;
     setPlayingIntent(true);
@@ -992,7 +1025,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     parts.current.bufferedPercent = null;
     parts.current.fault = null;
     publish();
-  }, [publish, setPlayingIntent]);
+  }, [publish, setPlayingIntent, ownedClock]);
 
   const retune = useCallback(() => {
     const target = currentRef.current;
@@ -1000,6 +1033,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     announced.current = "";
     tuneTo(target);
   }, [tuneTo]);
+
+  const retry = useCallback(() => {
+    if (!currentRef.current || recoveryRef.current.stage !== "terminal") return false;
+    setPlayingIntent(true);
+    return coordinator.current.retry();
+  }, [setPlayingIntent]);
 
   const commitStep = useCallback(() => {
     if (!pendingStep.current || zapFrame.current) return;
@@ -1050,6 +1089,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     (play: boolean): boolean => {
       const target = currentRef.current;
       if (!target || !player.current) return false;
+      const preview = previewPause.current;
+      if (preview && sameTarget(target, preview.owner)) {
+        preview.resume = play;
+        return true;
+      }
       if (play && deferredRecovery.current) {
         const position = parts.current.position;
         const next = target.mode === "finite" && position !== null
@@ -1134,6 +1178,36 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       return true;
     },
     [publish, tuneTo, reapplyTrackChoices, refreshCapabilities, setPlayingIntent, resumeDecoder],
+  );
+
+  const previewSeek = useCallback(
+    (phase: SeekPreviewPhase, owner: PlaybackTarget | null) => {
+      const target = currentRef.current;
+      if (!previewMounted.current || !owner || !sameTarget(target, owner)) return;
+      const preview = previewPause.current;
+      if (phase === "start") {
+        if (preview) return;
+        const resume = playingIntent.current;
+        setPlaying(false);
+        previewPause.current = { owner, resume };
+        return;
+      }
+      if (!preview || !sameTarget(preview.owner, owner)) return;
+      // The seek queue releases the pause only after accepting the new target.
+      if (phase === "commit") return;
+      previewPause.current = null;
+      if (
+        parts.current.phase === "failed" ||
+        parts.current.phase === "ended" ||
+        parts.current.phase === "idle"
+      ) {
+        setPlayingIntent(preview.resume);
+        publish();
+      } else {
+        setPlaying(preview.resume);
+      }
+    },
+    [publish, setPlaying, setPlayingIntent],
   );
 
   const togglePlaying = useCallback((): boolean => {
@@ -1296,7 +1370,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       const target = currentRef.current;
       if (!target) return;
       const range = parts.current.seekRange ?? finiteSeekRange(parts.current.duration);
-      if (!range) return;
+      if (!range) {
+        const preview = previewPause.current;
+        if (preview) previewSeek("cancel", preview.owner);
+        return;
+      }
+      previewPause.current = null;
       const next = clampSeekTarget(seconds, range);
       let session = seekSession.current;
       if (!session) {
@@ -1324,7 +1403,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       publish();
     },
-    [flushSeek, publish, setPlayingIntent],
+    [flushSeek, previewSeek, publish, setPlayingIntent],
   );
 
   const seekBy = useCallback(
@@ -1557,9 +1636,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   useEffect(
     () => () => {
+      previewPause.current = null;
       flushPlaybackTrackChoices();
       const target = currentRef.current;
-      if (target) hooks.current.onStopped(target, player.current.getClock());
+      if (target) hooks.current.onStopped(target, ownedClock(true));
       /*
        * Invalidate every callback still owed by the engine: a native seek or a late
        * event resolving after teardown must not resume playback, report through a dead
@@ -1585,7 +1665,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       player.current.stop();
       idleRepair();
     },
-    [],
+    [ownedClock],
   );
 
   const shown = preview ?? snapshot.target;
@@ -1603,10 +1683,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     start,
     stop,
     retune,
+    retry,
     step,
     commitStep,
     setPlaying,
     togglePlaying,
+    previewSeek,
     seekBy,
     seekTo,
     settleSeek,

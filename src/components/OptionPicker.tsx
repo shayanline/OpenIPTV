@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import { pointerInputActive, pointerOnly } from "../hooks/usePointerAwake";
 import { KEY, remoteKeyCode } from "../hooks/useRemote";
+import { useListAcceleration } from "../hooks/useListAcceleration";
 import { Icon } from "./Icon";
 
 export interface PickerOption<T extends string> {
@@ -35,6 +36,7 @@ export function OptionPicker<T extends string>({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const listStep = useListAcceleration(open && !disabled);
   const generatedId = useId();
   const triggerId = id ?? `option-picker-${generatedId}`;
   const listId = `${triggerId}-options`;
@@ -170,13 +172,13 @@ export function OptionPicker<T extends string>({
      which is how the on-screen pad and the dev remote send theirs, are answered in
      registration order, so re-registering on every state change would let the screen's
      own navigation run before an open list. */
-  const latest = useRef({ open, choose, close });
-  latest.current = { open, choose, close };
+  const latest = useRef({ open, choose, close, listScope: listId });
+  latest.current = { open, choose, close, listScope: listId };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      const { open, choose, close } = latest.current;
+      const { open, choose, close, listScope } = latest.current;
       const code = remoteKeyCode(event);
       const active = document.activeElement;
       if (
@@ -207,6 +209,8 @@ export function OptionPicker<T extends string>({
       if (open && (code === KEY.UP || code === KEY.DOWN)) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        const amount = listStep(code, event.repeat, listScope);
+        if (!amount) return;
         const options = Array.from(
           listRef.current?.querySelectorAll<HTMLElement>("[data-value]") ?? [],
         );
@@ -223,8 +227,8 @@ export function OptionPicker<T extends string>({
         }
         const next =
           code === KEY.DOWN
-            ? Math.min(options.length - 1, at + 1)
-            : Math.max(0, at - 1);
+            ? Math.min(options.length - 1, at + amount)
+            : Math.max(0, at - amount);
         options[next].focus({ preventScroll: true });
         if (listRef.current) revealOption(listRef.current, options[next]);
         return;
@@ -242,7 +246,7 @@ export function OptionPicker<T extends string>({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [listStep]);
 
   return (
     <div

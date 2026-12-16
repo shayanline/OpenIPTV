@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { pointerInputActive, pointerOnly } from "../../hooks/usePointerAwake";
 import { useLocale } from "../../hooks/useLocale";
 import { KEY, remoteKeyCode } from "../../hooks/useRemote";
+import { useListAcceleration } from "../../hooks/useListAcceleration";
 import { automaticTrack, trackForSelection } from "../../services/playbackTracks";
 import type { TrackSelection } from "../../services/playbackTrackChoices";
 import { sortedTracks, trackLabel } from "../../services/trackPresentation";
@@ -51,6 +52,7 @@ export function TrackPicker({
   onSelect,
 }: TrackPickerProps) {
   const { t } = useLocale();
+  const listStep = useListAcceleration(inputEnabled);
   const list = useRef<HTMLDivElement>(null);
   const prepared = useRef(false);
 
@@ -165,9 +167,11 @@ export function TrackPicker({
       event.preventDefault();
       if (!inputEnabled) return;
       if (code === KEY.UP) {
-        setFocus((at) => Math.max(0, at - 1));
+        const amount = listStep(code, event.repeat, `tracks:${kind}`);
+        if (amount) setFocus((at) => Math.max(0, at - amount));
       } else if (code === KEY.DOWN) {
-        setFocus((at) => Math.min(options.length - 1, at + 1));
+        const amount = listStep(code, event.repeat, `tracks:${kind}`);
+        if (amount) setFocus((at) => Math.min(options.length - 1, at + amount));
       } else if (code === KEY.ENTER) {
         const option = options[focus];
         if (option) choose(option);
@@ -175,7 +179,7 @@ export function TrackPicker({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [options, focus, choose, inputEnabled]);
+  }, [options, focus, choose, inputEnabled, listStep, kind]);
 
   return (
     <div

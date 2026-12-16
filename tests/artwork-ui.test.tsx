@@ -406,7 +406,8 @@ test("artwork reads a cache entry installed between render and subscription", as
 test("viewport bookkeeping skips unchanged poster cells while handlers and changed items stay current", async () => {
   const renders = vi.fn(() => <span role="img" aria-label="Poster" />);
   vi.doMock("../src/components/Artwork", () => ({ Artwork: renders }));
-  vi.doMock("../src/components/Text", () => ({
+  vi.doMock("../src/components/Text", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../src/components/Text")>()),
     // biome-ignore lint/correctness/noComponentHookFactories: This module mock is created once per test and keeps its identity across rerenders.
     Text: ({ value }: { value: string }) => <span>{value}</span>,
   }));
@@ -566,7 +567,8 @@ test.each([80, 376 * 6])(
 
 test("remote poster content reset cancels the old row animation and positions immediately", async () => {
   document.documentElement.dataset.inputMode = "remote";
-  vi.doMock("../src/components/Text", () => ({
+  vi.doMock("../src/components/Text", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../src/components/Text")>()),
     // biome-ignore lint/correctness/noComponentHookFactories: This module mock is created once per test and keeps its identity across rerenders.
     Text: ({ value }: { value: string }) => <span>{value}</span>,
   }));

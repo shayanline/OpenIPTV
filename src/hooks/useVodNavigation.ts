@@ -5,7 +5,11 @@ import type { XtreamSeasonKey } from "../services/xtream";
 import { stepDetailAction } from "../services/vodActionLayout";
 import { pointerInputActive } from "./usePointerAwake";
 import { KEY } from "./useRemote";
-import { MAX_LIST_STEP, useListAcceleration } from "./useListAcceleration";
+import {
+  LIST_BOUNDARY_STEP,
+  MAX_LIST_STEP,
+  useListAcceleration,
+} from "./useListAcceleration";
 import { POSTER_COLUMNS, wheelStep, windowOf } from "./useWindowed";
 
 export type VodHeaderControl = "live" | "movie" | "series" | "search" | "settings";
@@ -166,7 +170,7 @@ export interface VodNavigationOptions extends VodNavigationContext {
   onRetry: (state: VodNavigationState) => void;
   onRequestExit: () => void;
   onAppNavigationFocus?: () => void;
-  onSummaryScroll?: (delta: -1 | 1) => void;
+  onSummaryScroll?: (delta: number) => void;
   onInfoScroll?: (delta: -1 | 1) => boolean;
   onDetailsTransition?: (commit: () => void, returning: boolean) => void;
 }
@@ -174,6 +178,7 @@ export interface VodNavigationOptions extends VodNavigationContext {
 export interface VodNavigation {
   state: VodNavigationState;
   posterFetchReady: boolean;
+  holdActivity: { current: boolean };
   handleKey: (code: number, event: KeyboardEvent) => void;
   handleWheel: (deltaY: number, now?: number) => boolean;
   focusCategory: (index: number) => void;
@@ -939,7 +944,10 @@ export function reduceVodNavigation(
   const inlineStart = context.direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
   const inlineEnd = context.direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
   const code = action.code;
-  const amount = Math.max(1, Math.min(MAX_LIST_STEP, action.amount ?? 1));
+  const boundary = action.amount === LIST_BOUNDARY_STEP;
+  const amount = boundary
+    ? LIST_BOUNDARY_STEP
+    : Math.max(1, Math.min(MAX_LIST_STEP, action.amount ?? 1));
 
   if (code === KEY.BACK || code === KEY.ESC) {
     if (state.episodes?.open) {
@@ -1069,11 +1077,12 @@ export function reduceVodNavigation(
       if (!context.categoryKeys.length) return { ...state, zone: "rail-search" };
       const index = categoryNavigationIndex(state, context.categoryKeys);
       const delta = code === KEY.UP ? -amount : amount;
-      const next = action.repeat
-        ? Math.max(0, Math.min(context.categoryKeys.length - 1, index + delta))
-        : ((index + 1 + delta + context.categoryKeys.length + 1) %
-            (context.categoryKeys.length + 1)) -
-          1;
+      const next =
+        action.repeat || boundary
+          ? Math.max(0, Math.min(context.categoryKeys.length - 1, index + delta))
+          : ((index + 1 + delta + context.categoryKeys.length + 1) %
+              (context.categoryKeys.length + 1)) -
+            1;
       return reduceVodNavigation(state, { type: "category-focus", index: next }, context);
     }
     if (
@@ -1121,6 +1130,9 @@ export function reduceVodNavigation(
         ? withSearchItem(state, keys, next, context)
         : withItem(state, keys, next, context);
     const columns = context.posterColumns ?? POSTER_COLUMNS;
+    if (boundary && (code === KEY.UP || code === KEY.DOWN)) {
+      return keys.length ? move(code === KEY.UP ? 0 : keys.length - 1) : state;
+    }
     const returnToSearch = () => {
       const zone: "search-submit" | "search-field" = state.search?.query.trim()
         ? "search-submit"
@@ -1336,7 +1348,8 @@ export function reduceVodNavigation(
 }
 
 export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
-  const listStep = useListAcceleration(options.active !== false);
+  const listHolding = useRef(false);
+  const listStep = useListAcceleration(options.active !== false, listHolding);
   const [state, setState] = useState(() => initialVodNavigation(options.mode));
   const [posterFetchReady, setPosterFetchReady] = useState(false);
   const stateRef = useRef(state);
@@ -1440,11 +1453,16 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
   const settlePosters = useCallback((mode = optionsRef.current.mode) => {
     setPosterFetchReady(false);
     window.clearTimeout(posterTimer.current);
-    posterTimer.current = window.setTimeout(() => {
+    const finish = () => {
       if (optionsRef.current.mode !== mode) return;
+      if (listHolding.current) {
+        posterTimer.current = window.setTimeout(finish, 120);
+        return;
+      }
       setPosterFetchReady(true);
       optionsRef.current.onPosterSettled();
-    }, 120);
+    };
+    posterTimer.current = window.setTimeout(finish, 120);
   }, []);
 
   const focusCategory = useCallback(
@@ -1468,7 +1486,11 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
       }
       window.clearTimeout(posterTimer.current);
       setPosterFetchReady(false);
-      categoryTimer.current = window.setTimeout(() => {
+      const apply = () => {
+        if (listHolding.current) {
+          categoryTimer.current = window.setTimeout(apply, 150);
+          return;
+        }
         dispatch({
           type: "category-display",
           categoryKey: next.selectedCategoryKey,
@@ -1479,7 +1501,8 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
         });
         optionsRef.current.onCategorySettled(next.selectedCategoryKey);
         settlePosters();
-      }, 150);
+      };
+      categoryTimer.current = window.setTimeout(apply, 150);
     },
     [dispatch, settlePosters],
   );
@@ -1530,7 +1553,8 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
         before.zone === "grid" ||
         before.zone === "search-grid" ||
         before.zone === "search-categories" ||
-        before.zone === "episode-list";
+        before.zone === "episode-list" ||
+        before.zone === "episode-summary";
       const amount =
         (code === KEY.UP || code === KEY.DOWN) && scrolling
           ? listStep(
@@ -1631,7 +1655,7 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
         return;
       }
       if (before.zone === "episode-summary" && (code === KEY.UP || code === KEY.DOWN)) {
-        optionsRef.current.onSummaryScroll?.(code === KEY.DOWN ? 1 : -1);
+        optionsRef.current.onSummaryScroll?.(code === KEY.DOWN ? amount : -amount);
         event.preventDefault();
         return;
       }
@@ -1796,6 +1820,7 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
   return {
     state: renderedState,
     posterFetchReady: posterFetchReady && state.mode === options.mode,
+    holdActivity: listHolding,
     handleKey,
     handleWheel,
     focusCategory,

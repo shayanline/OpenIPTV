@@ -192,6 +192,10 @@ describe("recovery order", () => {
     h.coordinator.select(session());
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
     await flushRecovery();
+    expect(h.calls).toEqual(["warm", "stream-fallback"]);
+    vi.advanceTimersByTime(999);
+    expect(h.calls.some((call) => call.startsWith("reopen:"))).toBe(false);
+    vi.advanceTimersByTime(1);
     expect(h.calls).toEqual(["warm", "stream-fallback", `reopen:${alternate.url}`]);
 
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
@@ -225,6 +229,7 @@ describe("recovery order", () => {
     h.coordinator.select(session());
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
     await flushRecovery();
+    vi.advanceTimersByTime(1000);
     expect(h.calls).toEqual([
       "warm",
       "compatibility",
@@ -242,6 +247,7 @@ describe("recovery order", () => {
     h.coordinator.select(session());
     h.coordinator.fault("STALLED", null, "frozen-playhead");
     await flushRecovery();
+    vi.advanceTimersByTime(1000);
     expect(h.calls).toEqual([
       "warm",
       "compatibility",
@@ -410,10 +416,10 @@ describe("retry policy", () => {
     expect(lastState(h).stage).toBe("terminal");
   });
 
-  test("continuous reconnect waits thirty, forty five, then sixty seconds repeatedly", async () => {
+  test("continuous reconnect keeps immediate failures at one reopen per second", async () => {
     const h = makeHarness();
     h.coordinator.select(session("one", { compatibility: false, continuousReconnect: true }));
-    const delays = [30000, 45000, 60000, 60000];
+    const delays = [1000, 1000, 1000, 1000, 1000];
     for (const delay of delays) {
       h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
       await flushRecovery();
@@ -421,14 +427,11 @@ describe("retry policy", () => {
       expect(lastState(h).retryIn).toBe(delay / 1000);
       vi.advanceTimersByTime(delay);
       await flushRecovery();
-      h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
-      await flushRecovery();
-      if (delay === delays[delays.length - 1]) break;
     }
     expect(lastState(h).stage).not.toBe("terminal");
   });
 
-  test("continuous reconnect never applies to a finite target", async () => {
+  test("continuous reconnect also keeps finite targets retrying", async () => {
     const h = makeHarness();
     const finiteSession = session("movie", {
       compatibility: false,
@@ -437,7 +440,7 @@ describe("retry policy", () => {
     finiteSession.request = { ...finiteSession.request, mode: "finite" };
     finiteSession.target = { ...finiteSession.target, mode: "finite", kind: "movie" };
     h.coordinator.select(finiteSession);
-    for (const delay of [4000, 8000, 15000]) {
+    for (const delay of [1000, 1000, 1000, 1000, 1000]) {
       h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
       await flushRecovery();
       expect(lastState(h).retryIn).toBe(delay / 1000);
@@ -446,7 +449,8 @@ describe("retry policy", () => {
     }
     h.coordinator.fault("NETWORK_ERROR", "network", "engine-network");
     await flushRecovery();
-    expect(lastState(h).stage).toBe("terminal");
+    expect(lastState(h).stage).toBe("waiting");
+    h.coordinator.dispose();
   });
 });
 
@@ -465,6 +469,7 @@ describe("network restoration", () => {
     const before = h.calls.filter((call) => call.startsWith("reopen:")).length;
 
     h.coordinator.networkRestored();
+    vi.advanceTimersByTime(1000);
     expect(h.calls.filter((call) => call.startsWith("reopen:"))).toHaveLength(before + 1);
     expect(lastState(h)).toMatchObject({
       stage: "reopen",
@@ -492,6 +497,7 @@ describe("network restoration", () => {
       if (state === "pause") h.coordinator.paused(false);
       else if (state === "seek") h.coordinator.seeking(false);
       else h.coordinator.visible();
+      vi.advanceTimersByTime(1000);
       expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([
         "reopen:https://stream.invalid/one",
       ]);
@@ -505,6 +511,7 @@ describe("network restoration", () => {
     h.coordinator.networkRestored();
     h.diagnoseDeferred?.resolve(openRequest("http://127.0.0.1:9/abandoned.m3u8"));
     await flushRecovery();
+    vi.advanceTimersByTime(1000);
     expect(h.calls.filter((call) => call.startsWith("reopen:"))).toEqual([
       "reopen:https://stream.invalid/one",
     ]);
@@ -532,6 +539,97 @@ describe("network restoration", () => {
 });
 
 describe("terminal faults", () => {
+  test.each(["live", "finite"] as const)(
+    "%s terminal faults retry automatically without entering the terminal state",
+    (mode) => {
+      const h = makeHarness();
+      const selected = session("one", { compatibility: false, continuousReconnect: true });
+      selected.request = { ...selected.request, mode };
+      selected.target = { ...selected.target, mode, kind: mode === "live" ? "live" : "movie" };
+      h.coordinator.select(selected);
+      for (let round = 0; round < 6; round += 1) {
+        h.coordinator.fault("HTTP 403", null, "engine-network");
+        expect(lastState(h)).toMatchObject({ stage: "waiting", retryIn: 1, continuous: true });
+        const reopens = h.calls.length;
+        vi.advanceTimersByTime(999);
+        expect(h.calls).toHaveLength(reopens);
+        vi.advanceTimersByTime(1);
+        expect(h.calls).toHaveLength(reopens + 1);
+      }
+      expect(h.states.some((state) => state.stage === "terminal")).toBe(false);
+      h.coordinator.dispose();
+    },
+  );
+
+  test("manual terminal retries share the one second connection limit", () => {
+    const h = makeHarness();
+    h.coordinator.select(session());
+    for (let round = 0; round < 3; round += 1) {
+      h.coordinator.fault("HTTP 404", null, "engine-network");
+      expect(h.coordinator.retry()).toBe(true);
+      expect(h.coordinator.retry()).toBe(false);
+      vi.advanceTimersByTime(999);
+      expect(h.calls).toHaveLength(round);
+      vi.advanceTimersByTime(1);
+      expect(h.calls).toHaveLength(round + 1);
+    }
+    h.coordinator.dispose();
+  });
+
+  test("turning continuous recovery off stops terminal retries until OK", () => {
+    const h = makeHarness();
+    h.coordinator.select(session("one", { continuousReconnect: true }));
+    h.coordinator.fault("HTTP 404", null, "engine-network");
+    h.coordinator.setContinuousReconnect(false);
+    vi.advanceTimersByTime(120000);
+    expect(lastState(h).stage).toBe("terminal");
+    expect(h.calls).toEqual([]);
+    expect(h.coordinator.retry()).toBe(true);
+    expect(h.calls).toEqual(["reopen:https://stream.invalid/one"]);
+    h.coordinator.dispose();
+  });
+
+  test("HTTP 429 skips repair traffic and doubles its backoff up to five minutes", () => {
+    const h = makeHarness();
+    h.coordinator.select(session("one", { continuousReconnect: true }));
+    for (const delay of [30000, 60000, 120000, 240000, 300000, 300000]) {
+      const reopens = h.calls.length;
+      h.coordinator.fault("HTTP 429", "network", "engine-network");
+      expect(lastState(h)).toMatchObject({ stage: "waiting", retryIn: delay / 1000 });
+      vi.advanceTimersByTime(100);
+      // Multiple callbacks for one failed open keep the same backoff deadline.
+      h.coordinator.fault("HTTP 429", "network", "engine-network");
+      vi.advanceTimersByTime(delay - 101);
+      expect(h.calls).toHaveLength(reopens);
+      vi.advanceTimersByTime(1);
+      expect(h.calls).toEqual(Array(reopens + 1).fill("reopen:https://stream.invalid/one"));
+    }
+    h.coordinator.dispose();
+  });
+
+  test("changing selection cancels an old rate limit timer", () => {
+    const h = makeHarness();
+    h.coordinator.select(session("one", { continuousReconnect: true }));
+    h.coordinator.fault("HTTP 429", null, "engine-network");
+    h.coordinator.select(session("two", { continuousReconnect: true }));
+    h.coordinator.fault("HTTP 403", null, "engine-network");
+    vi.advanceTimersByTime(1000);
+    expect(h.calls).toEqual(["reopen:https://stream.invalid/two"]);
+    h.coordinator.dispose();
+  });
+
+  test("returning to a terminal fault keeps manual recovery waiting for OK", () => {
+    const h = makeHarness({ restore: false });
+    h.coordinator.select(session());
+    h.coordinator.fault("HTTP 403", null, "engine-network");
+    h.coordinator.hidden();
+    h.coordinator.visible();
+    vi.advanceTimersByTime(120000);
+    expect(lastState(h).stage).toBe("terminal");
+    expect(h.calls).toEqual(["suspend", "restore"]);
+    h.coordinator.dispose();
+  });
+
   test.each([false, true])(
     "a terminal refusal fences an older diagnosis with a repaired result: %s",
     async (repaired) => {

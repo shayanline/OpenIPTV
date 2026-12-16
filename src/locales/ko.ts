@@ -78,6 +78,7 @@ export default {
   "vod.sortTitle": "제목",
   "vod.sortRating": "평점",
   "vod.sortReleaseDate": "공개일",
+  "vod.sortLastWatched": "최근 시청",
   "playlist.validating": "재생목록 확인 중…",
   "playlist.saving": "재생목록 저장 중…",
   "vod.untitled": "제목 없음",
@@ -264,7 +265,7 @@ export default {
   "settings.stretchHint": "화면을 왜곡하여 화면을 채웁니다",
   "settings.continuousReconnect": "연속 재연결",
   "settings.continuousReconnectHint":
-    "몇 번 시도 후 포기하지 않고 라이브 채널을 계속 복구합니다.",
+    "재생에 실패하면 자동으로 계속 다시 시도합니다.",
   "settings.playbackInfo": "재생 정보",
   "settings.playbackInfoHint": "재생 정보를 기본으로 표시합니다.",
   "playbackInfo.title": "재생 정보",
@@ -381,6 +382,7 @@ export default {
   "search.channelName": "채널 이름",
   "search.ariaLabel": "이름으로 채널 검색",
   "picture.connecting": "연결 중",
+  "picture.retry": "다시 시도하려면 OK를 누르세요.",
   "picture.connectingPercent": ({ percent }) => `연결 중 ${percent}%`,
   "picture.slow": "이 채널은 느립니다. 계속 시도하고 있습니다…",
   "picture.failedAfterRetries":

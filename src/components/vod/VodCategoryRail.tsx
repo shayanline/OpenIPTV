@@ -145,7 +145,9 @@ export function VodCategoryRail({
       style={{ "--vod-rail-row": `${window.row}px` } as CSSProperties}
     >
       {onSearch && (
-        <div className="rail-search-row">
+        <div
+          className={`rail-search-row ${items.length > 0 && (!hasHeader || headerIndex > 0) ? "separated" : ""}`}
+        >
           <button
             type="button"
             className={`btn tonal section-search ${searchFocused ? "cursor" : ""}`}

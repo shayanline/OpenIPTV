@@ -7,14 +7,15 @@ import { platform } from "./tvPlatform";
  *
  * The app only reports an update and links to the place that installs it. A Samsung set cannot
  * install packages from an application, the direct APK is replaced by the viewer from the same
- * source, and Google Play updates its own installation.
+ * source, and Google Play checks and updates its own installation through its store listing.
+ * Google's in app update API does not support Android TV.
  */
 export type UpdateChannel = "samsung" | "direct" | "play";
 
 export interface UpdateManifest {
   version: string;
   notes: string[];
-  /** The version live on Google Play, which can trail the GitHub release during review. */
+  /** Legacy metadata for older Play builds. Current Play builds check through the store. */
   googlePlay: string | null;
 }
 

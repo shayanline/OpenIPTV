@@ -7,6 +7,43 @@ import { type CSSProperties, memo, useLayoutEffect, useRef, useState } from "rea
 export const DEFAULT_MARQUEE_SPEED = 36;
 export const DEFAULT_MARQUEE_DWELL_MS = 1200;
 
+interface MarqueeParticipant {
+  restart: (dwell: number) => void;
+  advance: () => void;
+}
+
+/** Each label keeps its reading speed and holds its endpoint until the group finishes. */
+export function createMarqueeGroup() {
+  const participants = new Set<MarqueeParticipant>();
+  const completed = new Set<MarqueeParticipant>();
+  const advance = () => {
+    if (!participants.size || completed.size !== participants.size) return;
+    completed.clear();
+    for (const participant of participants) participant.advance();
+  };
+  const restart = (dwell = DEFAULT_MARQUEE_DWELL_MS) => {
+    completed.clear();
+    for (const participant of participants) participant.restart(dwell);
+  };
+  return {
+    register(participant: MarqueeParticipant, dwell: number) {
+      participants.add(participant);
+      restart(dwell);
+      return () => {
+        participants.delete(participant);
+        completed.delete(participant);
+        advance();
+      };
+    },
+    complete(participant: MarqueeParticipant) {
+      if (!participants.has(participant)) return;
+      completed.add(participant);
+      advance();
+    },
+    restart,
+  };
+}
+
 type TextMeasurement = () => () => void;
 const measurements = new Set<TextMeasurement>();
 let measurementFrame: number | null = null;
@@ -53,6 +90,7 @@ export const Text = memo(function Text({
   marquee = false,
   active,
   marqueeSpeed,
+  marqueeGroup,
   part,
   partValue,
 }: {
@@ -62,6 +100,7 @@ export const Text = memo(function Text({
   /** Explicit activation prepares geometry after the initial dwell. Omit for CSS activation. */
   active?: boolean;
   marqueeSpeed?: number;
+  marqueeGroup?: ReturnType<typeof createMarqueeGroup>;
   /** Banner/deck expansion mapping: which shared part this run is, and its canonical value. */
   part?: string;
   partValue?: string;
@@ -151,7 +190,8 @@ export const Text = memo(function Text({
       if (phase() === forward) return;
       const name = getComputedStyle(inner).animationName;
       if (!name || name === "none") {
-        inner.style.setProperty("--teleprompter-animation", forward);
+        if (marqueeGroup) marqueeGroup.restart();
+        else inner.style.setProperty("--teleprompter-animation", forward);
       }
     };
 
@@ -167,6 +207,14 @@ export const Text = memo(function Text({
       });
     };
 
+    const advance = () => {
+      inner.style.animationDelay = "";
+      inner.style.setProperty(
+        "--teleprompter-animation",
+        phase() === forward ? backward : forward,
+      );
+    };
+    const participant = { restart, advance };
     const onEnd = (event: AnimationEvent) => {
       if (event.target !== inner) return;
       const name = event.animationName;
@@ -174,11 +222,8 @@ export const Text = memo(function Text({
       if (name !== phase()) return;
       if (motion.matches) return;
       if (getComputedStyle(inner).animationName !== name) return;
-      inner.style.animationDelay = "";
-      inner.style.setProperty(
-        "--teleprompter-animation",
-        name === forward ? backward : forward,
-      );
+      if (marqueeGroup) marqueeGroup.complete(participant);
+      else advance();
     };
     inner.addEventListener("animationend", onEnd);
 
@@ -202,17 +247,22 @@ export const Text = memo(function Text({
     owner.addEventListener("pointerleave", resetInactivePhase);
     owner.addEventListener("focusout", onFocusOut);
 
-    const onMotion = () => restart();
+    const onMotion = () => {
+      if (marqueeGroup) marqueeGroup.restart();
+      else restart();
+    };
     motion.addListener(onMotion);
 
-    restart(
+    const dwell =
       active === true
         ? Math.max(0, DEFAULT_MARQUEE_DWELL_MS - (performance.now() - activatedAt.current))
-        : DEFAULT_MARQUEE_DWELL_MS,
-    );
+        : DEFAULT_MARQUEE_DWELL_MS;
+    const unregister = marqueeGroup?.register(participant, dwell);
+    if (!marqueeGroup) restart(dwell);
 
     return () => {
       inner.removeEventListener("animationend", onEnd);
+      unregister?.();
       classObserver.disconnect();
       owner.removeEventListener("pointerleave", resetInactivePhase);
       owner.removeEventListener("focusout", onFocusOut);
@@ -222,7 +272,7 @@ export const Text = memo(function Text({
       inner.style.animationName = "";
       inner.style.animationDelay = "";
     };
-  }, [marquee, value, shift, speed, vertical, active]);
+  }, [marquee, value, shift, speed, vertical, active, marqueeGroup]);
 
   const data = part
     ? { "data-playback-part": part, "data-playback-value": partValue ?? value }

@@ -261,6 +261,28 @@ describe("normalizeCast and normalizeDirector", () => {
     expect(normalizeDirector(["A", "B"])).toBe("A, B");
     expect(normalizeDirector(undefined)).toBe("");
   });
+
+  test.each([",", ";", "،", "؛", "，", "；", "、", "|", "\n", "\r\n"])(
+    "cast and directors recognize the explicit %j separator",
+    (separator) => {
+      const names = ["سامر المصري", "أيمن رضا", "أندريه سكاف"];
+      const supplied = names.join(`${separator} `);
+      expect(normalizeCast(supplied)).toEqual(names);
+      expect(normalizeDirector(supplied)).toBe(names.join(", "));
+      expect(normalizeCast([supplied])).toEqual(names);
+      expect(normalizeDirector([supplied])).toBe(names.join(", "));
+    },
+  );
+
+  test("spaces within names and an unseparated provider list remain intact", () => {
+    expect(normalizeCast("سامر المصري أيمن رضا")).toEqual(["سامر المصري أيمن رضا"]);
+    expect(normalizeDirector("زهير قنوع")).toBe("زهير قنوع");
+  });
+
+  test("the cast limit counts names across multilingual lists in arrays", () => {
+    const names = Array.from({ length: 15 }, (_, index) => `Person ${index}`);
+    expect(normalizeCast([names.join("؛ ")])).toEqual(names.slice(0, 10));
+  });
 });
 
 describe("directSourceFingerprint", () => {

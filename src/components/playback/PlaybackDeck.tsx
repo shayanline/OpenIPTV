@@ -9,7 +9,7 @@ import {
 import { PLAYBACK_CHROME_TIMEOUT_MS } from "../../services/playbackChrome";
 import { clampSeekTarget, type SeekHold, seekStepFromKey } from "../../services/playbackRange";
 import type { MessageKey } from "../../services/locale";
-import type { PlaybackSnapshot, PlaybackTarget } from "../../types";
+import type { PlaybackSnapshot, PlaybackTarget, SeekPreviewPhase } from "../../types";
 import { Artwork } from "../Artwork";
 import { Icon, type IconName } from "../Icon";
 import { KeyGuide } from "../KeyGuide";
@@ -50,6 +50,7 @@ export interface PlaybackDeckMetadata {
 export interface PlaybackDeckProps {
   snapshot: PlaybackSnapshot;
   seekPreview?: number;
+  seeking?: boolean;
   metadata: PlaybackDeckMetadata;
   focus: PlaybackDeckFocus;
   canPause: boolean;
@@ -63,7 +64,8 @@ export interface PlaybackDeckProps {
   nextEnabled: boolean;
 
   onFocus(focus: PlaybackDeckFocus): void;
-  onSeek(targetSeconds: number, waitForRelease?: boolean): void;
+  onSeek(targetSeconds: number, immediately?: boolean): void;
+  onSeekPreview(phase: SeekPreviewPhase, owner: PlaybackTarget | null): void;
   onAction(action: PlaybackDeckAction): void;
   onClose(): void;
   onInteraction(): void;
@@ -102,12 +104,12 @@ const CONTROLS: Record<PlaybackDeckAction, { icon: IconName; key: MessageKey }> 
  *
  * Focus is owned by the caller and handed down, because only the screen knows which drawer
  * returned where. Everything else the deck handles itself: the withdrawal any interaction
- * restarts, arrows and OK, pointer focus and seek, and the settle timer that turns seek
- * arrow presses into one engine seek.
+ * restarts, seek previews confirmed with OK, and pointer scrubbing committed on release.
  */
 export function PlaybackDeck({
   snapshot,
   seekPreview,
+  seeking,
   metadata,
   focus,
   canPause,
@@ -119,6 +121,7 @@ export function PlaybackDeck({
   nextEnabled,
   onFocus,
   onSeek,
+  onSeekPreview,
   onAction,
   onClose,
   onInteraction,
@@ -131,25 +134,45 @@ export function PlaybackDeck({
   const live = metadata.kind === "live";
   const seekOwner = snapshot.target
     ? `${snapshot.target.playlistId}:${snapshot.target.id}:${snapshot.target.url}` : targetKey;
-  const rememberedRange = useRef({ owner: seekOwner, range: snapshot.seekRange });
+  const rememberedRange = useRef({
+    owner: seekOwner,
+    range: snapshot.seekRange,
+    position: snapshot.position ?? snapshot.seekRange?.startSeconds ?? 0,
+  });
   if (rememberedRange.current.owner !== seekOwner) {
-    rememberedRange.current = { owner: seekOwner, range: snapshot.seekRange };
+    rememberedRange.current = {
+      owner: seekOwner,
+      range: snapshot.seekRange,
+      position: snapshot.position ?? snapshot.seekRange?.startSeconds ?? 0,
+    };
   } else if (snapshot.seekRange) {
     rememberedRange.current.range = snapshot.seekRange;
   }
+  if (snapshot.position !== null) rememberedRange.current.position = snapshot.position;
   const range = snapshot.seekRange ?? (!live ? rememberedRange.current.range : null);
   const seekable = !!range &&
     snapshot.phase !== "idle" && snapshot.phase !== "ended" && snapshot.phase !== "failed";
+  const connecting =
+    snapshot.phase === "connecting" ||
+    snapshot.phase === "rebuffering" ||
+    snapshot.phase === "recovering";
   const displayRange = range ?? (focus === "seek" ? rememberedRange.current.range : null);
   const rtl = direction === "rtl";
 
+  const position = snapshot.position ?? rememberedRange.current.position;
+  const incomingDraft = seekPreview !== undefined && Math.abs(seekPreview - position) >= 0.5;
   const [target, setTarget] = useState<number>(
     seekPreview ?? snapshot.position ?? range?.startSeconds ?? 0,
   );
-  const position = snapshot.position ?? target;
+  const [hasDraft, setHasDraft] = useState(incomingDraft);
+  const confirmedTarget = useRef<number | undefined>(undefined);
+  const confirmedSeek =
+    confirmedTarget.current !== undefined && (seeking !== false || connecting);
+  const activeSeek = !!seeking || confirmedSeek;
+  const incomingPreview = useRef(seekPreview);
 
   const closeTimer = useRef(0);
-  const targetTouched = useRef(seekPreview !== undefined);
+  const targetTouched = useRef(incomingDraft);
   const targetOwner = useRef(seekOwner);
   const targetRef = useRef(target);
   const seekRepeat = useRef<SeekHold>({
@@ -169,22 +192,118 @@ export function PlaybackDeck({
   onCloseRef.current = onClose;
   onInteractionRef.current = onInteraction;
   inputEnabledRef.current = inputEnabled;
-  useEffect(() => {
+  const previewPause = useRef<{
+    owner: PlaybackTarget | null;
+    notify: PlaybackDeckProps["onSeekPreview"];
+  } | null>(null);
+  const endPreview = useCallback((phase: "cancel" | "commit") => {
+    const preview = previewPause.current;
+    if (!preview) return;
+    previewPause.current = null;
+    preview.notify(phase, preview.owner);
+  }, []);
+  useLayoutEffect(() => {
     if (targetOwner.current !== seekOwner) {
       targetOwner.current = seekOwner;
-      targetTouched.current = seekPreview !== undefined;
+      incomingPreview.current = seekPreview;
+      confirmedTarget.current = undefined;
+      targetTouched.current = incomingDraft;
+      setHasDraft(incomingDraft);
       setTarget(seekPreview ?? snapshot.position ?? range?.startSeconds ?? 0);
       return;
     }
-    if (seekPreview !== undefined && focus === "seek") {
-      targetTouched.current = true;
+    const nextPreview = incomingPreview.current !== seekPreview;
+    incomingPreview.current = seekPreview;
+    if (focus !== "seek" || !inputEnabled || !seekable) {
+      targetTouched.current = false;
+      confirmedTarget.current = undefined;
+      setHasDraft(false);
+      setTarget(range ? clampSeekTarget(position, range) : position);
+      seekRepeat.current = { direction: 0, startedAt: 0, steppedAt: 0 };
+      return;
+    }
+    if (nextPreview && seekPreview !== undefined) {
+      const moved = hasDraft || incomingDraft;
+      targetTouched.current = moved;
+      setHasDraft(moved);
       setTarget(seekPreview);
       return;
     }
-    if (focus !== "seek") targetTouched.current = false;
+    if (confirmedTarget.current !== undefined && seeking === false && !connecting) {
+      targetTouched.current = false;
+      confirmedTarget.current = undefined;
+    }
+    if (!hasDraft && Math.abs(position - targetRef.current) < 0.5) {
+      targetTouched.current = false;
+      setHasDraft(false);
+    }
     if (targetTouched.current || snapshot.position === null) return;
     setTarget(range ? clampSeekTarget(snapshot.position, range) : snapshot.position);
-  }, [focus, range, snapshot.position, seekPreview, seekOwner]);
+  }, [
+    focus,
+    range,
+    snapshot.position,
+    seekPreview,
+    seeking,
+    seekOwner,
+    position,
+    inputEnabled,
+    seekable,
+    hasDraft,
+    incomingDraft,
+    connecting,
+  ]);
+
+  const cancelDraft = useCallback(() => {
+    endPreview("cancel");
+    targetTouched.current = false;
+    confirmedTarget.current = undefined;
+    const current = range ? clampSeekTarget(position, range) : position;
+    targetRef.current = current;
+    setTarget(current);
+    setHasDraft(false);
+    seekRepeat.current = { direction: 0, startedAt: 0, steppedAt: 0 };
+  }, [endPreview, position, range]);
+
+  const pendingSeek =
+    targetOwner.current === seekOwner &&
+    focus === "seek" &&
+    inputEnabled &&
+    seekable &&
+    hasDraft;
+  useLayoutEffect(() => {
+    if (!pendingSeek) {
+      endPreview("cancel");
+      return;
+    }
+    if (previewPause.current) return;
+    previewPause.current = { owner: snapshot.target, notify: onSeekPreview };
+    onSeekPreview("start", snapshot.target);
+  }, [pendingSeek, seekOwner, snapshot.target, onSeekPreview, endPreview]);
+  useLayoutEffect(() => () => endPreview("cancel"), [endPreview, seekOwner]);
+
+  const commitTarget = useCallback(
+    (value: number, immediately = false) => {
+      if (!seekable || !range) return;
+      const next = clampSeekTarget(value, range);
+      setHasDraft(false);
+      if (Math.abs(next - position) < 0.5) {
+        cancelDraft();
+        return;
+      }
+      if (confirmedTarget.current === next) return;
+      confirmedTarget.current = next;
+      endPreview("commit");
+      if (immediately) onSeek(next, true);
+      else onSeek(next);
+    },
+    [cancelDraft, endPreview, onSeek, position, range, seekable],
+  );
+
+  useEffect(() => {
+    window.addEventListener("blur", cancelDraft);
+    return () => window.removeEventListener("blur", cancelDraft);
+  }, [cancelDraft]);
 
   const interact = useCallback(() => {
     if (!inputEnabledRef.current) return;
@@ -202,7 +321,12 @@ export function PlaybackDeck({
   useEffect(() => {
     const resetSeekRepeat = (event: KeyboardEvent) => {
       const code = remoteKeyCode(event);
-      if (code === KEY.LEFT || code === KEY.RIGHT) {
+      if (
+        code === KEY.LEFT ||
+        code === KEY.RIGHT ||
+        code === KEY.REWIND ||
+        code === KEY.FORWARD
+      ) {
         seekRepeat.current = { direction: 0, startedAt: 0, steppedAt: 0 };
       }
     };
@@ -211,10 +335,6 @@ export function PlaybackDeck({
   }, []);
 
   const showGoLive = live && !!range && !range.liveEdge;
-  const connecting =
-    snapshot.phase === "connecting" ||
-    snapshot.phase === "rebuffering" ||
-    snapshot.phase === "recovering";
   const liveBadge = snapshot.phase === "playing" && live && !showGoLive;
   const canTogglePlayback = canPause && snapshot.phase !== "failed";
 
@@ -277,11 +397,12 @@ export function PlaybackDeck({
       /* An edge is an edge: a press that moves nowhere asks nothing of the engine. */
       if (next === before) return;
       targetTouched.current = true;
+      confirmedTarget.current = undefined;
+      setHasDraft(true);
       targetRef.current = next;
       setTarget(next);
-      onSeek(next, true);
     },
-    [range, seekable, live, onFocus, onSeek],
+    [range, seekable, live, onFocus],
   );
 
   useEffect(() => {
@@ -299,13 +420,21 @@ export function PlaybackDeck({
         code === KEY.DOWN ||
         code === KEY.LEFT ||
         code === KEY.RIGHT ||
+        code === KEY.REWIND ||
+        code === KEY.FORWARD ||
         code === KEY.ENTER ||
         code === KEY.BACK ||
         code === KEY.ESC
       )
         event.preventDefault();
       if (code === KEY.BACK || code === KEY.ESC) {
-        onClose();
+        if (event.repeat) return;
+        const dismissSeek =
+          hasDraft ||
+          (confirmedTarget.current !== undefined && (seeking !== false || connecting));
+        cancelDraft();
+        if (dismissSeek) onFocus("seek");
+        else onClose();
         return;
       }
       const step = (code === KEY.RIGHT ? 1 : -1) * (rtl ? -1 : 1);
@@ -315,17 +444,28 @@ export function PlaybackDeck({
       }
       if (focus === "seek") {
         if (code === KEY.UP) {
+          cancelDraft();
           onClose();
         } else if (code === KEY.DOWN) {
+          cancelDraft();
           const control = navigableControls.includes("play-pause")
             ? "play-pause"
             : navigableControls[0];
           if (control) onFocus(control);
           else onClose();
-        } else if (code === KEY.LEFT || code === KEY.RIGHT) {
-          const direction = (step < 0 ? -1 : 1) as -1 | 1;
+        } else if (
+          code === KEY.LEFT ||
+          code === KEY.RIGHT ||
+          code === KEY.REWIND ||
+          code === KEY.FORWARD
+        ) {
+          const direction: -1 | 1 =
+            code === KEY.REWIND ? -1 : code === KEY.FORWARD ? 1 : step < 0 ? -1 : 1;
           const amount = seekStepFromKey(seekRepeat.current, direction, event.repeat);
           if (amount) moveTarget(direction * amount);
+        } else if (code === KEY.ENTER && !event.repeat) {
+          if (hasDraft) commitTarget(targetRef.current, true);
+          else if (canTogglePlayback && !activeSeek) onAction("play-pause");
         }
         return;
       }
@@ -372,8 +512,15 @@ export function PlaybackDeck({
     moveTarget,
     onFocus,
     onAction,
+    canTogglePlayback,
+    activeSeek,
+    seeking,
+    connecting,
     seekable,
     rtl,
+    hasDraft,
+    cancelDraft,
+    commitTarget,
   ]);
 
   const activate = (control: PlaybackDeckAction) => {
@@ -452,12 +599,10 @@ export function PlaybackDeck({
 
   const inlineStartArrow = rtl ? "\u2192" : "\u2190";
   const inlineEndArrow = rtl ? "\u2190" : "\u2192";
+  const cancelableSeek = pendingSeek || confirmedSeek;
   const closeKeys =
-    focus === "seek"
-      ? ["\u2191", "Return"]
-      : seekable
-        ? ["\u2193", "Return"]
-        : ["\u2191", "\u2193", "Return"];
+    focus === "seek" ? ["\u2191"] : seekable ? ["\u2193"] : ["\u2191", "\u2193"];
+  if (!cancelableSeek) closeKeys.push("Return");
   const seekKeys =
     focus === "seek" && seekable && range
       ? [
@@ -465,11 +610,18 @@ export function PlaybackDeck({
           ...(target < range.endSeconds || showGoLive ? [inlineEndArrow] : []),
         ]
       : [];
+  const seekToggle = focus === "seek" && canTogglePlayback && !activeSeek;
   const hintItems = [
     ...(seekKeys.length ? [{ keys: seekKeys, label: t("deck.seek") }] : []),
-    ...(navigableControls.includes(focus as PlaybackDeckAction)
-      ? [{ keys: ["OK"], label: t("common.select") }]
+    ...(pendingSeek || seekToggle || navigableControls.includes(focus as PlaybackDeckAction)
+      ? [{
+          keys: ["OK"],
+          label: t(
+            pendingSeek ? "deck.seek" : seekToggle ? "common.playPause" : "common.select",
+          ),
+        }]
       : []),
+    ...(cancelableSeek ? [{ keys: ["Return"], label: t("common.cancel") }] : []),
     { keys: closeKeys, label: t("common.close") },
   ];
 
@@ -478,6 +630,7 @@ export function PlaybackDeck({
       ref={rootRef}
       className="playback-deck"
       data-kind={metadata.kind}
+      data-seek-preview={pendingSeek || undefined}
       data-entrance={entrance}
       data-playback-target={targetKey || undefined}
       onPointerDown={interact}
@@ -541,6 +694,7 @@ export function PlaybackDeck({
       <div className="deck-hairline" />
       {displayRange ? (
         <SeekBar
+          key={seekOwner}
           range={displayRange}
           position={position}
           target={target}
@@ -550,11 +704,15 @@ export function PlaybackDeck({
           showGoLive={false}
           goLiveFocused={false}
           onTarget={(value) => {
+            if (!hasDraft && Math.abs(value - position) < 0.5) return;
             targetTouched.current = true;
+            confirmedTarget.current = undefined;
+            setHasDraft(true);
             targetRef.current = value;
             setTarget(value);
-            onSeek(value);
           }}
+          onCommit={commitTarget}
+          onCancel={cancelDraft}
           onGoLive={() => onAction("go-live")}
           onFocus={onFocus}
         />

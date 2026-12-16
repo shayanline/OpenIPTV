@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "../../hooks/useLocale";
+import { LIST_BOUNDARY_STEP, useListAcceleration } from "../../hooks/useListAcceleration";
 import { pointerOnly } from "../../hooks/usePointerAwake";
 import { KEY, remoteKeyCode } from "../../hooks/useRemote";
 import {
@@ -145,6 +146,7 @@ function PlaybackDetailsContent({
   const artworkRefs = useRef<Partial<Record<DetailsArtwork["id"], HTMLButtonElement>>>({});
   const viewerRef = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<DetailsArtwork | null>(null);
+  const listStep = useListAcceleration(inputEnabled && !viewing);
   const viewerBox = displayArtworkBox(
     viewing?.portrait ? { width: 1280, height: 1920 } : { width: 1920, height: 1080 },
   );
@@ -291,6 +293,14 @@ function PlaybackDetailsContent({
       }
       const id = focusedArtworkRef.current;
       const at = artworks.findIndex((artwork) => artwork.id === id);
+      const amount = vertical
+        ? listStep(
+            code,
+            event.repeat,
+            `details:${target.playlistId}:${target.id}:${at >= 0 ? "artworks" : "copy"}`,
+          )
+        : 1;
+      if (!amount) return;
       if (code === KEY.ENTER) {
         if (at >= 0) openArtwork(artworks[at]);
         else closeCurrent();
@@ -307,7 +317,7 @@ function PlaybackDetailsContent({
       } else if (at >= 0) {
         const next = Math.max(
           0,
-          Math.min(artworks.length - 1, at + (code === KEY.DOWN ? 1 : -1)),
+          Math.min(artworks.length - 1, at + (code === KEY.DOWN ? amount : -amount)),
         );
         focusArtwork(artworks[next].id);
       } else {
@@ -315,10 +325,13 @@ function PlaybackDetailsContent({
         if (!element) return;
         const step = Math.max(1, Math.round(element.clientHeight * 0.6));
         const maximum = Math.max(0, element.scrollHeight - element.clientHeight);
-        element.scrollTop = Math.max(
-          0,
-          Math.min(maximum, element.scrollTop + (code === KEY.DOWN ? step : -step)),
-        );
+        element.scrollTop =
+          amount === LIST_BOUNDARY_STEP
+            ? code === KEY.DOWN ? maximum : 0
+            : Math.max(
+                0,
+                Math.min(maximum, element.scrollTop + (code === KEY.DOWN ? step : -step) * amount),
+              );
         measure();
       }
     };
@@ -334,6 +347,9 @@ function PlaybackDetailsContent({
     focusArtwork,
     focusCopy,
     measure,
+    listStep,
+    target.playlistId,
+    target.id,
   ]);
 
   const overflowing = scroll.content > scroll.height && scroll.height > 0;

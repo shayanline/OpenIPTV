@@ -678,6 +678,12 @@ if (child.exitCode !== null) {
 }
 
 await cdp.send("Page.enable");
+if (has("bench") || quick) {
+  // Observe input before application handlers can consume it.
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: readFileSync(join(here, "bench.js"), "utf8"),
+  });
+}
 await cdp.send("Runtime.enable");
 await cdp.send("Network.enable");
 if (measurementNetwork) {
@@ -806,6 +812,7 @@ await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
     if (${measuring}) {
       settings.panelTimeout = 0;
       settings.showClock = false;
+      if (${isolatedNetwork}) settings.updateMode = "off";
       /* Its own try, because this script runs on every new document and about:blank has an
          opaque origin where sessionStorage throws SecurityError. Inside the outer try that
          threw before the playlist was written, and every run opened with "could not seed a
@@ -1809,7 +1816,8 @@ if (has("bench") || quick) {
         activePlaylistId: "sim-xtream",
         resumeLast: true,
         panelTimeout: 0,
-        showClock: false
+        showClock: false,
+        updateMode: ${JSON.stringify(isolatedNetwork ? "off" : "notify")}
       }));
       localStorage.setItem("openiptv.personal", JSON.stringify({
         favourites: [],
@@ -1892,6 +1900,17 @@ if (has("bench") || quick) {
     const liveSetupSeeks = await ev("window.__openiptvTvFaults.snapshot().seeks.length");
     await press("right");
     await waitUntil("!!document.querySelector('.playback-deck .seekbar [role=\"slider\"]')");
+    await press("up");
+    await press("right");
+    await requireScreen(
+      `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks)}`,
+      "Live seek preview pauses without seeking",
+    );
+    await press("back");
+    await requireScreen(
+      `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks)}`,
+      "Return cancels Live seek and keeps normal seekbar focus",
+    );
     await clickNamed("Go live");
     await requireScreen(
       `(() => {
@@ -1923,6 +1942,7 @@ if (has("bench") || quick) {
     await waitUntil("!!document.querySelector('.search-field')");
     for (const ch of "3199")
       await cdp.send("Input.dispatchKeyEvent", { type: "char", text: ch });
+    await press("enter");
     await waitUntil(`(() => {
     var row = document.querySelector('.list .row-label');
     return row && row.textContent === 'Live Channel 3199';
@@ -2149,6 +2169,26 @@ if (has("bench") || quick) {
     "window.__openiptvTvFaults.snapshot().connections",
   );
   await press("right");
+  await requireScreen(
+    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
+    "Finite seek preview before confirmation",
+  );
+  await press("back");
+  await requireScreen(
+    `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
+    "Return cancels finite seek and keeps normal seekbar focus",
+  );
+  await press("right");
+  await requireScreen(
+    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
+    "Restored finite seek preview before confirmation",
+  );
+  await press("enter");
+  await requireScreen(
+    `window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 1}`,
+    "Fresh Tizen decoder for the first confirmed seek",
+  );
+  await ev("window.__openiptvTvFaults.completePrepare(); true");
   await waitUntil(
     "window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'PLAYING'",
   );
@@ -2161,10 +2201,19 @@ if (has("bench") || quick) {
   await press("back");
   await waitUntil("!document.querySelector('.playback-deck')");
   await press("right");
-  await waitUntil(
-    "window.__openiptvTvFaults.snapshot().seeks.length === 2 && window.webapis.avplay.getState() === 'PAUSED'",
+  await requireScreen(
+    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 1}`,
+    "Paused finite seek preview before confirmation",
   );
   await press("enter");
+  await requireScreen(
+    `window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 2}`,
+    "Fresh Tizen decoder for the second confirmed seek",
+  );
+  await ev("window.__openiptvTvFaults.completePrepare(); true");
+  await waitUntil(
+    "window.__openiptvTvFaults.snapshot().seeks.length === 2 && window.webapis.avplay.getState() === 'PLAYING'",
+  );
   await waitUntil("!!document.querySelector('.playback-deck')");
   await press("back");
   await waitUntil("!document.querySelector('.playback-deck')");
@@ -2174,9 +2223,9 @@ if (has("bench") || quick) {
   const quickSeekCause = await ev(
     "document.querySelector('.playback-info.visible').getAttribute('data-recovery-cause')",
   );
-  if (quickSeekConnections !== quickSeekConnectionsBefore || quickSeekCause !== "") {
+  if (quickSeekConnections !== quickSeekConnectionsBefore + 2 || quickSeekCause !== "") {
     throw new Error(
-      `The quick seek journey changed connections from ${quickSeekConnectionsBefore} to ${quickSeekConnections} with recovery cause ${quickSeekCause}.`,
+      `The quick seek journey expected ${quickSeekConnectionsBefore + 2} decoder opens after two confirmed seeks, but observed ${quickSeekConnections} with recovery cause ${quickSeekCause}.`,
     );
   }
   await hold("enter");
@@ -2270,14 +2319,17 @@ if (has("bench") || quick) {
   );
   await hold("enter");
   await waitUntil("!!document.querySelector('.playback-info.visible')");
-  const connectionsAtHide = await ev(
-    "window.__openiptvTvFaults.emitNetworkFault(); window.__openiptvTvFaults.setHidden(true); window.__openiptvTvFaults.snapshot().connections",
+  await ev("window.__openiptvTvFaults.emitNetworkFault(); true");
+  await requireScreen(
+    `window.__openiptvTvFaults.snapshot().connections === ${cancellationStartConnections + 1}
+      && window.webapis.avplay.getState() === 'IDLE'`,
+    "Fault recovery preparation before hiding",
   );
-  if (
-    connectionsAtHide < cancellationStartConnections ||
-    connectionsAtHide > cancellationStartConnections + 1
-  ) {
-    throw new Error("The fault opened an unexpected provider connection before hiding.");
+  const connectionsAtHide = await ev(
+    "window.__openiptvTvFaults.setHidden(true); window.__openiptvTvFaults.snapshot().connections",
+  );
+  if (connectionsAtHide !== cancellationStartConnections + 1) {
+    throw new Error("Hiding the preparing decoder opened an unexpected provider connection.");
   }
   await new Promise((resolve) => setTimeout(resolve, 100));
   const hiddenConnections = await ev("window.__openiptvTvFaults.snapshot().connections");
@@ -2290,13 +2342,13 @@ if (has("bench") || quick) {
     "Coordinated visible recovery prepare",
   );
   await waitUntil(
-    "(() => { var node = document.querySelector('.playback-info.visible[data-recovery-cause]'); return node && node.getAttribute('data-recovery-cause') === 'visibility-restore'; })()",
+    "(() => { var node = document.querySelector('.playback-info.visible[data-recovery-cause]'); return node && node.getAttribute('data-recovery-cause') === ''; })()",
   );
   await ev("window.__openiptvTvFaults.completePrepare(); true");
   await waitUntil("window.webapis.avplay.getState() === 'PLAYING'");
   await requireScreen(
     "(() => { var node = document.querySelector('.playback-info.visible[data-recovery-cause]'); return node && node.getAttribute('data-recovery-cause') === ''; })()",
-    "Cleared visibility recovery cause after playback resumes",
+    "Clean playback after cancelled preparation resumes",
   );
   const restoredConnections = await ev("window.__openiptvTvFaults.snapshot().connections");
   if (restoredConnections !== hiddenConnections + 1) {
@@ -2334,12 +2386,28 @@ if (has("bench") || quick) {
   })()`,
     "Loaded missing metadata detail",
   );
-  const missingMetadataClean = await ev(`(() => {
+  const missingMetadata = await ev(`(() => {
     var detail = document.querySelector('.vod-host:not(.hidden) .vod-details.loaded');
-    return !!detail && !detail.querySelector('.vod-detail-tags > span, .vod-synopsis, .vod-credit');
+    if (!detail) return null;
+    return {
+      tags: Array.prototype.map.call(
+        detail.querySelectorAll('.vod-detail-tags > span'),
+        function (tag) { return tag.textContent.trim(); }
+      ),
+      unsupportedRows: Array.prototype.map.call(
+        detail.querySelectorAll('.vod-detail-genres, .vod-synopsis, .vod-credit'),
+        function (row) { return row.textContent.trim(); }
+      )
+    };
   })()`);
-  if (!missingMetadataClean)
-    throw new Error("Missing metadata journey rendered an invented row.");
+  if (
+    missingMetadata?.tags.length !== 1 ||
+    missingMetadata.tags[0] !== "2026" ||
+    missingMetadata.unsupportedRows.length
+  )
+    throw new Error(
+      `The detail with missing metadata should retain the catalogue year 2026. It rendered ${JSON.stringify(missingMetadata)}.`,
+    );
   xtreamJourneys.complete(XTREAM_JOURNEYS.missingMetadata);
   await press("back");
   await press("back");
@@ -2705,7 +2773,7 @@ if (has("bench") || quick) {
      * would not take as nothing worth interrupting a viewer over, which is the right instinct and
      * the reason this needs asking from outside.
      */
-    const cached = await ev(`(async function () {
+    const cacheState = await ev(`(async function () {
     try {
       var db = await new Promise(function (ok, no) {
         var q = indexedDB.open("openiptv", 1);
@@ -2719,7 +2787,7 @@ if (has("bench") || quick) {
       if (!active || active.id !== "sim-xtream" || active.sourceVersion !== 2 ||
           active.source.server !== ${JSON.stringify(fixtureOrigin)}) {
         db.close();
-        return false;
+        return { cached: false, reason: "fixtureOwnership" };
       }
       var records = await Promise.all(["account", "categories", "live"].map(function (scope) {
         return new Promise(function (ok, no) {
@@ -2730,12 +2798,41 @@ if (has("bench") || quick) {
         });
       }));
       db.close();
+      if (typeof records[0] !== "string" || typeof records[1] !== "string") {
+        return {
+          cached: false,
+          account: typeof records[0] === "string",
+          categories: typeof records[1] === "string"
+        };
+      }
+      var live = records[2];
+      var format = "missing";
+      var count = -1;
+      if (typeof live === "string") {
+        var channels = JSON.parse(live);
+        format = "legacy";
+        if (Array.isArray(channels)) count = channels.length;
+      } else if (live instanceof Blob) {
+        var lines = (await new Response(live).text()).trim().split("\\n");
+        var header = JSON.parse(lines.shift());
+        format = header.format;
+        if (format === 2 && lines.every(function (line) {
+          var channel = JSON.parse(line);
+          return Array.isArray(channel) && channel.length === 7;
+        })) count = lines.length;
+      }
       // The fixture deliberately repeats one stream identifier, which normalization removes.
-      return records.every(function (record) { return typeof record === "string"; })
-        && JSON.parse(records[2]).length === ${XTREAM_FIXTURE.liveCount - 1};
-    } catch (e) { return false; }
+      return {
+        cached: count === ${XTREAM_FIXTURE.liveCount - 1},
+        format: format,
+        liveRows: count,
+        expectedLiveRows: ${XTREAM_FIXTURE.liveCount - 1}
+      };
+    } catch (e) { return { cached: false, reason: "unreadableCache" }; }
   })()`);
+    const cached = !!cacheState?.cached;
     console.log(`\n  requested catalogue cached before launch: ${cached ? "yes" : "no"}`);
+    console.log(`  Cache inspection returned ${JSON.stringify(cacheState)}.`);
     const marks = await launch();
     const expectedLaunch = await ev(`(() => {
       const settings = JSON.parse(localStorage.getItem("openiptv.settings"));
@@ -2810,7 +2907,7 @@ if (has("bench") || quick) {
      */
     if (!cached) {
       failures.push(
-        "the active catalogue was not cached, so every launch fetches it over the network again",
+        "The active catalogue did not satisfy the cached launch precondition.",
       );
     }
     /*

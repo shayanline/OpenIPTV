@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { APP_VERSION } from "../meta";
+import { androidCommand } from "../services/android";
 import { whenIdle } from "../services/idle";
 import { readJSON, write } from "../services/store";
 import {
   channelVersion,
   checkDue,
   compareVersions,
+  currentUpdateChannel,
   fetchManifest,
   isVersion,
   resolveUpdateChannel,
@@ -86,6 +88,18 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       try {
         const channel = await resolveUpdateChannel();
         if (!channel) throw new Error("No update channel");
+        if (channel === "play") {
+          save({ latest: null, notes: [] });
+          set({
+            status: "unknown",
+            latest: null,
+            notes: [],
+            checkedAt: undefined,
+            prompt: false,
+          });
+          if (trigger === "manual") androidCommand({ action: "store" });
+          return;
+        }
         const manifest = await fetchManifest();
         const version = channelVersion(manifest, channel);
         const latest = version && compareVersions(version, APP_VERSION) > 0 ? version : null;
@@ -114,7 +128,12 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   },
 
   showPrompt() {
-    if (get().latest && useSettings.getState().updateMode === "notify") set({ prompt: true });
+    if (
+      currentUpdateChannel() !== "play" &&
+      get().latest &&
+      useSettings.getState().updateMode === "notify"
+    )
+      set({ prompt: true });
   },
 
   dismissPrompt: () => set({ prompt: false }),
@@ -123,7 +142,8 @@ export const useUpdates = create<UpdateState>((set, get) => ({
 /** The dot on Settings stays for as long as an update is available, unless checks are off. */
 export function useUpdateBadge(): boolean {
   const mode = useSettings((state) => state.updateMode);
-  return useUpdates((state) => mode !== "off" && !!state.latest);
+  const play = currentUpdateChannel() === "play";
+  return useUpdates((state) => !play && mode !== "off" && !!state.latest);
 }
 
 /**
@@ -133,16 +153,24 @@ export function useUpdateBadge(): boolean {
  */
 export function scheduleStartupUpdateCheck(delay = 8000): () => void {
   if (!updatesSupported() || useSettings.getState().updateMode === "off") return () => {};
+  let cancelled = false;
   let cancelIdle = () => {};
   const timer = window.setTimeout(() => {
     cancelIdle = whenIdle(() => {
-      if (useSettings.getState().updateMode === "off") return;
-      const updates = useUpdates.getState();
-      if (checkDue(updates.checkedAt, Date.now())) void updates.check("startup");
-      else updates.showPrompt();
+      void resolveUpdateChannel().then(
+        (channel) => {
+          if (cancelled || !channel || useSettings.getState().updateMode === "off") return;
+          const updates = useUpdates.getState();
+          if (channel === "play" || checkDue(updates.checkedAt, Date.now()))
+            void updates.check("startup");
+          else updates.showPrompt();
+        },
+        () => {},
+      );
     }, 10_000);
   }, delay);
   return () => {
+    cancelled = true;
     window.clearTimeout(timer);
     cancelIdle();
   };

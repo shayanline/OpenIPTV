@@ -583,6 +583,8 @@ export function remoteSnapshot(): RemoteSnapshot {
       orderAlphabetical: t("lineup.orderAlphabetical" as MessageKey),
       orderNumber: t("lineup.orderNumber" as MessageKey),
       orderCustom: t("lineup.orderCustom" as MessageKey),
+      orderRating: t("vod.sortRating"),
+      orderReleaseDate: t("vod.sortReleaseDate"),
       screenFit: t("settings.screenFit"),
       auto: t("settings.auto"),
       fill: t("settings.fill"),

@@ -6511,11 +6511,15 @@ test("the order dialog offers the settled option sequence per scope and kind", a
 
   await showKindCategories("movie", "Cinema");
   await drillIntoFirstCategory("Cinema");
-  expect(await orderValues()).toEqual(["provider", "alphabetical", "custom"]);
+  expect(await orderValues()).toEqual([
+    "provider", "alphabetical", "rating", "release-date", "custom",
+  ]);
 
   await showKindCategories("series", "Shows");
   await drillIntoFirstCategory("Shows");
-  expect(await orderValues()).toEqual(["provider", "alphabetical", "custom"]);
+  expect(await orderValues()).toEqual([
+    "provider", "alphabetical", "rating", "release-date", "custom",
+  ]);
 });
 
 test("custom categories form a nested level with working back paths", async () => {

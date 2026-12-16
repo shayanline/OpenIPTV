@@ -80,6 +80,7 @@ export default {
   "vod.sortTitle": "Başlık",
   "vod.sortRating": "Puan",
   "vod.sortReleaseDate": "Yayın tarihi",
+  "vod.sortLastWatched": "Son izlenen",
   "playlist.validating": "Oynatma listesi doğrulanıyor…",
   "playlist.saving": "Oynatma listesi kaydediliyor…",
   "vod.untitled": "Başlıksız",
@@ -266,7 +267,7 @@ export default {
   "settings.stretchHint": "Görüntüyü bozarak ekranı doldurur",
   "settings.continuousReconnect": "Sürekli yeniden bağlanma",
   "settings.continuousReconnectHint":
-    "Birkaç denemeden sonra vazgeçmek yerine canlı kanalı geri yüklemeyi denemeye devam eder.",
+    "Başarısız oynatmayı otomatik olarak yeniden denemeye devam eder.",
   "settings.playbackInfo": "Oynatma bilgileri",
   "settings.playbackInfoHint": "Oynatma ayrıntılarını varsayılan olarak gösterir.",
   "playbackInfo.title": "Oynatma bilgileri",
@@ -385,6 +386,7 @@ export default {
   "search.channelName": "Kanal adı",
   "search.ariaLabel": "Kanalları ada göre ara",
   "picture.connecting": "Bağlanıyor",
+  "picture.retry": "Yeniden denemek için OK tuşuna basın.",
   "picture.connectingPercent": ({ percent }) => `%${percent} bağlanıyor`,
   "picture.slow": "Bu kanal yavaş. Hâlâ deneniyor…",
   "picture.failedAfterRetries":

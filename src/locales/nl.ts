@@ -82,6 +82,7 @@ export default {
   "vod.sortTitle": "Titel",
   "vod.sortRating": "Beoordeling",
   "vod.sortReleaseDate": "Uitgavedatum",
+  "vod.sortLastWatched": "Laatst bekeken",
   "playlist.validating": "Afspeellijst controleren…",
   "playlist.saving": "Afspeellijst opslaan…",
   "vod.untitled": "Zonder titel",
@@ -272,7 +273,7 @@ export default {
   "settings.stretchHint": "Vult het scherm door het beeld te vervormen",
   "settings.continuousReconnect": "Continu opnieuw verbinden",
   "settings.continuousReconnectHint":
-    "Blijft proberen een live-kanaal te herstellen in plaats van na een paar pogingen op te geven.",
+    "Blijft het afspelen automatisch opnieuw proberen als dit mislukt.",
   "settings.playbackInfo": "Afspeelinformatie",
   "settings.playbackInfoHint": "Toon standaard afspeeldetails.",
   "playbackInfo.title": "Afspeelinformatie",
@@ -392,6 +393,7 @@ export default {
   "search.channelName": "Kanaalnaam",
   "search.ariaLabel": "Kanalen op naam zoeken",
   "picture.connecting": "Verbinden",
+  "picture.retry": "Druk op OK om het opnieuw te proberen.",
   "picture.connectingPercent": ({ percent }) => `Verbinden ${percent}%`,
   "picture.slow": "Dit kanaal reageert langzaam. Er wordt nog steeds geprobeerd…",
   "picture.failedAfterRetries":

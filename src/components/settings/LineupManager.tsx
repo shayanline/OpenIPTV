@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useLayoutTask } from "../../hooks/useLayoutTask";
 import { useLocale } from "../../hooks/useLocale";
+import { useListAcceleration } from "../../hooks/useListAcceleration";
 import { KEY, useRemote } from "../../hooks/useRemote";
 import { useSpatialNav } from "../../hooks/useSpatialNav";
 import { useToast } from "../../hooks/useToast";
@@ -340,6 +341,7 @@ function OwnedLineupManager({
   const suppressDragClick = useRef<{ id: string; timer: number } | null>(null);
   const mountedRef = useRef(true);
   const inputEnabledRef = useRef(navigation.inputEnabled);
+  const listStep = useListAcceleration(navigation.inputEnabled);
   inputEnabledRef.current = navigation.inputEnabled;
   const surfaceInputEnabledRef = useRef(navigation.surfaceInputEnabled);
   surfaceInputEnabledRef.current = navigation.surfaceInputEnabled;
@@ -1004,6 +1006,10 @@ function OwnedLineupManager({
           providerOption,
           alphabeticalOption,
           ...(kind === "live" ? [numberOption] : []),
+          ...(kind !== "live" ? [
+            { value: "rating" as LineupOrderMode, label: t("vod.sortRating") },
+            { value: "release-date" as LineupOrderMode, label: t("vod.sortReleaseDate") },
+          ] : []),
           customOption,
         ],
       };
@@ -1691,10 +1697,15 @@ function OwnedLineupManager({
       managerRef.current.querySelectorAll<HTMLButtonElement>(".lineup-sort-row:not(:disabled)"),
     );
     const at = sortRows.indexOf(active);
-    const next = sortRows[at + (code === KEY.UP ? -1 : 1)];
     if (at < 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const amount = listStep(code, event.repeat, `lineup:${sortRows[0]?.dataset.sortId ?? ""}`);
+    if (!amount) return;
+    const index = at + (code === KEY.UP ? -amount : amount);
+    const next =
+      sortRows[event.repeat ? Math.max(0, Math.min(sortRows.length - 1, index)) : index];
+    if (next === active && event.repeat) return;
     if (!next) {
       if (code === KEY.UP && !grabbed) {
         managerRef.current

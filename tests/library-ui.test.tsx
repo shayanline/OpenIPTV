@@ -60,6 +60,7 @@ function libraryFetch(
     emptyDetailOnce?: "movie" | "series";
     failIndexCount?: number;
     unplayableEpisode?: boolean;
+    movieInfo?: unknown;
     seriesInfo?: unknown;
   } = {},
 ) {
@@ -109,7 +110,7 @@ function libraryFetch(
       get_series: options.series ?? [
         { series_id: "200", category_id: "20", name: "Series, exactly" },
       ],
-      get_vod_info: {
+      get_vod_info: options.movieInfo ?? {
         info: { name: "Film, exactly", plot: "A provider supplied plot" },
         movie_data: { stream_id: "100", category_id: "10", container_extension: "mp4" },
       },
@@ -140,7 +141,10 @@ function libraryFetch(
   });
 }
 
-async function mountLibrary(options?: Parameters<typeof libraryFetch>[0]) {
+async function mountLibrary(
+  options?: Parameters<typeof libraryFetch>[0],
+  appOptions: Parameters<typeof mountApp>[1] = {},
+) {
   if (!Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight")) {
     const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!
       .get!;
@@ -153,6 +157,7 @@ async function mountLibrary(options?: Parameters<typeof libraryFetch>[0]) {
   }
   const fetchImplementation = libraryFetch(options);
   const view = await mountApp("", {
+    ...appOptions,
     source: XTREAM_SOURCE,
     fetchImplementation,
   });
@@ -231,6 +236,133 @@ test.each(["Movies", "Series"] as const)(
     ).toBe("Shared name");
     expect(document.querySelector(".poster-card.cursor")).toBeTruthy();
     expect(document.querySelector(".vod-details, .series-details")).toBeNull();
+  },
+);
+
+test.each(["Movies", "Series"] as const)(
+  "%s cards reuse clean detail titles and years while keeping provider fallback names",
+  async (mode) => {
+    const cleanName = mode === "Movies" ? "Clean movie title" : "Clean series title";
+    const year = mode === "Movies" ? "2024" : "2023";
+    const credits = {
+      cast: "سامر المصري، أيمن رضا",
+      director: "زهير قنوع؛ رامي حنا",
+    };
+    const { fetch } = await mountLibrary({
+      movies: [movie(100, "PREFIX: Catalogue title")],
+      series: [{ series_id: "200", category_id: "20", name: "PREFIX: Catalogue title" }],
+      movieInfo: {
+        info: { name: cleanName, releasedate: year, ...credits },
+        movie_data: { stream_id: "100", category_id: "10", container_extension: "mp4" },
+      },
+      seriesInfo: {
+        info: { name: cleanName, releasedate: year, category_id: "20", ...credits },
+        episodes: {
+          "1": [{ id: "201", episode_num: 1, title: "Pilot", container_extension: "mp4" }],
+        },
+      },
+    });
+    await chooseMode(mode);
+    expect(document.querySelector(".vod-catalogue .poster-title")?.textContent).toBe(
+      "PREFIX: Catalogue title",
+    );
+    expect(document.querySelector(".vod-catalogue .poster-meta")?.textContent).toBe("");
+    const detailCalls = () =>
+      fetch.mock.calls.filter(([input]) =>
+        /^(get_vod_info|get_series_info)$/.test(
+          new URL(String(input)).searchParams.get("action") ?? "",
+        ),
+      ).length;
+    expect(detailCalls()).toBe(0);
+
+    await chooseButton(/^PREFIX: Catalogue title/);
+    await vi.waitFor(async () => {
+      await settle(0);
+      expect(document.querySelector(".vod-detail-title")?.textContent).toBe(cleanName);
+    });
+    expect(
+      [...document.querySelectorAll(".vod-credit-names")].map((node) => node.textContent),
+    ).toEqual(["زهير قنوع, رامي حنا", "سامر المصري, أيمن رضا"]);
+
+    press(KEY.BACK);
+    await settle(300);
+    await finishPageEntry();
+
+    expect(document.querySelector(".vod-catalogue .poster-title")?.textContent).toBe(
+      cleanName,
+    );
+    expect(document.querySelector(".vod-catalogue .poster-meta")?.textContent).toBe(year);
+    expect(detailCalls()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const field = screen.getByRole("textbox", { name: `Search ${mode}` });
+    fireEvent.change(field, { target: { value: "Catalogue" } });
+    fireEvent.keyDown(field, { keyCode: KEY.ENTER });
+    await vi.waitFor(async () => {
+      await settle(0);
+      expect(document.querySelector(".vod-search .poster-title")?.textContent).toBe(cleanName);
+    });
+    expect(document.querySelector(".vod-search .poster-meta")?.textContent).toBe(
+      mode === "Movies" ? "Cinema, exactly" : "Shows, exactly",
+    );
+    expect(detailCalls()).toBe(1);
+  },
+);
+
+test.each(["Movies", "Series"] as const)(
+  "%s search cards show their categories instead of years while browsing retains years",
+  async (mode) => {
+    const providerCategories = [
+      { category_id: "10", category_name: "International cinema and television archives" },
+      { category_id: "20", category_name: "Recent releases" },
+    ];
+    const items = ["10", "20", "missing"].map((categoryId, index) => ({
+      ...movie(100 + index, `Matched title ${index}`),
+      series_id: String(200 + index),
+      category_id: categoryId,
+      year: "2026",
+    }));
+    // Keep all three category examples inside the virtual poster window.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(1200);
+    const { useLineup } = await mountLibrary({
+      movieCategories: providerCategories,
+      seriesCategories: providerCategories,
+      movies: items,
+      series: items,
+    });
+    await chooseMode(mode);
+    expect(document.querySelector(".vod-catalogue .poster-meta")?.textContent).toBe("2026");
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const field = screen.getByRole("textbox", { name: `Search ${mode}` });
+    fireEvent.change(field, { target: { value: "Matched title" } });
+    fireEvent.keyDown(field, { keyCode: KEY.ENTER });
+    await vi.waitFor(async () => {
+      await settle(0);
+      expect(document.querySelectorAll(".vod-search .poster-card")).toHaveLength(3);
+    });
+    const cards = [...document.querySelectorAll(".vod-search .poster-card")];
+    const names = [
+      ...providerCategories.map((category) => category.category_name),
+      "Uncategorised",
+    ];
+    for (const [index, card] of cards.entries()) {
+      expect(card.querySelector(".poster-title")?.textContent).toBe(`Matched title ${index}`);
+      expect(card.querySelector(".poster-meta.teleprompter")?.textContent).toBe(names[index]);
+      expect(card.getAttribute("aria-label")).toContain(names[index]);
+      expect(card.getAttribute("aria-label")).not.toContain("2026");
+    }
+
+    const kind = mode === "Movies" ? "movie" : "series";
+    act(() =>
+      useLineup.setState((state) => ({
+        revision: state.revision + 1,
+        categories: state.categories.map((category) =>
+          category.key === `${kind}:10` ? { ...category, name: "Renamed category" } : category,
+        ),
+      })),
+    );
+    expect(cards[0].querySelector(".poster-meta")?.textContent).toBe("Renamed category");
   },
 );
 
@@ -485,7 +617,7 @@ test("VOD sorting is local, immutable, and stable by item key", () => {
   expect(items).toEqual(original);
 });
 
-test("VOD Sort owns Back, resets to the first sorted item, and stays local", async () => {
+test("VOD Sort owns Back and persists the shared category order without provider requests", async () => {
   const view = await mountLibrary({
     movies: [
       { ...movie(100, "Beta"), rating: "7.5", release_date: "2023-01-01" },
@@ -525,6 +657,8 @@ test("VOD Sort owns Back, resets to the first sorted item, and stays local", asy
 
   fireEvent.click(sort);
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Rating" }));
+  await settle(0);
+  expect(view.useLineup.getState().itemOrderModes["movie:10"]).toBe("rating");
   expect(sort.classList.contains("cursor")).toBe(true);
   press(KEY.DOWN);
   expect(document.querySelector(".poster-card.cursor")?.textContent).toContain("Alpha");
@@ -535,6 +669,104 @@ test("VOD Sort owns Back, resets to the first sorted item, and stays local", asy
 
   expect(screen.queryByRole("button", { name: "Filter" })).toBeNull();
   expect(view.fetch.mock.calls.length).toBe(requests);
+});
+
+test.each([
+  ["alphabetical", "Title"],
+  ["rating", "Rating"],
+  ["release-date", "Release date"],
+] as const)("Content settings order %s is reflected by the grid", async (mode, label) => {
+  const view = await mountLibrary({
+    movies: [
+      { ...movie(100, "Beta"), rating: "7", release_date: "2023-01-01" },
+      { ...movie(101, "Alpha"), rating: "9", release_date: "2024-01-01" },
+    ],
+  });
+  await chooseMode("Movies");
+  const { applyLineupMutation } = await import("../src/stores/lineup");
+  await act(async () => {
+    const mutation = applyLineupMutation(view.useLineup.getState().revision, {
+      type: "item-order.mode",
+      categoryKey: "movie:10",
+      mode,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await mutation).ok).toBe(true);
+  });
+  expect(screen.getByRole("button", { name: `Sort: ${label}` })).toBeTruthy();
+  expect(document.querySelector(".poster-card")?.textContent).toContain("Alpha");
+
+  fireEvent.click(screen.getByRole("button", { name: `Sort: ${label}` }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Provider/ }));
+  await settle(0);
+  expect(view.useLineup.getState().itemOrderModes["movie:10"]).toBe("provider");
+  expect(document.querySelector(".poster-card")?.textContent).toContain("Beta");
+});
+
+test("Continue Watching stays newest first while provider categories retain their saved sort", async () => {
+  const view = await mountLibrary({ movies: [movie(100, "Alpha"), movie(101, "Zulu")] });
+  await chooseMode("Movies");
+  fireEvent.click(screen.getByRole("button", { name: /Sort:/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Title" }));
+  await settle(0);
+  const playlistId = view.useLibrary.getState().playlistId;
+  const seed = (id: number, name: string) => ({
+    itemKey: `xtream:${playlistId}:movie:${id}`,
+    playlistId,
+    kind: "movie" as const,
+    providerId: String(id),
+    categoryKey: "movie:10",
+    name,
+    logo: "",
+  });
+  act(() => {
+    view.usePersonal.getState().rememberProgress(seed(100, "Alpha"), 30, 300, "pause", 100);
+    view.usePersonal.getState().rememberProgress(seed(101, "Zulu"), 30, 300, "pause", 200);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Continue watching/i }));
+  await settle(300);
+  expect(screen.getByRole("button", { name: "Sort: Last watched" })).toBeTruthy();
+  expect(document.querySelector(".poster-card")?.textContent).toContain("Zulu");
+  act(() => {
+    view.usePersonal.getState().rememberProgress(seed(100, "Alpha"), 45, 300, "pause", 300);
+  });
+  await settle(0);
+  expect(document.querySelector(".poster-card")?.textContent).toContain("Alpha");
+  expect(view.useLineup.getState().itemOrderModes["movie:10"]).toBe("alphabetical");
+});
+
+test("a failed resume cannot create progress for the next movie from the stale decoder clock", async () => {
+  const view = await mountLibrary(
+    { movies: [movie(100, "Alpha"), movie(101, "Beta")] },
+    { faultPicture: true },
+  );
+  await chooseMode("Movies");
+  const items = view.useLibrary.getState().itemsFor("movie", "movie:10").value;
+  const first = view.useLibrary.getState().progressSeedFor(items[0])!;
+  const second = view.useLibrary.getState().progressSeedFor(items[1])!;
+  act(() => {
+    view.usePersonal.getState().rememberProgress(first, 2018, 6960, "pause", 100);
+    setPlaybackTime(2018, 6960);
+  });
+  fireEvent.click(document.querySelectorAll(".poster-card")[0]);
+  await settle(300);
+  fireEvent.click(screen.getByRole("button", { name: /^Resume/ }));
+  await settle(1100);
+  press(KEY.BACK);
+  await settle(300);
+  if (document.querySelector(".vod-details")) {
+    press(KEY.BACK);
+    await settle(300);
+  }
+  fireEvent.click(document.querySelectorAll(".poster-card")[1]);
+  await settle(300);
+  fireEvent.click(screen.getByRole("button", { name: /^Play/ }));
+  await settle(1100);
+  press(KEY.BACK);
+  await settle(300);
+  expect(view.usePersonal.getState().progressFor(first.itemKey)?.seconds).toBe(2018);
+  expect(view.usePersonal.getState().progressFor(second.itemKey)).toBeUndefined();
+  expect(playCalls[playCalls.length - 1][4]).toBeUndefined();
 });
 
 test.each(["Movies", "Series"] as const)(
@@ -551,6 +783,16 @@ test.each(["Movies", "Series"] as const)(
         category_id: "20",
         name,
       })),
+      movieInfo: {
+        info: { name: "Tile 002", plot: "Original detail plot" },
+        movie_data: { category_id: "10", container_extension: "mp4" },
+      },
+      seriesInfo: {
+        info: { name: "Tile 002", category_id: "20", plot: "Original detail plot" },
+        episodes: {
+          "1": [{ id: "201", episode_num: 1, title: "Pilot", container_extension: "mp4" }],
+        },
+      },
     });
     await chooseMode(mode);
     press(KEY.RIGHT);
@@ -797,6 +1039,40 @@ test.each(["Movies", "Series"] as const)(
   },
 );
 
+test("the Search divider follows category shortcuts appearing and disappearing", () => {
+  const draw = (sources: readonly ("continue" | "favourites")[]) => (
+    <VodCategoryRail
+      items={[
+        ...sources.map((source) => ({ key: `movie:${source}`, name: "", source })),
+        { key: "movie:10", name: "Cinema", source: "provider" },
+      ]}
+      headerIndex={sources.length}
+      cursor={sources.length}
+      selectedKey="movie:10"
+      focused={false}
+      scale={1}
+      onFocus={() => {}}
+      onSelect={() => {}}
+      onSearch={() => {}}
+    />
+  );
+  const view = render(draw([]));
+  const search = view.container.querySelector(".rail-search-row")!;
+  expect(search.classList.contains("separated")).toBe(false);
+  expect(view.getByRole("heading", { name: "Categories" })).toBeTruthy();
+
+  for (const sources of [
+    ["continue"],
+    ["favourites"],
+    ["continue", "favourites"],
+    [],
+  ] as const) {
+    view.rerender(draw(sources));
+    expect(search.classList.contains("separated")).toBe(sources.length > 0);
+    expect(view.getByRole("heading", { name: "Categories" })).toBeTruthy();
+  }
+});
+
 test("returning to the category rail does not replace its saved window before measurement", () => {
   const height = vi.spyOn(viewport, "useViewport").mockReturnValue(840);
   const inputMode = document.documentElement.dataset.inputMode;
@@ -1014,6 +1290,27 @@ test("held poster movement retains overlap and prepares only the final settled w
     view.unmount();
     act(() => vi.advanceTimersByTime(120));
     expect(fixture.load).toHaveBeenCalledTimes(30);
+  } finally {
+    fixture.restore();
+  }
+});
+
+test("a held direction cannot prepare a resting poster window between repeat events", () => {
+  vi.useFakeTimers();
+  const fixture = preparationFixture();
+  const holdActivity = { current: true };
+  try {
+    const props = { ...fixture.props, holdActivity, focused: true, fetchReady: true };
+    const view = render(<PosterGrid {...props} />);
+    view.rerender(<PosterGrid {...props} cursor={24} firstRow={4} />);
+    act(() => vi.advanceTimersByTime(240));
+    expect(fixture.load).toHaveBeenCalledTimes(18);
+    holdActivity.current = false;
+    act(() => vi.advanceTimersByTime(120));
+    expect(fixture.load.mock.calls.slice(18).map(([request]) => request.url)).toEqual(
+      props.items.slice(30, 42).map((item) => item.poster),
+    );
+    view.unmount();
   } finally {
     fixture.restore();
   }
@@ -1299,7 +1596,7 @@ test.each(["Movies", "Series"] as const)(
     expect(heading?.classList.contains("vod-category-title-skeleton")).toBe(true);
     expect(sort.disabled).toBe(true);
     expect(sort.classList.contains("vod-catalogue-action-skeleton")).toBe(true);
-    expect(sort.querySelectorAll(".vod-sort-size")).toHaveLength(4);
+    expect(sort.querySelectorAll(".vod-sort-size")).toHaveLength(6);
     expect(completions.length).toBeGreaterThan(0);
     held = false;
     await act(async () => {
@@ -1310,7 +1607,7 @@ test.each(["Movies", "Series"] as const)(
     expect(document.querySelector(".vod-catalogue-action")).toBe(sort);
     expect(heading?.classList.contains("vod-category-title-skeleton")).toBe(false);
     expect(sort.disabled).toBe(false);
-    expect(sort.querySelectorAll(".vod-sort-size")).toHaveLength(4);
+    expect(sort.querySelectorAll(".vod-sort-size")).toHaveLength(6);
   },
 );
 
@@ -1388,6 +1685,14 @@ test("VOD category rows keep balanced physical insets beside the divider", () =>
   expect(styles).not.toMatch(/\.vod-category-divider \{[^}]*margin:/);
   expect(styles).toMatch(
     /\.vod-rail-heading \{[^}]*height:\s*var\(--vod-rail-row\);[^}]*margin-bottom:\s*0;/,
+  );
+});
+
+test("Search only adds a divider and extra spacing above category shortcuts", () => {
+  const styles = readFileSync("src/styles/app.css", "utf8");
+  expect(styles).not.toMatch(/\.rail-search-row \{[^}]*(?:border-bottom|padding-bottom):/);
+  expect(styles).toMatch(
+    /\.rail-search-row\.separated \{[^}]*padding-bottom:\s*var\(--s2\);[^}]*border-bottom:\s*1px solid var\(--line\);/,
   );
 });
 
@@ -2343,6 +2648,48 @@ test("manual episode selection starts from zero and Back returns to the hidden S
   await settle(0);
   expect(document.querySelector(".series-details")).toBeTruthy();
   expect(document.querySelector(".episode-panel")).toBeTruthy();
+});
+
+test("a failed episode resume cannot overwrite a sibling or its Series continuation", async () => {
+  const view = await mountLibrary(undefined, { faultPicture: true });
+  await chooseMode("Series");
+  await chooseButton(/Series, exactly/);
+  const detail = Object.values(view.useLibrary.getState().seriesDetails)[0]?.value;
+  if (!detail) throw new Error("expected a loaded Series detail");
+  const first = view.useLibrary.getState().progressSeedFor(detail.episodes[0], detail);
+  const second = view.useLibrary.getState().progressSeedFor(detail.episodes[1], detail);
+  if (!first || !second) throw new Error("expected two playable episode progress seeds");
+  act(() => {
+    view.usePersonal.getState().rememberProgress(first, 605, 1800, "pause", 100);
+    setPlaybackTime(605, 1800);
+  });
+  const saved = view.usePersonal.getState().progressFor(first.itemKey);
+  await chooseButton("Resume Season 1, Episode 1 from 10:05");
+  await settle(1100);
+  press(KEY.BACK);
+  await settle(300);
+
+  await chooseButton("Episodes");
+  fireEvent.click(screen.getByRole("tab", { name: "Season 2" }));
+  await settle(0);
+  fireEvent.click(screen.getByRole("option", { name: /Return, exactly/ }));
+  await settle(1100);
+  expect(playCalls[playCalls.length - 1][4]).toBeUndefined();
+  press(KEY.BACK);
+  await settle(300);
+
+  const personal = view.usePersonal.getState();
+  const library = view.useLibrary.getState();
+  expect(personal.progressFor(first.itemKey)).toEqual(saved);
+  expect(personal.progressFor(second.itemKey)).toBeUndefined();
+  expect(library.seriesContinueFor(detail, personal.lastPlayed)).toMatchObject({
+    episode: { key: first.itemKey },
+    resumeAt: 605,
+    reason: "resume",
+  });
+  expect(library.continueWatchingFor(first.playlistId, "series")).toMatchObject([
+    { itemKey: first.itemKey, parentKey: detail.key, seconds: 605 },
+  ]);
 });
 
 test("Series continuation is derived once per input change and keeps playback targets current", async () => {
