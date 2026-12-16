@@ -78,6 +78,7 @@ export default {
   "vod.sortTitle": "Judul",
   "vod.sortRating": "Peringkat",
   "vod.sortReleaseDate": "Tanggal rilis",
+  "vod.sortLastWatched": "Terakhir ditonton",
   "playlist.validating": "Memvalidasi daftar putar…",
   "playlist.saving": "Menyimpan daftar putar…",
   "vod.untitled": "Tanpa judul",
@@ -263,7 +264,7 @@ export default {
   "settings.stretchHint": "Memenuhi layar dengan mengubah bentuk gambar",
   "settings.continuousReconnect": "Sambung ulang terus-menerus",
   "settings.continuousReconnectHint":
-    "Terus mencoba memulihkan saluran langsung alih-alih berhenti setelah beberapa kali percobaan.",
+    "Terus mencoba ulang pemutaran yang gagal secara otomatis.",
   "settings.playbackInfo": "Informasi pemutaran",
   "settings.playbackInfoHint": "Tampilkan detail pemutaran secara default.",
   "playbackInfo.title": "Informasi pemutaran",
@@ -383,6 +384,7 @@ export default {
   "search.channelName": "Nama kanal",
   "search.ariaLabel": "Cari kanal berdasarkan nama",
   "picture.connecting": "Menghubungkan",
+  "picture.retry": "Tekan OK untuk mencoba lagi.",
   "picture.connectingPercent": ({ percent }) => `Menghubungkan ${percent}%`,
   "picture.slow": "Kanal ini lambat. Masih mencoba…",
   "picture.failedAfterRetries":

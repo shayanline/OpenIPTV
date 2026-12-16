@@ -197,7 +197,12 @@ export function parseLineupQuery(value: unknown): RemoteLineupQuery | null {
 
 function orderMode(value: unknown): value is LineupOrderMode {
   return (
-    value === "provider" || value === "alphabetical" || value === "number" || value === "custom"
+    value === "provider" ||
+    value === "alphabetical" ||
+    value === "number" ||
+    value === "custom" ||
+    value === "rating" ||
+    value === "release-date"
   );
 }
 
@@ -530,7 +535,7 @@ async function prepareDomainMutation(
     return { type: mutation.type, section: mutation.section };
   }
   if (mutation.type === "category-order.mode") {
-    if (mutation.mode === "number") return null;
+    if (!["provider", "alphabetical", "custom"].includes(mutation.mode)) return null;
     return { type: mutation.type, section: mutation.section, mode: mutation.mode };
   }
   if (mutation.type === "item-order.reset") {
@@ -550,6 +555,11 @@ async function prepareDomainMutation(
     if (!key || customKey(state, key)) return null;
     const category = managedCategory(state, key);
     if (!category || (mutation.mode === "number" && category.kind !== "live")) return null;
+    if (
+      category.kind === "live" &&
+      (mutation.mode === "rating" || mutation.mode === "release-date")
+    )
+      return null;
     return { type: mutation.type, categoryKey: key, mode: mutation.mode };
   }
   if (mutation.type === "item.place") {

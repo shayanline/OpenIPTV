@@ -71,7 +71,7 @@ afterEach(() => {
   vi.doUnmock("../src/stores/library");
 });
 
-test("finite terminal errors teach Back for both OK and Return", () => {
+test("finite terminal errors teach OK to retry and Return to go back", () => {
   vi.useFakeTimers();
   render(
     <PictureState
@@ -92,6 +92,7 @@ test("finite terminal errors teach Back for both OK and Return", () => {
     "Return",
   ]);
   expect(guide?.textContent).toContain("Back");
+  expect(guide?.textContent).toContain("Retry");
   expect(guide?.textContent).not.toContain("Close the app");
 });
 
@@ -198,10 +199,14 @@ test("Right on a failed picture cannot strand navigation in an invisible deck", 
   press(KEY.RIGHT);
   expect(document.querySelector(".playback-deck")).toBeNull();
   press(KEY.ENTER);
+  await settle(1000);
+  expect(played).toHaveLength(2);
+  expect(panelOpen()).toBe(false);
+  press(KEY.ENTER);
   expect(panelOpen()).toBe(true);
   press(KEY.DOWN);
   await settle(500);
-  expect(played).toHaveLength(1);
+  expect(played).toHaveLength(2);
 });
 
 test("Play and Pause update playback without taking focus from the Live browser", async () => {
@@ -1281,7 +1286,7 @@ test("Back restores the movie search query, selection and rendered window", asyn
   fireEvent.change(input, { target: { value: "Film" } });
   fireEvent.click(document.querySelector<HTMLButtonElement>(".vod-search-submit")!);
   await settle(300);
-  const film = screen.getByRole("button", { name: /^Film$/ });
+  const film = screen.getByRole("button", { name: /^Film\b/ });
   film.focus();
   const index = film.getAttribute("data-poster-index");
   const windowTransform = document.querySelector<HTMLElement>(".poster-grid")!.style.transform;
@@ -1491,8 +1496,12 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   await settle(SEEK_SETTLE_MS - 1);
   expect(seekChanges).toEqual([]);
   await settle(1);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
   press(KEY.BACK);
+  expect(document.querySelector(".playback-deck .seekbar.focused")).toBeTruthy();
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  press(KEY.BACK);
+  expect(document.querySelector(".playback-deck")).toBeNull();
 
   const started = played.length;
   press(KEY.UP);
@@ -1500,6 +1509,7 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   press(KEY.CH_UP);
   press(KEY.CH_DOWN);
   await settle(600);
+  expect(seekChanges).toEqual([]);
   assert.equal(
     played.length,
     started,
@@ -1512,11 +1522,11 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   );
 });
 
-test("the finite seek deck previews reversals immediately and sends only the settled target", async () => {
+test("the finite seek deck previews reversals and sends only the target confirmed with OK", async () => {
   await startMovie();
   press(KEY.RIGHT);
   await settle(SEEK_SETTLE_MS);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
   const seekbar = screen.getByRole("slider");
   expect(seekbar.getAttribute("aria-valuenow")).toBe("10");
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
@@ -1524,40 +1534,49 @@ test("the finite seek deck previews reversals immediately and sends only the set
   press(KEY.RIGHT);
   expect(seekbar.getAttribute("aria-valuenow")).toBe("20");
   await settle(SEEK_SETTLE_MS - 1);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
   press(KEY.RIGHT);
   expect(seekbar.getAttribute("aria-valuenow")).toBe("30");
   await settle(SEEK_SETTLE_MS - 1);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
   press(KEY.LEFT);
   expect(seekbar.getAttribute("aria-valuenow")).toBe("20");
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
 
   await settle(SEEK_SETTLE_MS - 1);
-  expect(seekChanges).toEqual([10]);
+  expect(seekChanges).toEqual([]);
   expect(seekbar.getAttribute("aria-valuenow")).toBe("20");
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
   await settle(1);
-  expect(seekChanges).toEqual([10, 10]);
+  expect(seekChanges).toEqual([]);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(seekChanges).toEqual([20]);
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
 });
 
-test("holding seek from the hidden finite deck preserves its first step and waits for release", async () => {
-  await startMovie();
-  pressDown(KEY.RIGHT);
-  const slider = screen.getByRole("slider");
-  expect(slider.getAttribute("aria-valuenow")).toBe("10");
-  await settle(600);
-  expect(seekChanges).toEqual([]);
-  pressDown(KEY.RIGHT, true);
-  expect(slider.getAttribute("aria-valuenow")).toBe("20");
-  await settle(2000);
-  expect(seekChanges).toEqual([]);
-  release(KEY.RIGHT);
-  await settle(SEEK_SETTLE_MS);
-  expect(seekChanges).toEqual([20]);
-});
+test.each([KEY.RIGHT, KEY.FORWARD])(
+  "holding seek key %s from the hidden finite deck preserves its first step and waits for OK",
+  async (code) => {
+    await startMovie();
+    pressDown(code);
+    const slider = screen.getByRole("slider");
+    expect(slider.getAttribute("aria-valuenow")).toBe("10");
+    await settle(600);
+    expect(seekChanges).toEqual([]);
+    pressDown(code, true);
+    expect(slider.getAttribute("aria-valuenow")).toBe("20");
+    await settle(2000);
+    expect(seekChanges).toEqual([]);
+    release(code);
+    await settle(SEEK_SETTLE_MS);
+    expect(seekChanges).toEqual([]);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(seekChanges).toEqual([20]);
+  },
+);
 
 test("Play or Pause at the finite picture opens the deck", async () => {
   await startMovie();

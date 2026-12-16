@@ -152,9 +152,11 @@ The tag must match `package.json` and pass the [release workflow's version valid
 
 ## Update notifications
 
-The Pages deployment publishes `update.json`, which Samsung and Android TV installations read once a day to tell viewers about a newer version. [scripts/update-manifest.mjs](../scripts/update-manifest.mjs) writes it from the latest published GitHub release and that release's CHANGELOG entry, so a release without a changelog entry fails the Pages job. The Samsung widget and the direct APK are told about every GitHub release.
+The Pages deployment publishes `update.json`, which Samsung installations and direct Android installations read once a day to tell viewers about a newer version. [scripts/update-manifest.mjs](../scripts/update-manifest.mjs) writes it from the latest published GitHub release and that release's CHANGELOG entry, so a release without a changelog entry fails the Pages job. The Samsung widget and the direct APK are told about every GitHub release.
 
-Google Play reviews each upload, so the Play edition is told only about the version in [scripts/google-play.json](../scripts/google-play.json). After a release reaches production on Google Play, set `liveVersion` to that version, merge the change and redeploy Pages with a manual release run that clears `dry-run`.
+Google Play editions open their own Play Store listing when the viewer checks for updates. The store decides availability for the viewer's account, device and testing track. [Google's in app update API](https://developer.android.com/guide/playcore/in-app-updates) does not support Android TV, so these editions do not use the GitHub feed or show the app's automatic check settings. Google Play manages background updates.
+
+The manifest retains its `googlePlay` field for older installations. Its optional value comes from [scripts/google-play.json](../scripts/google-play.json), but it does not drive checks in current Google Play builds.
 
 A Samsung store build would currently show the sideloading guide in Settings > Updates. Give store builds their own update channel before submitting one.
 

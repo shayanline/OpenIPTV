@@ -444,9 +444,90 @@ describe("catalogue normalisation", () => {
       },
     ]);
   });
+
+  test.each(["movie", "series"] as const)(
+    "%s catalogues prefer clean titles, retain fallback names and accept releasedate",
+    async (kind) => {
+      const rows = [
+        {
+          stream_id: "20",
+          series_id: "20",
+          category_id: "8",
+          name: "TOP: Catalogue title",
+          title: "  Clean title  ",
+          year: "invalid",
+          releasedate: "2024-03-02",
+        },
+        {
+          stream_id: "21",
+          series_id: "21",
+          category_id: "8",
+          name: "AR: Original provider name (2023)",
+          title: " ",
+        },
+      ];
+      payloadByAction({
+        authenticate: authentication(),
+        get_vod_streams: rows,
+        get_series: rows,
+      });
+      const session = await authenticateXtream(source);
+      const load = kind === "movie" ? loadXtreamMovies : loadXtreamSeries;
+      const items = await load(session, "playlist-1", "8");
+
+      expect(items.map((item) => [item.name, item.year])).toEqual([
+        ["Clean title", "2024"],
+        ["AR: Original provider name (2023)", ""],
+      ]);
+      const results = await searchXtreamCatalogue(
+        session,
+        "playlist-1",
+        kind,
+        "Clean title",
+        new AbortController().signal,
+      );
+      expect(results.matches.map((item) => item.name)).toEqual(["Clean title"]);
+    },
+  );
 });
 
 describe("details and programme data", () => {
+  test.each([" ", "First Actor Second Actor"])(
+    "detail metadata prefers clean titles and an explicit actors list over cast %j",
+    async (cast) => {
+      payloadByAction({
+        authenticate: authentication(),
+        get_vod_info: {
+          info: { title: " ", name: " ", cast, actors: ["First Actor", "Second Actor"] },
+          movie_data: {
+            stream_id: "20",
+            title: "Clean film",
+            name: "TOP: Catalogue film",
+            releasedate: "2024-03-02",
+          },
+        },
+        get_series_info: {
+          info: { title: "Clean series", name: "AR: Catalogue series", releasedate: "2023" },
+          episodes: {
+            "1": [{ id: "31", episode_num: 1, title: "AR: Catalogue series - S01E01 - Pilot" }],
+          },
+        },
+      });
+      const session = await authenticateXtream(source);
+
+      const film = await loadXtreamMovieDetail(session, "playlist-1", "20");
+      const series = await loadXtreamSeriesDetail(session, "playlist-1", "30");
+
+      expect(film).toMatchObject({
+        name: "Clean film",
+        year: "2024",
+        metadata: { cast: ["First Actor", "Second Actor"] },
+      });
+      expect(series).toMatchObject({ name: "Clean series", year: "2023" });
+      expect(series.episodes[0].name).toBe("Pilot");
+    },
+  );
+
   test.each([
     {},
     { error: "Temporarily unavailable" },

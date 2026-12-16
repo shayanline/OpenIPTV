@@ -648,6 +648,30 @@ test("fails a simulator run when a real Xtream journey does not complete", () =>
   assert.throws(() => tracker.complete("invented journey"), /Unknown or repeated journey/);
 });
 
+test("recorder resets preserve one early observer for consumed remote input", () => {
+  const recorder = readFileSync(join(process.cwd(), "scripts/tv/bench.js"), "utf8");
+  const browser = new EventTarget() as EventTarget & {
+    __bench: { delivered: number; lastKeyAt: number };
+  };
+  const context = { window: browser, performance: { now: () => 1000 } };
+  const sendKey = () => {
+    const event = new Event("keydown");
+    Object.defineProperty(event, "keyCode", { value: 40 });
+    browser.dispatchEvent(event);
+  };
+
+  runInNewContext(recorder, context);
+  runInNewContext(recorder, context);
+  sendKey();
+  assert.equal(browser.__bench.delivered, 1);
+
+  browser.addEventListener("keydown", (event) => event.stopImmediatePropagation(), true);
+  runInNewContext(recorder, context);
+  sendKey();
+  assert.equal(browser.__bench.delivered, 1);
+  assert.equal(browser.__bench.lastKeyAt, 1000);
+});
+
 test("the simulator uses every authoritative Xtream journey label", () => {
   const source = readFileSync(join(process.cwd(), "scripts/tv/sim.mjs"), "utf8");
   for (const key of Object.keys(XTREAM_JOURNEYS)) {

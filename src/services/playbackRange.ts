@@ -5,14 +5,16 @@ export const SEEK_STEP_SECONDS = 10;
 export const SEEK_SETTLE_MS = 375;
 export const SEEK_TIMEOUT_MS = 30000;
 
+const SEEK_REPEAT_MS = 100;
+const SEEK_ACCELERATION_DELAY_MS = 1350;
+const SEEK_ACCELERATION_TIME_CONSTANT_MS = 1450;
+const SEEK_MAX_STEP_SECONDS = 190;
+
 export const seekStepForHold = (heldMs: number): number => {
-  if (heldMs >= 13500) return 600;
-  if (heldMs >= 10000) return 300;
-  if (heldMs >= 7000) return 120;
-  if (heldMs >= 4500) return 60;
-  if (heldMs >= 2500) return 40;
-  if (heldMs >= 1000) return 20;
-  return SEEK_STEP_SECONDS;
+  // Fit the measured YouTube TV ramp without abrupt seek speed tiers.
+  const rampMs = Math.max(0, heldMs - SEEK_ACCELERATION_DELAY_MS);
+  const fraction = 1 - Math.exp(-rampMs / SEEK_ACCELERATION_TIME_CONSTANT_MS);
+  return Math.floor(SEEK_STEP_SECONDS + (SEEK_MAX_STEP_SECONDS - SEEK_STEP_SECONDS) * fraction);
 };
 
 export interface SeekHold {
@@ -33,7 +35,7 @@ export function seekStepFromKey(
     return SEEK_STEP_SECONDS;
   }
   // Time drives acceleration and caps unusually fast remote repeat streams.
-  if (now - hold.steppedAt < 100) return 0;
+  if (now - hold.steppedAt < SEEK_REPEAT_MS) return 0;
   hold.steppedAt = now;
   return seekStepForHold(now - hold.startedAt);
 }

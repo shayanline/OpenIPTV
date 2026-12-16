@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocale } from "../hooks/useLocale";
 import { pointerInputActive, pointerOnly } from "../hooks/usePointerAwake";
 import { KEY, useRemote } from "../hooks/useRemote";
+import { useListAcceleration } from "../hooks/useListAcceleration";
 import type { RemoteAccessControl } from "../hooks/useRemoteAccess";
 import { useSpatialNav } from "../hooks/useSpatialNav";
 import { useToast } from "../hooks/useToast";
@@ -193,6 +194,7 @@ export function Settings({
   const sectionFocusRef = useRef(sectionFocus);
   sectionFocusRef.current = sectionFocus;
   const [inSections, setInSections] = useState(true);
+  const listStep = useListAcceleration(inputEnabled && inSections);
   const [pendingBodyFocus, setPendingBodyFocus] = useState(false);
   const sectionRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement>>>({});
   const [details, setDetails] = useState<DetailEntry[]>([]);
@@ -801,8 +803,12 @@ export function Settings({
            * one row and stopped.
            */
           const at = sections.findIndex((item) => item.id === sectionFocusRef.current);
+          const amount = listStep(code, event.repeat, "settings-sections");
+          if (!amount) return;
           const next =
-            code === KEY.UP ? Math.max(0, at - 1) : Math.min(sections.length - 1, at + 1);
+            code === KEY.UP
+              ? Math.max(0, at - amount)
+              : Math.min(sections.length - 1, at + amount);
           const nextSection = sections[next].id;
           if (nextSection === sectionFocusRef.current) return;
           activateSection(nextSection);
@@ -817,6 +823,7 @@ export function Settings({
       asking,
       inputEnabled,
       inSections,
+      listStep,
       onAppNavigationFocus,
       onClose,
       move,

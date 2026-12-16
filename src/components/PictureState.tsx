@@ -98,6 +98,7 @@ export function PictureState({
             <div className="picture-state-heading-copy">
               <h2 className="picture-state-word">{t(reason.whyKey)}</h2>
               <p className="picture-state-channel">{channel || t("channel.unnamed")}</p>
+              <p className="picture-state-note">{t("picture.retry")}</p>
             </div>
           </div>
         </section>
@@ -107,13 +108,13 @@ export function PictureState({
         <KeyGuide
           className="picture-state-keys ruled"
           items={
-            finite
-              ? [{ keys: ["OK", "Return"], label: t("common.back") }]
-              : [
-                  { keys: ["\u2191", "\u2193"], label: t("common.anotherChannel") },
-                  { keys: ["OK"], label: t("common.select") },
-                  { keys: ["Return"], label: t("common.closeApp") },
-                ]
+            [
+              ...(finite ? [] : [
+                { keys: ["\u2191", "\u2193"], label: t("common.anotherChannel") },
+              ]),
+              { keys: ["OK"], label: t("library.retry") },
+              { keys: ["Return"], label: t(finite ? "common.back" : "common.closeApp") },
+            ]
           }
         />
       </div>

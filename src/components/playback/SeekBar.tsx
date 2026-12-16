@@ -16,6 +16,8 @@ export interface SeekBarProps {
   showGoLive: boolean;
   goLiveFocused: boolean;
   onTarget(target: number): void;
+  onCommit(target: number): void;
+  onCancel(): void;
   onGoLive(): void;
   onFocus(focus: "seek" | "go-live"): void;
 }
@@ -39,6 +41,8 @@ export function SeekBar({
   showGoLive,
   goLiveFocused,
   onTarget,
+  onCommit,
+  onCancel,
   onGoLive,
   onFocus,
 }: SeekBarProps) {
@@ -53,6 +57,7 @@ export function SeekBar({
    * programme still in the window began at now minus the measured span.
    */
   const startLabel = live ? time(new Date(Date.now() - span * 1000)) : clock(position);
+  const previewing = focused && Math.abs(target - position) >= 0.5;
 
   const pointerId = useRef<number | null>(null);
   const point = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -61,11 +66,13 @@ export function SeekBar({
     if (rect.width <= 0) return;
     const ratio = (event.clientX - rect.left) / rect.width;
     const clampedRatio = Math.min(1, Math.max(0, direction === "rtl" ? 1 - ratio : ratio));
-    onTarget(clampSeekTarget(range.startSeconds + clampedRatio * span, range));
+    const next = clampSeekTarget(range.startSeconds + clampedRatio * span, range);
+    onTarget(next);
+    return next;
   };
 
   return (
-    <div className={`seekbar${focused ? " focused" : ""}${disabled ? " disabled" : ""}`}>
+    <div className={`seekbar${focused ? " focused" : ""}${disabled ? " disabled" : ""}${previewing ? " previewing" : ""}`}>
       <span className="seekbar-time seekbar-start">{startLabel}</span>
       <div
         className="seekbar-track"
@@ -80,7 +87,7 @@ export function SeekBar({
         aria-valuenow={Math.floor(target)}
         aria-valuetext={clock(target)}
         onPointerDown={(event) => {
-          if (disabled) return;
+          if (disabled || event.button !== 0 || event.isPrimary === false) return;
           onFocus("seek");
           pointerId.current = event.pointerId;
           event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -91,17 +98,30 @@ export function SeekBar({
         }}
         onPointerUp={(event) => {
           if (pointerId.current !== event.pointerId) return;
-          point(event);
+          const next = point(event);
           pointerId.current = null;
           event.currentTarget.releasePointerCapture?.(event.pointerId);
+          if (next !== undefined) onCommit(next);
         }}
         onPointerCancel={(event) => {
           if (pointerId.current !== event.pointerId) return;
           pointerId.current = null;
           event.currentTarget.releasePointerCapture?.(event.pointerId);
+          onCancel();
+        }}
+        onLostPointerCapture={(event) => {
+          if (pointerId.current !== event.pointerId) return;
+          pointerId.current = null;
+          onCancel();
         }}
       >
         <div className="seekbar-played" style={{ width: `${percent(position)}%` }} />
+        <div
+          className="seekbar-preview-fill"
+          style={{ width: `${percent(focused ? target : position)}%` }}
+          aria-hidden="true"
+        />
+        <div className="seekbar-current" style={pointStyle(position)} aria-hidden="true" />
         <div className="seekbar-thumb" style={pointStyle(focused ? target : position)} />
         <div
           className={`seekbar-target ${focused ? "visible" : ""}`}

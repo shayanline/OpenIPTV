@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import {
   initialVodNavigation,
@@ -12,6 +12,7 @@ import {
 } from "../src/hooks/useVodNavigation";
 import { useContentTransition } from "../src/hooks/useContentTransition";
 import { KEY } from "../src/hooks/useRemote";
+import { LIST_BOUNDARY_STEP } from "../src/hooks/useListAcceleration";
 import { windowOf } from "../src/hooks/useWindowed";
 
 const context = (overrides: Partial<VodNavigationContext> = {}): VodNavigationContext => ({
@@ -108,6 +109,49 @@ test("accelerated grid movement preserves columns until the partial final row", 
   );
   expect(state.zone).toBe("grid");
   expect(state.selectedItemIndex).toBe(1);
+});
+
+test.each(["grid", "search-grid"] as const)(
+  "the five second jump selects the final or first item in the current %s",
+  (zone) => {
+    const items = Array.from({ length: 210 }, (_, index) => `movie:${index}`);
+    const options = context({ posterColumns: 6, itemKeys: items, searchItemKeys: items });
+    let state = reduceVodNavigation(
+      { ...root(), zone: "grid" },
+      { type: "item-focus", index: 2 },
+      options,
+    );
+    if (zone === "search-grid") {
+      state = reduceVodNavigation(state, { type: "search-open" }, options);
+      state = { ...state, zone: "search-grid" };
+    }
+    for (const [code, expected] of [[KEY.DOWN, 209], [KEY.UP, 0], [KEY.UP, 0]]) {
+      state = reduceVodNavigation(
+        state,
+        { type: "key", code, amount: LIST_BOUNDARY_STEP, repeat: true },
+        options,
+      );
+      expect(state.zone).toBe(zone);
+      expect(zone === "grid" ? state.selectedItemIndex : state.search?.itemIndex).toBe(expected);
+      expect(zone === "grid" ? state.selectedItemKey : state.search?.itemKey).toBe(items[expected]);
+    }
+  },
+);
+
+test("the five second category jump stays within the rail and does not open Search", () => {
+  const options = context({
+    categoryKeys: Array.from({ length: 300 }, (_, index) => `movie:category-${index}`),
+  });
+  let state = reduceVodNavigation(root(), { type: "category-focus", index: 1 }, options);
+  for (const [code, expected] of [[KEY.DOWN, 299], [KEY.UP, 0], [KEY.UP, 0]]) {
+    state = reduceVodNavigation(
+      state,
+      { type: "key", code, amount: LIST_BOUNDARY_STEP, repeat: true },
+      options,
+    );
+    expect(state.zone).toBe("rail");
+    expect(state.selectedCategoryKey).toBe(options.categoryKeys[expected]);
+  }
 });
 
 test("VOD grids cross the former page boundary without resetting", () => {
@@ -1548,6 +1592,45 @@ test("category and poster work settle at 150ms then 120ms", () => {
   assert.equal(result.current.posterFetchReady, true);
   unmount();
   vi.useRealTimers();
+});
+
+test("a repeat cadence gap at acceleration does not settle category or poster work", () => {
+  vi.useFakeTimers();
+  const categorySettled = vi.fn();
+  const postersSettled = vi.fn();
+  const keys = Array.from({ length: 100 }, (_, index) => `movie:${index}`);
+  const { result, unmount } = renderHook(() =>
+    useVodNavigation({
+      ...context({ categoryKeys: keys }),
+      mode: "movie",
+      onCategorySettled: categorySettled,
+      onQuerySettled: () => undefined,
+      onPosterSettled: postersSettled,
+      onActivate: () => undefined,
+      onRetry: () => undefined,
+      onRequestExit: () => undefined,
+    }),
+  );
+  try {
+    act(() => result.current.handleKey(KEY.DOWN, new KeyboardEvent("keydown")));
+    for (let elapsed = 100; elapsed <= 1900; elapsed += 100) {
+      act(() => {
+        vi.advanceTimersByTime(100);
+        result.current.handleKey(KEY.DOWN, new KeyboardEvent("keydown", { repeat: true }));
+      });
+    }
+    act(() => vi.advanceTimersByTime(200));
+    expect(categorySettled).not.toHaveBeenCalled();
+    expect(postersSettled).not.toHaveBeenCalled();
+    act(() => result.current.handleKey(KEY.DOWN, new KeyboardEvent("keydown", { repeat: true })));
+    act(() => fireEvent.keyUp(window, { keyCode: KEY.DOWN }));
+    act(() => vi.advanceTimersByTime(270));
+    expect(categorySettled).toHaveBeenCalledTimes(1);
+    expect(postersSettled).toHaveBeenCalled();
+  } finally {
+    unmount();
+    vi.useRealTimers();
+  }
 });
 
 test("initial mount arms poster readiness at 120ms without any interaction", () => {

@@ -29,7 +29,7 @@ import { cssEnterEasing } from "../../services/metrics";
 import { Artwork } from "../Artwork";
 import { Icon } from "../Icon";
 import { ScrollIndicator } from "../ScrollIndicator";
-import { Text } from "../Text";
+import { createMarqueeGroup, Text } from "../Text";
 
 export interface PosterItem {
   key: string;
@@ -66,6 +66,7 @@ const PosterCell = memo(function PosterCell({
   onFocus,
   onActivate,
 }: PosterCellProps) {
+  const marqueeGroup = useMemo(createMarqueeGroup, []);
   const rating = item.rating ? t("vod.rating", { rating: item.rating }) : "";
   const favourite = item.favourite ? t("vod.inFavourites") : "";
   const label = [item.title || t("vod.untitled"), item.metadata, rating, favourite]
@@ -123,8 +124,15 @@ const PosterCell = memo(function PosterCell({
           className="poster-title"
           marquee
           active={selected}
+          marqueeGroup={marqueeGroup}
         />
-        <span className="poster-meta">{item.metadata}</span>
+        <Text
+          value={item.metadata}
+          className="poster-meta"
+          marquee
+          active={selected}
+          marqueeGroup={marqueeGroup}
+        />
         {item.rating && (
           <span className="poster-rating" title={rating}>
             <Icon name="star" />
@@ -147,6 +155,7 @@ export interface PosterGridProps {
   focused: boolean;
   fetchReady: boolean;
   artworkActive: boolean;
+  holdActivity?: { current: boolean };
   scale: number;
   columns: number;
   onFocus: (index: number) => void;
@@ -168,6 +177,7 @@ export function PosterGrid({
   focused,
   fetchReady,
   artworkActive,
+  holdActivity,
   scale,
   columns,
   onFocus,
@@ -232,9 +242,17 @@ export function PosterGrid({
 
   useEffect(() => {
     if (!artworkActive || resourceState !== "loaded" || preparationReady) return;
-    const timer = window.setTimeout(() => setSettledPreparation(preparationSignature), 120);
+    let timer: number;
+    const settle = () => {
+      if (holdActivity?.current) {
+        timer = window.setTimeout(settle, 120);
+        return;
+      }
+      setSettledPreparation(preparationSignature);
+    };
+    timer = window.setTimeout(settle, 120);
     return () => window.clearTimeout(timer);
-  }, [artworkActive, resourceState, preparationReady, preparationSignature]);
+  }, [artworkActive, resourceState, preparationReady, preparationSignature, holdActivity]);
 
   useEffect(() => {
     const previous = preparedPosters.current;

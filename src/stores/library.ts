@@ -17,6 +17,7 @@ import {
   loadXtreamSeries,
   loadXtreamSeriesDetail,
   searchXtreamCatalogue,
+  splitCreditNames,
   XtreamRequestError,
   type XtreamCategory,
   type XtreamContentKind,
@@ -289,6 +290,24 @@ function categoryId(categoryKey: string, kind: LibraryKind): string {
   return categoryKey.startsWith(`${kind}:`) ? categoryKey.slice(kind.length + 1) : "";
 }
 
+export function withLibraryMetadata<T extends LibraryItem>(
+  item: T,
+  detail?: Pick<LibraryItem, "name" | "year">,
+): T {
+  const name = detail?.name || item.name;
+  const year = detail?.year || item.year;
+  return name === item.name && year === item.year ? item : { ...item, name, year };
+}
+
+function withLoadedMetadata(item: LibraryItem): LibraryItem {
+  const state = useLibrary.getState();
+  const detail =
+    "streamId" in item
+      ? state.movieDetails[item.key]?.value
+      : state.seriesDetails[item.key]?.value;
+  return withLibraryMetadata(item, detail);
+}
+
 function libraryItem(itemKey: string): LibraryItem | undefined {
   const state = useLibrary.getState();
   for (const frame of [
@@ -296,14 +315,14 @@ function libraryItem(itemKey: string): LibraryItem | undefined {
     ...Object.values(state.searchItems),
   ]) {
     const item = frame.items.find((candidate) => candidate.key === itemKey);
-    if (item) return item;
+    if (item) return withLoadedMetadata(item);
   }
   if (selected) {
     const prefix = `${selectionKey(selected)}:`;
     for (const [key, result] of queryCache) {
       if (!key.startsWith(prefix)) continue;
       const item = result.matches.find((candidate) => candidate.key === itemKey);
-      if (item) return item;
+      if (item) return withLoadedMetadata(item);
     }
   }
   return undefined;
@@ -409,6 +428,24 @@ function hasDetailData(
     (Array.isArray(value.seasons) && value.seasons.length > 0) ||
     (Array.isArray(value.episodes) && value.episodes.length > 0)
   );
+}
+
+function detailWithFallbacks<T extends XtreamMovieDetail | XtreamSeriesDetail>(
+  detail: T,
+  summary: LibraryItem | undefined,
+): T {
+  // Older cached details may still hold a whole credit list in one array entry.
+  const cast = detail.metadata.cast.flatMap(splitCreditNames).slice(0, 10);
+  const director = splitCreditNames(detail.metadata.director).join(", ");
+  return {
+    ...detail,
+    name: detail.name || summary?.name || "",
+    year: detail.year || summary?.year || "",
+    logo: detail.logo || summary?.logo || "",
+    cast: cast.join(", "),
+    director,
+    metadata: { ...detail.metadata, cast, director },
+  };
 }
 
 function abortRequests() {
@@ -1075,13 +1112,13 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       index.state === "loaded" ||
       (index.state === "empty" && loadedSearches.has(`${selectionKey(playlist)}:${kind}`))
     )
-      return searchVodItems(index.items, query);
+      return searchVodItems(index.items.map(withLoadedMetadata), query);
     const key = `${selectionKey(playlist)}:${kind}:${query.trim().toLowerCase()}`;
     const held = queryCache.get(key);
     if (held) {
       queryCache.delete(key);
       queryCache.set(key, held);
-      return held;
+      return { ...held, matches: held.matches.map(withLoadedMetadata) };
     }
     const owned = generation;
     const controller = new AbortController();
@@ -1102,7 +1139,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         throw new XtreamRequestError("aborted");
       queryCache.set(key, result);
       while (queryCache.size > 6) queryCache.delete(queryCache.keys().next().value!);
-      return result;
+      return { ...result, matches: result.matches.map(withLoadedMetadata) };
     } finally {
       controllers.delete(controller);
       signal.removeEventListener("abort", abort);
@@ -1315,11 +1352,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           );
           if (owned !== generation || controller.signal.aborted) return;
           const summary = libraryItem(movieKey);
-          const value = {
-            ...detail,
-            name: detail.name || summary?.name || "",
-            logo: detail.logo || summary?.logo || "",
-          };
+          const value = detailWithFallbacks(detail, summary);
           set({
             movieDetails: { ...get().movieDetails, [movieKey]: { state: "loaded", value } },
           });
@@ -1345,10 +1378,11 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const fromCache = await cached<XtreamMovieDetail>(key);
       if (owned !== generation) return;
       if (fromCache && hasDetailData(fromCache)) {
+        const value = detailWithFallbacks(fromCache, libraryItem(movieKey));
         set({
           movieDetails: {
             ...get().movieDetails,
-            [movieKey]: { state: "loaded", value: fromCache },
+            [movieKey]: { state: "loaded", value },
           },
         });
         if (!fresh(key)) refreshWhenIdle(key, owned, refresh);
@@ -1394,11 +1428,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
           );
           if (owned !== generation || controller.signal.aborted) return;
           const summary = libraryItem(seriesKey);
-          const value = {
-            ...detail,
-            name: detail.name || summary?.name || "",
-            logo: detail.logo || summary?.logo || "",
-          };
+          const value = detailWithFallbacks(detail, summary);
           set({
             seriesDetails: { ...get().seriesDetails, [seriesKey]: { state: "loaded", value } },
           });
@@ -1426,7 +1456,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       if (owned !== generation) return;
       if (fromCache && hasDetailData(fromCache)) {
         const value = {
-          ...fromCache,
+          ...detailWithFallbacks(fromCache, libraryItem(seriesKey)),
           seasons: [...fromCache.seasons].sort(compareXtreamSeasonKeys),
         };
         set({
@@ -1512,15 +1542,27 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     if (categoryKey === `${kind}:continue`) {
       const value = continueWatching(usePersonal.getState().progress, get().playlistId, kind)
         .map(progressItem)
-        .filter((item): item is LibraryItem => item !== null);
+        .filter((item): item is LibraryItem => item !== null)
+        .map(withLoadedMetadata);
       return { state: value.length ? "loaded" : "empty", value, stale: false };
     }
     if (categoryKey === `${kind}:favourites`) {
       const value = usePersonal
         .getState()
         .favourites.filter((item) => item.playlistId === get().playlistId && item.kind === kind)
-        .map(favouriteItem);
-      return { state: value.length ? "loaded" : "empty", value, stale: false };
+        .map(favouriteItem)
+        .map(withLoadedMetadata);
+      return {
+        state: value.length ? "loaded" : "empty",
+        value: orderedCategoryItems(
+          categoryKey,
+          value,
+          (item) => item.key,
+          (item) => item.name,
+          (item) => ({ rating: item.rating, year: item.year }),
+        ),
+        stale: false,
+      };
     }
     const index = get().searchItems[kind];
     const indexed = !!selected && loadedSearches.has(`${selectionKey(selected)}:${kind}`);
@@ -1540,9 +1582,10 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       state: frame.state === "too-large" ? "failed" : frame.state,
       value: orderedCategoryItems(
         categoryKey,
-        frame.items,
+        frame.items.map(withLoadedMetadata),
         (item) => item.key,
         (item) => item.name,
+        (item) => ({ rating: item.rating, year: item.year }),
       ),
       stale: staleResources.has(categoryKey) || (indexed && staleResources.has(`${kind}:all`)),
       ...(resourceError(frame) ? { error: resourceError(frame) } : {}),

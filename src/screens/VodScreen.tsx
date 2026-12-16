@@ -20,6 +20,7 @@ import { VodSearch } from "../components/vod/VodSearch";
 import { pointerOnly } from "../hooks/usePointerAwake";
 import { useLocale } from "../hooks/useLocale";
 import { KEY } from "../hooks/useRemote";
+import { LIST_BOUNDARY_STEP } from "../hooks/useListAcceleration";
 import { useLongPress } from "../hooks/useLongPress";
 import {
   useVodNavigation,
@@ -28,6 +29,7 @@ import {
   type VodOrigin,
 } from "../hooks/useVodNavigation";
 import { posterColumnsForViewport } from "../hooks/useWindowed";
+import { orderedItems, type LineupOrderMode } from "../services/lineup";
 import { recordFromEntries } from "../services/record";
 import { searchNamedItems, searchVodItems, type SearchResults } from "../services/search";
 import type { AppMode, SurfaceKeyHandler } from "../services/surfaceStack";
@@ -45,6 +47,7 @@ import {
   type LibraryResource,
   type VodCategoryRow,
   useLibrary,
+  withLibraryMetadata,
 } from "../stores/library";
 import { applyLineupMutation, useLineup } from "../stores/lineup";
 import {
@@ -121,7 +124,22 @@ const EMPTY_LIBRARY_SEARCH_ITEMS: Record<LibraryKind, LibraryList<LibraryItem>> 
   movie: { state: "empty", items: [] },
   series: { state: "empty", items: [] },
 };
-export type VodSort = "provider" | "title" | "rating" | "release-date";
+export type VodSort =
+  | "provider"
+  | "title"
+  | "rating"
+  | "release-date"
+  | "last-watched"
+  | "custom";
+
+const VOD_SORT_LABELS = {
+  provider: "vod.sortProvider",
+  title: "vod.sortTitle",
+  rating: "vod.sortRating",
+  "release-date": "vod.sortReleaseDate",
+  "last-watched": "vod.sortLastWatched",
+  custom: "lineup.orderCustom",
+} as const;
 
 type VodViewItem = Pick<LibraryItem, "key" | "name" | "rating" | "year">;
 
@@ -134,16 +152,16 @@ export function availableVodSorts(items: readonly VodViewItem[]): VodSort[] {
 }
 
 export function applyVodView<T extends VodViewItem>(items: readonly T[], sort: VodSort): T[] {
-  if (sort === "provider") return items.slice();
-  const providerOrder = new Map(items.map((item, index) => [item.key, index]));
-  return items.slice().sort((left, right) => {
-    let compared = 0;
-    if (sort === "title") compared = left.name.localeCompare(right.name);
-    else if (sort === "rating") compared = Number(right.rating || 0) - Number(left.rating || 0);
-    else compared = Number.parseInt(right.year, 10) - Number.parseInt(left.year, 10);
-    if (!Number.isFinite(compared)) compared = 0;
-    return compared || (providerOrder.get(left.key) ?? 0) - (providerOrder.get(right.key) ?? 0);
-  });
+  return orderedItems(
+    items,
+    sort === "title" ? "alphabetical" : sort === "last-watched" ? "provider" : sort,
+    "en",
+    [],
+    (item) => item.key,
+    (item) => item.name,
+    undefined,
+    (item) => ({ rating: item.rating, year: item.year }),
+  );
 }
 
 const searchColumnsForViewport = (width: number) =>
@@ -153,6 +171,7 @@ const posterItems = (
   items: readonly LibraryItem[],
   favourites: ReadonlySet<string>,
   progress: ReadonlyMap<string, ResolvedPlaybackProgress>,
+  metadataFor?: (item: LibraryItem) => string,
 ): PosterItem[] =>
   items.map((item) => {
     const saved = progress.get(item.key);
@@ -161,7 +180,7 @@ const posterItems = (
       kind: "streamId" in item ? "movie" : "series",
       title: item.name,
       poster: item.logo,
-      metadata: item.year,
+      metadata: metadataFor ? metadataFor(item) : item.year,
       rating: item.rating,
       favourite: favourites.has(item.key),
       ...(saved?.duration
@@ -218,6 +237,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   );
   const movieDetails = useLibrary((state) => state.movieDetails);
   const seriesDetails = useLibrary((state) => state.seriesDetails);
+  const detailsForMode = mode === "movie" ? movieDetails : seriesDetails;
   const categoriesFor = useLibrary((state) => state.categoriesFor);
   const itemsFor = useLibrary((state) => state.itemsFor);
   const loadCategories = useLibrary((state) => state.loadCategories);
@@ -294,14 +314,13 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   const [searchColumns, setSearchColumns] = useState(() =>
     searchColumnsForViewport(window.innerWidth),
   );
-  const [sortByMode, setSortByMode] = useState<Record<"movie" | "series", VodSort>>({
-    movie: "provider",
-    series: "provider",
-  });
   const [cataloguePopup, setCataloguePopup] = useState(false);
   const [popupIndex, setPopupIndex] = useState(0);
-  const selectedSort = sortByMode[mode];
-  const pendingSortReset = useRef<{ mode: "movie" | "series"; sort: VodSort } | null>(null);
+  const pendingSortReset = useRef<{
+    mode: "movie" | "series";
+    categoryKey: string;
+    sort: VodSort;
+  } | null>(null);
   const favouriteKeys = useMemo(
     () =>
       new Set(
@@ -329,6 +348,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   const loadedMode = useRef<"movie" | "series">(mode);
   const {
     categories,
+    categoryNames,
     categoryKeys,
     categoryResources,
     viewedItemsByCategory,
@@ -347,7 +367,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     );
     const viewedItemsByCategory = recordFromEntries(
       Object.entries(categoryResources).map(
-        ([key, resource]) => [key, applyVodView(resource.value, selectedSort)] as const,
+        ([key, resource]) => [key, resource.value] as const,
       ),
     );
     const itemKeysByCategory = recordFromEntries(
@@ -357,6 +377,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     );
     return {
       categories,
+      categoryNames: new Map(allCategories.map((category) => [category.key, category.name])),
       categoryKeys: categories.map((category) => category.key),
       categoryResources,
       viewedItemsByCategory,
@@ -370,7 +391,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     libraryCategories,
     libraryCategoryItems,
     librarySearchItems,
-    selectedSort,
+    detailsForMode,
     favourites,
     progress,
     lastPlayed,
@@ -451,15 +472,21 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
       | undefined;
     return (query: string) => {
       if (!cached || cached.query !== query) {
-        const result =
+        const found =
           queryReply?.kind === kind && queryReply.query === query
             ? queryReply.result
             : searchVodItems(searchIndex.value, query);
+        const result = {
+          ...found,
+          matches: found.matches.map((item) =>
+            withLibraryMetadata(item, detailsForMode[item.key]?.value),
+          ),
+        };
         cached = { query, result, keys: result.matches.map((item) => item.key) };
       }
       return cached;
     };
-  }, [kind, queryReply, searchIndex.value]);
+  }, [kind, queryReply, searchIndex.value, detailsForMode]);
   const categorySearchForQuery = useMemo(() => {
     const searchable = categories.filter((category) => category.source === "provider");
     let cached:
@@ -578,6 +605,10 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     onAppNavigationFocus,
     onSummaryScroll: (delta) => {
       const target = document.querySelector<HTMLElement>(".episode-preview-copy");
+      if (target && Math.abs(delta) === LIST_BOUNDARY_STEP) {
+        target.scrollTop = delta > 0 ? target.scrollHeight - target.clientHeight : 0;
+        return;
+      }
       target?.scrollBy({
         top: delta * 112,
         behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
@@ -604,6 +635,12 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
 
   const displayedKey =
     navigation.state.displayedCategoryKey || categories[0]?.key || `${kind}:all`;
+  const lineupState = useLineup.getState();
+  const orderMode = lineupState.playlistId === playlist.id
+    ? lineupState.itemOrderModes[displayedKey] ?? "provider"
+    : "provider";
+  const selectedSort: VodSort =
+    orderMode === "alphabetical" ? "title" : orderMode === "number" ? "provider" : orderMode;
   const categoryResource =
     categoryResources[displayedKey] ?? library.itemsFor(kind, displayedKey);
   const categoryItems = viewedItemsByCategory[displayedKey] ?? categoryResource.value;
@@ -644,8 +681,14 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     [categoryItems, favouriteKeys, progressByKey],
   );
   const searchCards = useMemo(
-    () => posterItems(searchResult.matches, favouriteKeys, progressByKey),
-    [favouriteKeys, progressByKey, searchResult.matches],
+    () =>
+      posterItems(
+        searchResult.matches,
+        favouriteKeys,
+        progressByKey,
+        (item) => categoryNames.get(item.categoryKey) || t("vod.uncategorised"),
+      ),
+    [categoryNames, favouriteKeys, progressByKey, searchResult.matches, t],
   );
 
   useEffect(() => {
@@ -963,9 +1006,14 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     }
   }, [navigation.state.episodes?.open, seriesDetail?.value]);
 
-  const sortOptions = useMemo(
-    () => availableVodSorts(categoryResource.value),
-    [categoryResource.value],
+  const sortOptions = useMemo<VodSort[]>(
+    () => {
+      if (displayedKey === `${kind}:continue`) return ["last-watched"];
+      const options = availableVodSorts(categoryResource.value);
+      if (!options.includes(selectedSort)) options.push(selectedSort);
+      return options;
+    },
+    [categoryResource.value, displayedKey, kind, selectedSort],
   );
   const categoryLoading =
     categoryResource.state === "loading" || categoryResource.state === "idle";
@@ -1002,23 +1050,42 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     navigation.state.selectedCategoryKey,
     navigation.state.zone,
   ]);
-  const effectiveSort = sortOptions.includes(selectedSort) ? selectedSort : "provider";
+  const effectiveSort = sortOptions.includes(selectedSort) ? selectedSort : sortOptions[0];
   useLayoutEffect(() => {
     const pending = pendingSortReset.current;
-    if (pending?.mode !== mode || pending.sort !== selectedSort) return;
+    if (
+      pending?.mode !== mode ||
+      pending.categoryKey !== displayedKey ||
+      pending.sort !== selectedSort
+    ) {
+      return;
+    }
     pendingSortReset.current = null;
     navigationRef.current?.resetItems();
-  }, [mode, selectedSort]);
+  }, [mode, displayedKey, selectedSort]);
 
   const choosePopupOption = useCallback(
     (index: number) => {
       const option = sortOptions[index];
       if (!option) return;
-      if (option !== selectedSort) pendingSortReset.current = { mode, sort: option };
-      setSortByMode((current) => ({ ...current, [mode]: option }));
       setCataloguePopup(false);
+      if (option === "last-watched" || option === selectedSort) return;
+      const lineup = useLineup.getState();
+      if (lineup.playlistId !== playlist.id) return;
+      const saved: LineupOrderMode = option === "title" ? "alphabetical" : option;
+      pendingSortReset.current = { mode, categoryKey: displayedKey, sort: option };
+      void applyLineupMutation(lineup.revision, {
+        type: "item-order.mode",
+        categoryKey: displayedKey,
+        mode: saved,
+      }).then((result) => {
+        if (!result.ok) {
+          pendingSortReset.current = null;
+          onAnnounce?.(t("lineup.persistenceFailed"));
+        }
+      });
     },
-    [mode, selectedSort, sortOptions],
+    [mode, displayedKey, playlist.id, selectedSort, sortOptions, onAnnounce, t],
   );
 
   useEffect(() => {
@@ -1290,16 +1357,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
       ? cards.length
       : displayedCategory?.count;
   const categoryHeadingId = `vod-category-heading-${mode}`;
-  const sortLabel = (sort: VodSort) =>
-    t(
-      sort === "title"
-        ? "vod.sortTitle"
-        : sort === "rating"
-          ? "vod.sortRating"
-          : sort === "release-date"
-            ? "vod.sortReleaseDate"
-            : "vod.sortProvider",
-    );
+  const sortLabel = (sort: VodSort) => t(VOD_SORT_LABELS[sort]);
   const grid = {
     windowKey: `${mode}:${displayedKey}:${navigation.state.memories[mode].posterWindowRevision}`,
     cursor: navigation.state.selectedItemIndex,
@@ -1307,6 +1365,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
     firstRow: navigation.state.memories[mode].firstRow,
     focused: active && (navigation.state.zone === "grid" || navigation.state.zone === "retry"),
     fetchReady: navigation.posterFetchReady,
+    holdActivity: navigation.holdActivity,
     artworkActive:
       visible &&
       (!navigation.state.search ||
@@ -1556,7 +1615,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
                   <Icon name="sort" />
                   <span className="vod-sort-label">
                     <span>{`${t("vod.sort")}: ${sortLabel(effectiveSort)}`}</span>
-                    {(["provider", "title", "rating", "release-date"] as const).map(
+                    {(Object.keys(VOD_SORT_LABELS) as VodSort[]).map(
                       (option) => (
                         <span
                           key={option}

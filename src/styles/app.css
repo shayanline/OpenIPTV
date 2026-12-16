@@ -7231,8 +7231,23 @@ html[dir="rtl"].no-flex-gap .option-picker-text > * + * {
   background: var(--line);
 }
 
+.playback-deck .deck-meta,
+.playback-deck .deck-hairline,
+.playback-deck .deck-controls {
+  transition: opacity var(--t-fast) var(--ease-enter);
+}
+.playback-deck[data-seek-preview] .deck-meta,
+.playback-deck[data-seek-preview] .deck-hairline,
+.playback-deck[data-seek-preview] .deck-controls {
+  opacity: 0.1;
+}
+
 /* The seek bar carries no border: a line inside a box reads as decoration, not position. */
 .seekbar {
+  --seek-thumb-core: 18px;
+  --seek-move: var(--t-fast);
+  /* Held repeats must not restart a decelerating movement on every step. */
+  --seek-ease: linear;
   display: flex;
   align-items: center;
   gap: var(--s3);
@@ -7255,6 +7270,7 @@ html[dir="rtl"].no-flex-gap .option-picker-text > * + * {
   background: rgba(255, 255, 255, 0.14);
 }
 .seekbar-track {
+  touch-action: none;
   outline: none;
   position: relative;
   display: flex;
@@ -7267,19 +7283,33 @@ html[dir="rtl"].no-flex-gap .option-picker-text > * + * {
 .seekbar-track::before {
   content: "";
   width: 100%;
-  height: 4px;
+  height: 8px;
   border-radius: var(--r-pill);
   background: rgba(255, 255, 255, 0.18);
   transition: height var(--t-fast) var(--ease-enter);
 }
-.seekbar-played {
+.seekbar-played,
+.seekbar-preview-fill {
   position: absolute;
   left: 0;
-  height: 4px;
+  height: 8px;
   border-radius: var(--r-pill);
   /* Blue is the playback state. Focus is white, which is why this is not the focus colour. */
   background: var(--accent);
-  transition: height var(--t-fast) var(--ease-enter);
+  transition:
+    height var(--t-fast) var(--ease-enter),
+    width var(--seek-move) var(--seek-ease),
+    opacity var(--t-fast) linear;
+}
+.seekbar-preview-fill {
+  opacity: 0;
+  pointer-events: none;
+}
+.seekbar.previewing .seekbar-played {
+  opacity: 0;
+}
+.seekbar.previewing .seekbar-preview-fill {
+  opacity: 0.45;
 }
 .seekbar-thumb {
   position: absolute;
@@ -7292,25 +7322,52 @@ html[dir="rtl"].no-flex-gap .option-picker-text > * + * {
   transition:
     width var(--t-fast) var(--ease-enter),
     height var(--t-fast) var(--ease-enter),
-    box-shadow var(--t-fast) var(--ease-enter);
+    box-shadow var(--t-fast) var(--ease-enter),
+    left var(--seek-move) var(--seek-ease),
+    right var(--seek-move) var(--seek-ease);
 }
-html[dir="rtl"] .seekbar-played {
+.seekbar-current {
+  position: absolute;
+  top: 50%;
+  width: var(--seek-thumb-core);
+  height: var(--seek-thumb-core);
+  border-radius: 50%;
+  background: #949494;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    left var(--seek-move) var(--seek-ease),
+    right var(--seek-move) var(--seek-ease),
+    opacity var(--t-fast) linear;
+}
+.seekbar.previewing .seekbar-current {
+  opacity: 1;
+}
+html[dir="rtl"] .seekbar-current {
+  transform: translate(50%, -50%);
+}
+html[dir="rtl"] .seekbar-played,
+html[dir="rtl"] .seekbar-preview-fill {
   right: 0;
   left: auto;
 }
 html[dir="rtl"] .seekbar-thumb {
   transform: translate(50%, -50%);
 }
-html[data-input-mode="remote"] .seekbar.focused .seekbar-track::before,
-html[data-input-mode="remote"] .seekbar.focused .seekbar-played,
+.seekbar.focused .seekbar-track::before,
+.seekbar.focused .seekbar-played,
+.seekbar.focused .seekbar-preview-fill,
 html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-track::before,
-html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-played {
-  height: 6px;
+html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-played,
+html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-preview-fill {
+  height: 14px;
 }
-html[data-input-mode="remote"] .seekbar.focused .seekbar-thumb,
-html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-thumb {
-  width: 18px;
-  height: 18px;
+.seekbar.focused .seekbar-thumb,
+html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-thumb,
+.seekbar.previewing .seekbar-thumb {
+  width: var(--seek-thumb-core);
+  height: var(--seek-thumb-core);
   box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.14);
 }
 .seekbar-target {
@@ -7329,7 +7386,9 @@ html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-thumb {
   transition:
     visibility 0s linear var(--t-fast),
     opacity var(--t-fast) linear,
-    transform var(--t-fast) var(--ease-exit);
+    transform var(--t-fast) var(--ease-exit),
+    left var(--seek-move) var(--seek-ease),
+    right var(--seek-move) var(--seek-ease);
 }
 .seekbar-target.visible {
   visibility: visible;
@@ -7337,7 +7396,9 @@ html[data-input-mode="pointer"] .seekbar:not(.disabled):hover .seekbar-thumb {
   transform: translate(-50%, 0);
   transition:
     opacity var(--t-fast) linear,
-    transform var(--t-fast) var(--ease-enter);
+    transform var(--t-fast) var(--ease-enter),
+    left var(--seek-move) var(--seek-ease),
+    right var(--seek-move) var(--seek-ease);
 }
 html[dir="rtl"] .seekbar-target {
   transform: translate(50%, 6px);
@@ -8864,6 +8925,8 @@ html[dir="rtl"] .vod-catalogue-popup {
 .rail-search-row {
   flex: 0 0 auto;
   margin: 0 var(--s4) var(--s2);
+}
+.rail-search-row.separated {
   padding-bottom: var(--s2);
   border-bottom: 1px solid var(--line);
 }
@@ -9400,6 +9463,7 @@ html[dir="rtl"] .search-prompt .vod-search-content {
   }
   .vod-search .poster-card,
   .vod-search .poster-title,
+  .vod-search .poster-meta,
   .vod-search .poster-art {
     width: 100%;
   }

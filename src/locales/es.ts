@@ -82,6 +82,7 @@ export default {
   "vod.sortTitle": "Título",
   "vod.sortRating": "Valoración",
   "vod.sortReleaseDate": "Fecha de estreno",
+  "vod.sortLastWatched": "Última visualización",
   "playlist.validating": "Validando lista…",
   "playlist.saving": "Guardando lista…",
   "vod.untitled": "Sin título",
@@ -275,7 +276,7 @@ export default {
   "settings.stretchHint": "Rellena la pantalla deformando la imagen",
   "settings.continuousReconnect": "Reconexión continua",
   "settings.continuousReconnectHint":
-    "Sigue intentando restaurar un canal en directo en lugar de rendirse tras varios intentos.",
+    "Reintenta automáticamente la reproducción cuando falla.",
   "settings.playbackInfo": "Información de reproducción",
   "settings.playbackInfoHint": "Mostrar los detalles de reproducción de forma predeterminada.",
   "playbackInfo.title": "Información de reproducción",
@@ -394,6 +395,7 @@ export default {
   "search.channelName": "Nombre del canal",
   "search.ariaLabel": "Buscar canales por nombre",
   "picture.connecting": "Conectando",
+  "picture.retry": "Pulsa OK para volver a intentarlo.",
   "picture.connectingPercent": ({ percent }) => `Conectando ${percent}%`,
   "picture.slow": "Este canal está tardando. Se sigue intentando…",
   "picture.failedAfterRetries":

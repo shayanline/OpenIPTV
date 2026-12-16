@@ -312,6 +312,8 @@
     orderAlphabetical: "Alphabetical",
     orderNumber: "Channel number",
     orderCustom: "Custom Order",
+    orderRating: "Rating",
+    orderReleaseDate: "Release date",
     lineupLive: "Live",
     lineupMovies: "Movies",
     lineupSeries: "Series",
@@ -5369,6 +5371,8 @@
         orderOptions: [
           ["provider", "orderProvider"],
           ["alphabetical", "orderAlphabetical"],
+          ["rating", "orderRating"],
+          ["release-date", "orderReleaseDate"],
           ["custom", "orderCustom"],
         ],
         settingsTitle: "lineupCategorySettings",

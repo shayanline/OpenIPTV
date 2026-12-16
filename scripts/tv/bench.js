@@ -299,14 +299,13 @@ window.__bench = {
     };
   },
 };
-// The permanent one, which outlives each phase and is what quietFor reads.
-window.addEventListener(
-  "keydown",
-  (event) => {
+// Keep the early capture listener when a journey resets the recorder.
+if (!window.__benchKeyListener) {
+  window.__benchKeyListener = (event) => {
     if (event.keyCode === 189) return;
     window.__bench.lastKeyAt = performance.now();
     window.__bench.delivered += 1;
-  },
-  true,
-);
+  };
+  window.addEventListener("keydown", window.__benchKeyListener, true);
+}
 ("installed");

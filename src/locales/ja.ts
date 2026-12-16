@@ -81,6 +81,7 @@ export default {
   "vod.sortTitle": "タイトル",
   "vod.sortRating": "評価",
   "vod.sortReleaseDate": "公開日",
+  "vod.sortLastWatched": "最終視聴",
   "playlist.validating": "プレイリストを検証中…",
   "playlist.saving": "プレイリストを保存中…",
   "vod.untitled": "タイトルなし",
@@ -270,7 +271,7 @@ export default {
   "settings.stretchHint": "映像を変形して画面いっぱいに表示",
   "settings.continuousReconnect": "継続的な再接続",
   "settings.continuousReconnectHint":
-    "数回の試行で諦めずに、ライブチャンネルの復旧を試み続けます。",
+    "再生に失敗した場合は自動的に再試行を続けます。",
   "settings.playbackInfo": "再生情報",
   "settings.playbackInfoHint": "再生情報を標準で表示します。",
   "playbackInfo.title": "再生情報",
@@ -390,6 +391,7 @@ export default {
   "search.channelName": "チャンネル名",
   "search.ariaLabel": "名前でチャンネルを検索",
   "picture.connecting": "接続中",
+  "picture.retry": "再試行するには OK を押してください。",
   "picture.connectingPercent": ({ percent }) => `接続中 ${percent}%`,
   "picture.slow": "このチャンネルは遅れています。引き続き試行中…",
   "picture.failedAfterRetries":

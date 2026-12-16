@@ -91,6 +91,7 @@ export default {
   "vod.sortTitle": "Название",
   "vod.sortRating": "Рейтинг",
   "vod.sortReleaseDate": "Дата выхода",
+  "vod.sortLastWatched": "Последний просмотр",
   "playlist.validating": "Проверка плейлиста…",
   "playlist.saving": "Сохранение плейлиста…",
   "vod.untitled": "Без названия",
@@ -279,7 +280,7 @@ export default {
   "settings.stretchHint": "Заполняет экран, искажая изображение",
   "settings.continuousReconnect": "Непрерывное переподключение",
   "settings.continuousReconnectHint":
-    "Продолжает попытки восстановить прямой канал вместо остановки после нескольких попыток.",
+    "Автоматически повторяет попытки при сбое воспроизведения.",
   "settings.playbackInfo": "Информация о воспроизведении",
   "settings.playbackInfoHint": "Показывать сведения о воспроизведении по умолчанию.",
   "playbackInfo.title": "Информация о воспроизведении",
@@ -399,6 +400,7 @@ export default {
   "search.channelName": "Название канала",
   "search.ariaLabel": "Поиск каналов по названию",
   "picture.connecting": "Подключение",
+  "picture.retry": "Нажмите OK, чтобы повторить попытку.",
   "picture.connectingPercent": ({ percent }) => `Подключение ${percent}%`,
   "picture.slow": "Этот канал отвечает медленно. Попытка продолжается…",
   "picture.failedAfterRetries":

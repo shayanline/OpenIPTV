@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { useLocale } from "../../hooks/useLocale";
 import { APP_VERSION } from "../../meta";
-import { androidCommand } from "../../services/android";
 import { qrPath } from "../../services/qr";
 import { currentUpdateChannel, UPDATE_GUIDES } from "../../services/updates";
 import { type UpdateMode, useSettings } from "../../stores/settings";
@@ -19,29 +18,32 @@ import { PageHeader, Row } from "./Field";
  */
 export function Updates() {
   const { t, dateTime } = useLocale();
+  const channel = currentUpdateChannel();
+  const play = channel === "play";
   const mode = useSettings((state) => state.updateMode);
   const setSetting = useSettings((state) => state.set);
   const status = useUpdates((state) => state.status);
-  const latest = useUpdates((state) => state.latest);
+  const latest = useUpdates((state) => (play ? null : state.latest));
   const notes = useUpdates((state) => state.notes);
   const checkedAt = useUpdates((state) => state.checkedAt);
   const check = useUpdates((state) => state.check);
-  const channel = currentUpdateChannel();
   const guide = channel && channel !== "play" ? UPDATE_GUIDES[channel] : "";
   const qr = useMemo(() => (guide ? qrPath(guide) : null), [guide]);
 
   const statusText =
-    status === "checking"
-      ? t("updates.checking")
-      : status === "failed"
-        ? t("updates.failed")
-        : latest
-          ? t("updates.available", { version: latest })
-          : status === "current"
-            ? t("updates.upToDate")
-            : t("updates.notChecked");
+    status === "failed"
+      ? t("updates.failed")
+      : play
+        ? t("updates.googlePlayHint")
+        : status === "checking"
+          ? t("updates.checking")
+          : latest
+            ? t("updates.available", { version: latest })
+            : status === "current"
+              ? t("updates.upToDate")
+              : t("updates.notChecked");
   const checkedText =
-    checkedAt && status !== "checking"
+    !play && checkedAt && status !== "checking"
       ? ` ${t("updates.lastChecked", { time: dateTime(new Date(checkedAt)) })}`
       : "";
   const modes: { value: UpdateMode; label: string; hint: string }[] = [
@@ -73,27 +75,33 @@ export function Updates() {
           type="button"
           className="btn tonal settings-about-action"
           data-settings-focus="updates-check"
-          data-ok-guide={t("updates.checkNow")}
-          aria-label={t("updates.check")}
-          aria-busy={status === "checking" || undefined}
+          data-ok-guide={t(play ? "updates.openGooglePlay" : "updates.checkNow")}
+          aria-label={t(play ? "updates.openGooglePlay" : "updates.check")}
+          aria-busy={(!play && status === "checking") || undefined}
           onClick={() => void check("manual")}
         >
-          {status === "checking" ? <span className="spinner small" /> : <Icon name="refresh" />}
-          <span>{t("updates.checkNow")}</span>
+          {!play && status === "checking" ? (
+            <span className="spinner small" />
+          ) : (
+            <Icon name={play ? "update" : "refresh"} />
+          )}
+          <span>{t(play ? "updates.openGooglePlay" : "updates.checkNow")}</span>
         </button>
       </Row>
-      <Row
-        label={t("updates.automatic")}
-        hint={modes.find((option) => option.value === mode)?.hint}
-      >
-        <OptionPicker
-          id="updates-mode"
+      {!play && (
+        <Row
           label={t("updates.automatic")}
-          value={mode}
-          options={modes.map(({ value, label }) => ({ value, label }))}
-          onChange={(value) => setSetting("updateMode", value)}
-        />
-      </Row>
+          hint={modes.find((option) => option.value === mode)?.hint}
+        >
+          <OptionPicker
+            id="updates-mode"
+            label={t("updates.automatic")}
+            value={mode}
+            options={modes.map(({ value, label }) => ({ value, label }))}
+            onChange={(value) => setSetting("updateMode", value)}
+          />
+        </Row>
+      )}
       {latest && notes.length > 0 && (
         <section className="settings-section updates-section">
           <h4>{t("updates.notes")}</h4>
@@ -102,24 +110,6 @@ export function Updates() {
               <li key={note}>{note}</li>
             ))}
           </ul>
-        </section>
-      )}
-      {channel === "play" && (
-        <section className="settings-section updates-section">
-          <h4>{t("updates.howTo")}</h4>
-          <Row label={t("updates.googlePlay")} hint={t("updates.googlePlayHint")}>
-            <button
-              type="button"
-              className="btn tonal settings-about-action"
-              data-settings-focus="updates-play"
-              data-ok-guide={t("common.open")}
-              aria-label={t("updates.openGooglePlay")}
-              onClick={() => androidCommand({ action: "store" })}
-            >
-              <Icon name="update" />
-              <span>{t("updates.openGooglePlay")}</span>
-            </button>
-          </Row>
         </section>
       )}
       {qr && (

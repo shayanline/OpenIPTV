@@ -63,6 +63,7 @@ const ENGLISH = {
   "vod.sortTitle": "Title",
   "vod.sortRating": "Rating",
   "vod.sortReleaseDate": "Release date",
+  "vod.sortLastWatched": "Last watched",
   "vod.untitled": "Untitled",
   "vod.uncategorised": "Uncategorised",
   "vod.loading": "Loading catalogue…",
@@ -450,7 +451,7 @@ const ENGLISH = {
   "settings.playbackInfoHint": "Show playback details by default.",
   "settings.continuousReconnect": "Continuous reconnect",
   "settings.continuousReconnectHint":
-    "Keep trying to restore a live channel instead of giving up.",
+    "Keep retrying failed playback automatically.",
   "settings.compatibility": "Compatibility mode",
   "settings.compatibilityHint":
     "Use this if a channel shows one frame, then stops. It may use additional data while repairing the stream.",
@@ -576,6 +577,7 @@ const ENGLISH = {
   "picture.slow": "This channel is being slow. Still trying…",
   "picture.failedAfterRetries":
     "Tried three times without success. Try another channel and come back later.",
+  "picture.retry": "Press OK to retry.",
   "error.playbackUnavailable": "Playback is unavailable.",
   "error.accessDenied": "Access to this stream was denied.",
   "error.serverError": "The server returned an error.",
@@ -831,6 +833,7 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "vod.sortTitle": "عنوان",
   "vod.sortRating": "امتیاز",
   "vod.sortReleaseDate": "تاریخ انتشار",
+  "vod.sortLastWatched": "آخرین تماشا",
   "vod.untitled": "بدون عنوان",
   "vod.uncategorised": "بدون دسته‌بندی",
   "vod.loading": "در حال بارگذاری فهرست…",
@@ -1149,7 +1152,7 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "settings.playbackInfoHint": "نمایش پیش‌فرض جزئیات پخش.",
   "settings.continuousReconnect": "اتصال مجدد پیوسته",
   "settings.continuousReconnectHint":
-    "به جای توقف پس از چند تلاش، به بازیابی کانال زنده ادامه می‌دهد.",
+    "پخش ناموفق را به‌طور خودکار دوباره امتحان می‌کند.",
   "playbackInfo.title": "اطلاعات پخش",
   "playbackInfo.hold": "نگه دارید",
   "playbackInfo.hideHint": "پنهان کردن اطلاعات پخش",
@@ -1275,6 +1278,7 @@ const PERSIAN: Partial<Record<MessageKey, Message>> = {
   "picture.slow": "این کانال کند است. همچنان در حال تلاش هستیم…",
   "picture.failedAfterRetries":
     "سه بار تلاش انجام شد و موفق نبود. کانال دیگری را امتحان کنید و بعداً برگردید.",
+  "picture.retry": "برای تلاش دوباره، تأیید را فشار دهید.",
   "error.playbackUnavailable": "پخش امکان‌پذیر نیست.",
   "error.accessDenied": "دسترسی به این جریان رد شد.",
   "error.serverError": "سرور خطایی برگرداند.",

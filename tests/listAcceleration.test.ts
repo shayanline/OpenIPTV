@@ -2,12 +2,13 @@ import { act, fireEvent, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import {
   createListHold,
+  LIST_BOUNDARY_STEP,
   listStepFromKey,
   useListAcceleration,
 } from "../src/hooks/useListAcceleration";
 import { KEY } from "../src/hooks/useRemote";
 
-test("held list movement accelerates gradually and remains bounded", () => {
+test("held list movement accelerates before jumping to the boundary once at five seconds", () => {
   const hold = createListHold();
   expect(listStepFromKey(hold, KEY.DOWN, false, "channels", 0)).toBe(1);
   const observed = new Map<number, number>();
@@ -22,7 +23,7 @@ test("held list movement accelerates gradually and remains bounded", () => {
     observed.get(9900),
     observed.get(10000),
     observed.get(11000),
-  ]).toEqual([1, 6, 6, 13, 12, 25, 25]);
+  ]).toEqual([1, 6, 6, LIST_BOUNDARY_STEP, 0, 0, 0]);
 });
 
 test("fractional acceleration adds exactly a quarter without fractional row indices", () => {
@@ -40,7 +41,7 @@ test("fractional acceleration adds exactly a quarter without fractional row indi
 
 test("fresh presses, direction changes, and different lists reset acceleration", () => {
   const hold = { code: KEY.DOWN, scope: "channels", startedAt: 0, steppedAt: 10000 };
-  expect(listStepFromKey(hold, KEY.DOWN, true, "channels", 10100)).toBe(25);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "channels", 10100)).toBe(LIST_BOUNDARY_STEP);
   expect(listStepFromKey(hold, KEY.UP, true, "channels", 10200)).toBe(1);
   expect(listStepFromKey(hold, KEY.UP, true, "categories", 10300)).toBe(1);
   expect(listStepFromKey(hold, KEY.UP, false, "categories", 10400)).toBe(1);
@@ -53,6 +54,20 @@ test("repeat streams are limited without delaying separate presses", () => {
   expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 20)).toBe(0);
   expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 100)).toBe(1);
   expect(listStepFromKey(hold, KEY.DOWN, false, "grid", 110)).toBe(1);
+});
+
+test("the boundary jump waits for elapsed time and bypasses the final repeat throttle", () => {
+  const hold = createListHold();
+  listStepFromKey(hold, KEY.DOWN, false, "grid", 0);
+  for (let count = 0; count < 200; count += 1)
+    expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 1)).toBe(0);
+  for (let now = 100; now <= 4900; now += 100)
+    expect(listStepFromKey(hold, KEY.DOWN, true, "grid", now)).toBeLessThan(LIST_BOUNDARY_STEP);
+  listStepFromKey(hold, KEY.DOWN, true, "grid", 4970);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 4990)).toBe(0);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 5000)).toBe(LIST_BOUNDARY_STEP);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "grid", 5100)).toBe(0);
+  expect(listStepFromKey(hold, KEY.DOWN, true, "another-grid", 5200)).toBe(1);
 });
 
 test("releasing a direction clears a hold before the next repeat", () => {
@@ -70,5 +85,27 @@ test("releasing a direction clears a hold before the next repeat", () => {
   } finally {
     view.unmount();
     clock.mockRestore();
+  }
+});
+
+test("held activity survives throttled repeats and clears on release or a missing release fallback", () => {
+  vi.useFakeTimers();
+  const activity = { current: false };
+  const view = renderHook(() => useListAcceleration(true, activity));
+  try {
+    view.result.current(KEY.DOWN, false, "grid");
+    expect(activity.current).toBe(false);
+    view.result.current(KEY.DOWN, true, "grid");
+    expect(activity.current).toBe(true);
+    act(() => vi.advanceTimersByTime(200));
+    expect(activity.current).toBe(true);
+    act(() => fireEvent.keyUp(window, { keyCode: KEY.DOWN }));
+    expect(activity.current).toBe(false);
+    view.result.current(KEY.DOWN, true, "grid");
+    act(() => vi.advanceTimersByTime(900));
+    expect(activity.current).toBe(false);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
   }
 });

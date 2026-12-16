@@ -66,7 +66,25 @@ export interface PersonalCategory {
   channels: ChannelRef[];
 }
 
-export type LineupOrderMode = "provider" | "alphabetical" | "number" | "custom";
+export type LineupOrderMode =
+  | "provider"
+  | "alphabetical"
+  | "number"
+  | "custom"
+  | "rating"
+  | "release-date";
+
+export interface LineupOrderValues {
+  rating?: string | number;
+  year?: string | number;
+}
+
+export const isSyntheticVodOrder = (key: string) =>
+  key === "movie:all" ||
+  key === "series:all" ||
+  key === "movie:favourites" ||
+  key === "series:favourites";
+
 export type LineupSection = "live" | "movie" | "series";
 export type SectionOrderModes = Record<LineupSection, LineupOrderMode>;
 export type SectionOrders = Record<LineupSection, OrderPlacement[]>;
@@ -380,8 +398,11 @@ function parseChannelOverride(value: unknown): ChannelOverride | null {
   return Object.keys(result).length ? result : null;
 }
 
-function orderMode(value: unknown): LineupOrderMode {
-  return value === "alphabetical" || value === "number" || value === "custom"
+function orderMode(value: unknown, content = false): LineupOrderMode {
+  return value === "alphabetical" ||
+    value === "number" ||
+    value === "custom" ||
+    (content && (value === "rating" || value === "release-date"))
     ? value
     : "provider";
 }
@@ -394,7 +415,8 @@ function parseCategoryOverride(value: unknown): CategoryOverride | null {
   if (typeof item.hidden === "boolean") result.hidden = item.hidden;
   const itemOrder = parsePlacements(item.itemOrder ?? item.channelOrder);
   if (itemOrder.length) result.itemOrder = itemOrder;
-  if (item.itemOrderMode !== undefined) result.itemOrderMode = orderMode(item.itemOrderMode);
+  if (item.itemOrderMode !== undefined)
+    result.itemOrderMode = orderMode(item.itemOrderMode, true);
   else if (itemOrder.length) result.itemOrderMode = "custom";
   return Object.keys(result).length ? result : null;
 }
@@ -619,7 +641,11 @@ export function reconcilePersonalisation(
       const matches = categoryKeysByName.get(key) ?? [];
       if (matches.length === 1) nextKey = matches[0];
     }
-    if (!categoriesByKey.has(nextKey) && !nextKey.startsWith("personal:")) {
+    if (
+      !categoriesByKey.has(nextKey) &&
+      !nextKey.startsWith("personal:") &&
+      !isSyntheticVodOrder(nextKey)
+    ) {
       unavailable.push({
         key: `category-override:${key}`,
         kind: "category-override",
@@ -776,6 +802,7 @@ export function orderedItems<T>(
   idOf: (item: T) => string,
   nameOf: (item: T) => string,
   numberOf?: (item: T) => number,
+  valuesOf?: (item: T) => LineupOrderValues,
 ) {
   if (mode === "provider" || (mode === "number" && !numberOf)) return items.slice();
   if (mode === "alphabetical") {
@@ -789,6 +816,17 @@ export function orderedItems<T>(
       .sort(
         (left, right) => numberOf(left.item) - numberOf(right.item) || left.index - right.index,
       )
+      .map((entry) => entry.item);
+  }
+  if (mode === "rating" || mode === "release-date") {
+    return items
+      .map((item, index) => {
+        const metadata = valuesOf?.(item);
+        const raw = mode === "rating" ? metadata?.rating : metadata?.year;
+        const value = mode === "rating" ? Number(raw) : Number.parseInt(String(raw), 10);
+        return { item, index, value: Number.isFinite(value) ? value : 0 };
+      })
+      .sort((left, right) => right.value - left.value || left.index - right.index)
       .map((entry) => entry.item);
   }
   return applyPlacements(items, placements, idOf).items;

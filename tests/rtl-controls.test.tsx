@@ -46,6 +46,21 @@ test("the seek thumb and target label follow the reading direction", () => {
   expect(styles).toMatch(
     /html\[dir="rtl"\] \.seekbar-target \{[^}]*transform: translate\(50%, 6px\);/,
   );
+  expect(styles).toMatch(
+    /html\[dir="rtl"\] \.seekbar-current \{[^}]*transform: translate\(50%, -50%\);/,
+  );
+  expect(styles).toMatch(
+    /\.seekbar-current \{[^}]*width: var\(--seek-thumb-core\);[^}]*height: var\(--seek-thumb-core\);[^}]*background: #949494;/,
+  );
+});
+
+test("a pending seek dims the surrounding controls while the seek bar stays legible", () => {
+  expect(styles).toMatch(
+    /\.playback-deck\[data-seek-preview\] \.deck-controls \{[^}]*opacity: 0\.1;/,
+  );
+  expect(styles).not.toMatch(
+    /\.playback-deck\[data-seek-preview\] \.seekbar/,
+  );
 });
 
 test("deck and seek spacing mirrors under RTL margin fallback", () => {

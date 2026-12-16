@@ -2,6 +2,17 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.3.0
+
+- Movie and Series sorting is saved per category and shared between the TV and paired devices, including rating and release date order. Continue watching remains ordered by most recent viewing.
+- Movies, Series episodes and seekable Live TV pause for a seek preview that OK confirms and Return cancels. Held seeking accelerates smoothly, while mouse and touch scrubbing confirm on release.
+- Held remote navigation accelerates through lists and reaches the first or last item after five seconds, while artwork loading waits until movement settles.
+- OK retries failed playback, while continuous reconnect now also covers Movies and Series. Recovery respects provider rate limits.
+- Failed opens and resume attempts no longer transfer saved playback positions between movies, episodes or playlists.
+- Movie and Series search shows each result's category, while long poster titles and category names scroll together. Empty category sidebars no longer show a stray divider.
+- Xtream Movies and Series use provider titles and release years consistently across browsing and search. Cast and director lists recognise more separators while preserving spaces within names.
+- Google Play releases support automatic delivery to closed or open testing and promotion of tested builds. The Play edition opens its store listing to check for updates.
+
 ## 2.2.0
 
 - Samsung and Android TV check for a newer version once a day at startup and tell you when one is available, with a message or a dot on Settings.

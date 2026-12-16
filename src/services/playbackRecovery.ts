@@ -135,13 +135,11 @@ const STABLE_PLAYING_MS = 30000;
 /** Application retry delays for a fault nothing else fixed: four, eight, fifteen. */
 export const RETRY_DELAYS_MS = [4000, 8000, 15000];
 
-/**
- * Continuous reconnect delays for live targets: thirty, forty five, then sixty for every
- * remaining attempt while the same channel stays selected.
- */
-const CONTINUOUS_FIRST_MS = 30000;
-const CONTINUOUS_SECOND_MS = 45000;
-const CONTINUOUS_DELAY_MS = 60000;
+/** Connection attempts share a minimum interval, while HTTP 429 has a longer backoff. */
+const MIN_REOPEN_MS = 1000;
+const RATE_LIMIT_FIRST_MS = 30000;
+const RATE_LIMIT_MAX_MS = 300000;
+const rateLimited = (code: string) => /\b429\b|http\s*429\b/i.test(code);
 
 export class PlaybackRecoveryCoordinator {
   private session: RecoverySession | null = null;
@@ -163,6 +161,10 @@ export class PlaybackRecoveryCoordinator {
   private seekingActive = false;
   private pausedActive = false;
   private networkRestorePending = false;
+  private lastOpenAt = 0;
+  private rateLimitUntil = 0;
+  private rateLimitAttempt = 0;
+  private rateLimitedOpenAt = Number.NEGATIVE_INFINITY;
   /** Whether this episode has already offered the engine a warm fix. */
   private warmTried = false;
   /** The request the next reopen uses, rewritten by diagnosis or fallback. */
@@ -194,8 +196,7 @@ export class PlaybackRecoveryCoordinator {
       retryIn: this.retryIn,
       statusVisible: this.statusVisible,
       hasPlayed: this.hasPlayed,
-      continuous:
-        this.session?.continuousReconnect === true && this.session.request.mode === "live",
+      continuous: this.session?.continuousReconnect === true,
       fault: this.faultCode,
     });
   }
@@ -302,6 +303,9 @@ export class PlaybackRecoveryCoordinator {
     window.clearTimeout(this.stableTimer);
     this.stableTimer = window.setTimeout(() => {
       this.attempt = 0;
+      this.rateLimitAttempt = 0;
+      this.rateLimitUntil = 0;
+      this.rateLimitedOpenAt = Number.NEGATIVE_INFINITY;
       this.emit();
     }, STABLE_PLAYING_MS);
   }
@@ -345,8 +349,6 @@ export class PlaybackRecoveryCoordinator {
         this.statusVisible = true;
         this.emit();
         this.reopen(request);
-        this.seenPicture = false;
-        this.armStartup();
         return;
       }
     }
@@ -375,8 +377,6 @@ export class PlaybackRecoveryCoordinator {
         this.stage = "reopen";
         this.emit();
         this.reopen(diagnosed);
-        this.seenPicture = false;
-        this.armStartup();
         return;
       }
     }
@@ -393,8 +393,6 @@ export class PlaybackRecoveryCoordinator {
         this.stage = "reopen";
         this.emit();
         this.reopen(request);
-        this.seenPicture = false;
-        this.armStartup();
         return;
       }
     }
@@ -403,6 +401,18 @@ export class PlaybackRecoveryCoordinator {
   }
 
   private reopen(request: PlayerOpenRequest) {
+    if (!this.session || this.offscreen || this.disposed) return;
+    const delay = Math.max(
+      0,
+      this.lastOpenAt + MIN_REOPEN_MS - Date.now(),
+      this.rateLimitUntil - Date.now(),
+    );
+    if (delay > 0) {
+      this.waitToReopen(delay, request, false);
+      return;
+    }
+    this.lastOpenAt = Date.now();
+    this.seenPicture = false;
     const token = this.token;
     const opened = this.actions.reopen(request);
     if (token !== this.token || !this.session) return;
@@ -414,33 +424,32 @@ export class PlaybackRecoveryCoordinator {
       bufferSeconds: opened.bufferSeconds,
       segmentSeconds: opened.segmentSeconds,
     };
+    this.armStartup();
+    if (!this.hasPlayed && !this.statusVisible) this.armStatusDelay();
   }
 
   /**
-   * What is left once the corrective steps are spent: try the channel again after a delay.
-   *
-   * The default budget is three attempts at four, eight and fifteen seconds, and then it
-   * stops rather than holding a dead channel open all night. Continuous reconnect, when the
-   * viewer has asked for it on a live target, waits thirty then forty five then sixty
-   * seconds for as long as the same channel stays selected. Finite targets always use the
-   * bounded policy.
+   * Bounded recovery keeps its three delays. Continuous recovery retries at most once
+   * per second, while a reported HTTP 429 retains its longer backoff deadline.
    */
   private scheduleRetry(session: RecoverySession) {
-    const continuous = session.continuousReconnect && session.request.mode === "live";
+    const continuous = session.continuousReconnect;
     if (!continuous && this.attempt >= RETRY_DELAYS_MS.length) {
       this.stage = "terminal";
       this.statusVisible = true;
       this.emit();
       return;
     }
-    const delay = !continuous
-      ? RETRY_DELAYS_MS[this.attempt]
-      : this.attempt === 0
-        ? CONTINUOUS_FIRST_MS
-        : this.attempt === 1
-          ? CONTINUOUS_SECOND_MS
-          : CONTINUOUS_DELAY_MS;
+    const delay = Math.max(
+      continuous ? 0 : RETRY_DELAYS_MS[this.attempt],
+      this.lastOpenAt + MIN_REOPEN_MS - Date.now(),
+      this.rateLimitUntil - Date.now(),
+    );
+    this.waitToReopen(delay, this.currentRequest ?? session.request, true);
+  }
 
+  private waitToReopen(delay: number, request: PlayerOpenRequest, countAttempt: boolean) {
+    const token = this.token;
     this.stage = "waiting";
     this.statusVisible = true;
     const due = Date.now() + delay;
@@ -449,23 +458,22 @@ export class PlaybackRecoveryCoordinator {
 
     this.clearRetry();
     this.retryTick = window.setInterval(() => {
+      if (token !== this.token) return;
       const next = Math.max(0, Math.ceil((due - Date.now()) / 1000));
       if (next === this.retryIn) return;
       this.retryIn = next;
       this.emit();
     }, 500);
     this.retryTimer = window.setTimeout(() => {
+      if (token !== this.token) return;
       this.clearRetry();
       if (!this.session || this.offscreen || this.disposed) return;
-      this.attempt += 1;
+      if (countAttempt) this.attempt += 1;
       this.retryIn = 0;
       this.stage = "reopen";
       this.statusVisible = this.hasPlayed;
       this.emit();
-      this.reopen(this.currentRequest ?? session.request);
-      // The reopened attempt is a fresh connection that may itself stall or freeze.
-      this.seenPicture = false;
-      this.armStartup();
+      this.reopen(request);
     }, delay);
   }
 
@@ -487,6 +495,10 @@ export class PlaybackRecoveryCoordinator {
     this.seekingActive = false;
     this.pausedActive = false;
     this.networkRestorePending = false;
+    this.lastOpenAt = Date.now();
+    this.rateLimitUntil = 0;
+    this.rateLimitAttempt = 0;
+    this.rateLimitedOpenAt = Number.NEGATIVE_INFINITY;
     this.currentRequest = session.request;
     this.usingRepair =
       session.request.browserRepair || session.request.url !== session.originalUrl;
@@ -518,17 +530,21 @@ export class PlaybackRecoveryCoordinator {
     const session = this.session;
     if (!session) return;
     session.continuousReconnect = continuous;
-    if (!continuous && this.stage === "waiting" && session.request.mode === "live") {
+    if (continuous && this.stage === "terminal") {
+      this.scheduleRetry(session);
+    } else if (!continuous && this.stage === "waiting") {
       this.clearRetry();
-      if (this.attempt >= RETRY_DELAYS_MS.length) {
+      if (
+        this.attempt >= RETRY_DELAYS_MS.length ||
+        (this.faultCode !== null && faultPolicy(this.faultCode).terminal)
+      ) {
         this.retryIn = 0;
         this.stage = "terminal";
         this.emit();
       } else {
         /*
-         * The pending delay only exists because continuous reconnect was on: the bounded
-         * schedule would have chosen a shorter one, so the wait is priced again rather
-         * than letting the long timer run to term.
+         * Reprice the pending wait against the bounded policy without bypassing a
+         * server backoff deadline.
          */
         this.scheduleRetry(session);
       }
@@ -567,9 +583,8 @@ export class PlaybackRecoveryCoordinator {
   }
 
   /**
-   * The engine or a detector reports a fault. Terminal codes stay on screen as they are:
-   * a refusal or an undecodable format is not congestion and is never retried into looking
-   * like one.
+   * Terminal codes wait for OK unless continuous reconnect owns recovery. A rate limit
+   * skips corrective requests and backs off before touching the upstream again.
    */
   fault(code: string, warmKind: "network" | "media" | null, cause: RecoveryCause): void {
     if (!this.session || this.disposed) return;
@@ -577,8 +592,24 @@ export class PlaybackRecoveryCoordinator {
     this.clearAll();
     this.faultCode = code;
     this.cause = cause;
+    if (rateLimited(code)) {
+      if (this.rateLimitedOpenAt !== this.lastOpenAt) {
+        this.rateLimitedOpenAt = this.lastOpenAt;
+        this.rateLimitAttempt = Math.min(5, this.rateLimitAttempt + 1);
+        this.rateLimitUntil = Date.now() + Math.min(
+          RATE_LIMIT_MAX_MS,
+          RATE_LIMIT_FIRST_MS * 2 ** (this.rateLimitAttempt - 1),
+        );
+      }
+      this.scheduleRetry(this.session);
+      return;
+    }
     if (faultPolicy(code).terminal) {
       this.networkRestorePending = false;
+      if (this.session.continuousReconnect) {
+        this.scheduleRetry(this.session);
+        return;
+      }
       this.stage = "terminal";
       this.statusVisible = true;
       this.emit();
@@ -593,31 +624,49 @@ export class PlaybackRecoveryCoordinator {
     if (
       !session ||
       this.disposed ||
-      (this.faultCode !== null && faultPolicy(this.faultCode).terminal)
+      (this.faultCode !== null &&
+        faultPolicy(this.faultCode).terminal &&
+        !session.continuousReconnect)
     ) {
       this.networkRestorePending = false;
       return false;
     }
     this.networkRestorePending = true;
     if (this.offscreen || this.pausedActive || this.seekingActive) return false;
+    return this.reopenNow("network-restore");
+  }
 
+  /** Retry the selected failure once without changing the viewer's recovery setting. */
+  retry(): boolean {
+    if (
+      !this.session ||
+      this.stage !== "terminal" ||
+      this.offscreen ||
+      this.disposed
+    ) {
+      return false;
+    }
+    this.pausedActive = false;
+    this.seekingActive = false;
+    return this.reopenNow(this.cause);
+  }
+
+  private reopenNow(cause: RecoveryCause | null): boolean {
+    const session = this.session;
+    if (!session) return false;
     this.networkRestorePending = false;
-    const token = ++this.token;
+    this.token += 1;
     this.clearAll();
     this.attempt = 0;
     this.retryIn = 0;
     this.faultCode = null;
-    this.cause = "network-restore";
+    this.cause = cause;
     this.stage = "reopen";
     this.statusVisible = this.hasPlayed;
     this.seenPicture = false;
     this.warmTried = false;
     this.emit();
     this.reopen(this.currentRequest ?? session.request);
-    if (token === this.token && this.session && !this.disposed) {
-      this.armStartup();
-      if (!this.hasPlayed) this.armStatusDelay();
-    }
     return true;
   }
 
@@ -683,10 +732,16 @@ export class PlaybackRecoveryCoordinator {
     }
     const restored = this.actions.restore();
     if (this.networkRestorePending && this.networkRestored()) return;
+    if (this.stage === "terminal") {
+      this.emit();
+      return;
+    }
+    if (this.faultCode && (rateLimited(this.faultCode) || faultPolicy(this.faultCode).terminal)) {
+      this.scheduleRetry(this.session);
+      return;
+    }
     if (restored) {
-      if (this.stage === "terminal") {
-        this.emit();
-      } else if (!this.seenPicture) {
+      if (!this.seenPicture) {
         this.stage = "buffering";
         this.statusVisible = false;
         this.emit();
@@ -723,6 +778,9 @@ export class PlaybackRecoveryCoordinator {
     this.seekingActive = false;
     this.pausedActive = false;
     this.networkRestorePending = false;
+    this.rateLimitUntil = 0;
+    this.rateLimitAttempt = 0;
+    this.rateLimitedOpenAt = Number.NEGATIVE_INFINITY;
     this.currentRequest = null;
     this.usingRepair = false;
     this.diagnosisToken = null;
