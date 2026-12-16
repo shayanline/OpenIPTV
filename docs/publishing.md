@@ -37,7 +37,7 @@ The [release workflow](../.github/workflows/release.yml) supplies Android versio
 
 The workflow signs Android artifacts with the permanent project key and submits Play bundles to the configured testing track. Production uses manual promotion. Do not substitute an ephemeral debug key or include private signing material in downloadable artifacts. Follow the [Play submission instructions](#google-play-submission) for store requirements.
 
-Manual runs skip public deployment by default. Clear `dry-run` to redeploy the browser demo from the selected ref without creating a release. The workflow does not deploy hosted TV candidates to production URLs or submit anything to a vendor store. Use the [candidate release rehearsal](#experimental-tv-releases) and obtain approval before changing a launch URL or submitting a listing.
+Manual runs skip Play submission and browser deployment by default. Select `play-track` to submit a testing bundle, or clear `dry-run` to redeploy the browser demo from the selected ref without creating a release. Hosted TV candidates are not deployed to production URLs or submitted to their vendor stores by this workflow. Use the [candidate release rehearsal](#experimental-tv-releases) and obtain approval before changing a launch URL or submitting a listing.
 
 ## Android releases
 
