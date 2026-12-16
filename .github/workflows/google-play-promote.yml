@@ -1,0 +1,64 @@
+name: Promote Google Play
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Testing track containing the version to promote
+        type: choice
+        options: [closed, open]
+        default: closed
+        required: true
+      target:
+        description: Destination track
+        type: choice
+        options: [open, production]
+        default: open
+        required: true
+      version-code:
+        description: Existing Play version code to promote without rebuilding
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Authenticate to Google Play
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+
+      - name: Promote the existing tested version
+        run: node scripts/google-play.mjs promote
+        env:
+          GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          GOOGLE_PLAY_SOURCE: ${{ inputs.source }}
+          GOOGLE_PLAY_TARGET: ${{ inputs.target }}
+          GOOGLE_PLAY_VERSION_CODE: ${{ inputs.version-code }}
+          GOOGLE_PLAY_CLOSED_TRACK: ${{ vars.GOOGLE_PLAY_CLOSED_TRACK || 'alpha' }}
+          GOOGLE_PLAY_OPEN_TRACK: ${{ vars.GOOGLE_PLAY_OPEN_TRACK || 'beta' }}
+          GOOGLE_PLAY_PRODUCTION_TRACK: ${{ vars.GOOGLE_PLAY_PRODUCTION_TRACK || 'production' }}
