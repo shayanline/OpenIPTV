@@ -74,11 +74,47 @@ Set `VERSION_CODE` higher than the last Play upload, then build the bundle:
 OPENIPTV_ANDROID_VERSION_CODE="${VERSION_CODE:?}" npm run android:play
 ```
 
-Upload `build/android-play/OpenIPTV-google-play.aab` to the matching app in Play Console. Enable Play App Signing and let Google manage its distribution key. The [Gradle configuration](../android/app/build.gradle.kts) defines the separate application identities, which must remain stable after publication. CI provides the bundle and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact without submitting it automatically.
+The local command creates `build/android-play/OpenIPTV-google-play.aab` without submitting it. You can upload it to the matching app in Play Console or use the workflows below. Enable Play App Signing and let Google manage its distribution key. The [Gradle configuration](../android/app/build.gradle.kts) defines the separate application identities, which must remain stable after publication. CI keeps the bundle, metadata, checksums and corresponding FFmpeg source in the `OpenIPTV-Google-Play` Actions artifact.
 
 Complete developer account verification, the TV listing, privacy policy, Data safety, content rating and app access declarations before requesting review. Google may require testing before production access. Obtain approval of the exact listing and declarations before submission.
 
 Check the AAB and its native libraries against Google's [TV quality requirements](https://developer.android.com/docs/quality-guidelines/tv-app-quality), including ABI and memory page compatibility. A successful build does not establish compliance or store approval.
+
+#### Configure publishing once
+
+1. Follow Google's [API access setup](https://developers.google.com/android-publisher/getting_started) to enable the Google Play Android Developer API and create a service account. Enable the IAM Service Account Credentials API in the same Cloud project. Grant the service account `roles/iam.serviceAccountTokenCreator` on itself, as required by the [authentication action](https://github.com/google-github-actions/auth/blob/v3/docs/EXAMPLES.md#generating-an-oauth-20-access-token).
+2. Invite the service account's email address in Play Console's Users and permissions page. Limit access to `googleplay.shayanline.openiptv`, with permission to view the app, release to testing tracks and release to production. It does not need financial access or permission to manage testers.
+3. Store the service account key JSON directly in the `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` secret in GitHub's existing `release` environment. Do not commit the key or paste it into chat. The workflow uses a temporary access token and does not write a credentials file.
+4. Configure the track variables in the same `release` environment if the defaults do not match the app. Use the [API track IDs](https://developers.google.com/android-publisher/tracks), which can differ from their display names. A missing track fails with a list of available IDs instead of creating another track.
+
+| Variable | Default | Purpose |
+|:--|:--|:--|
+| `GOOGLE_PLAY_TESTING_TRACK` | `closed` | Tagged releases submit to `closed` or `open`. Set `none` to disable automatic Play submissions. Production is not accepted here. |
+| `GOOGLE_PLAY_CLOSED_TRACK` | `alpha` | The existing closed testing track ID. Set its actual custom ID if the app uses one. |
+| `GOOGLE_PLAY_OPEN_TRACK` | `beta` | The open testing track ID. |
+| `GOOGLE_PLAY_PRODUCTION_TRACK` | `production` | The production track ID used only by manual promotion. |
+
+For dedicated Android TV tracks, use IDs such as `tv:alpha`, `tv:beta` and `tv:production`. Keep an existing closed test on its current track so that its testers remain enrolled. The shared tracks remain valid for apps that do not use dedicated TV tracks.
+
+Open testing and production remain subject to the account's production access requirements. API credentials do not bypass testing requirements, store review, app declarations or managed publishing.
+
+#### Submit releases to testing
+
+Pushing a release tag runs the existing build and release checks, then submits the signed bundle to the configured testing track. Closed testing is the default. Set `GOOGLE_PLAY_TESTING_TRACK` to `open` when new tagged releases should go directly to open testing.
+
+The Release workflow's manual Run workflow button also has a `play-track` choice. Select `closed` or `open` to build and submit the current app version without creating a tag. The default `none` keeps manual builds local to GitHub Actions. The existing `dry-run` input controls the browser demo only.
+
+CI uses the Release workflow run number as the Play version code. It must exceed the last uploaded version code. If a Play job fails after the bundle was uploaded, rerun that failed job to reuse its artifact. A retry reuses an identical existing bundle, while a checksum conflict fails.
+
+#### Promote a tested version
+
+1. Open Actions, choose Promote Google Play and click Run workflow.
+2. Choose the source testing track and destination. Closed testing can promote to open testing or production. Open testing can promote to production.
+3. Enter the numeric version code from Play Console or `OpenIPTV-google-play.json` in the Actions artifact, then run the workflow.
+
+Promotion assigns the existing Play version to the destination without rebuilding or uploading another bundle. It preserves that version's release name, localized release notes and update priority. The source track remains unchanged. Production has no automatic trigger and is promoted only through this manual workflow.
+
+Uploads and promotions request a completed release, which means a full rollout after Google's review and any managed publishing hold. An existing review causes the commit to fail rather than cancelling that review. The workflows share a publishing lock and reject an older version when the destination already contains a newer version.
 
 ## Signing a store submission
 

@@ -1,16 +1,22 @@
 name: Release
 
-# Tags publish the widget, signed Android APK, TV candidates and browser demo.
+# Tags also submit the Play bundle to the configured testing track.
 on:
   push:
     tags: ["[0-9]*"]
-  # Manual runs create an artifact and can optionally redeploy the browser demo.
+  # Manual runs can also submit to testing or redeploy the browser demo.
   workflow_dispatch:
     inputs:
       dry-run:
         description: Skip publishing the browser demo
         type: boolean
         default: true
+      play-track:
+        description: Submit the Play bundle to this testing track
+        type: choice
+        options: [none, closed, open]
+        default: none
+        required: true
 
 permissions:
   contents: read
@@ -24,6 +30,9 @@ jobs:
 
     permissions:
       contents: write
+
+    outputs:
+      play-track: ${{ steps.play-target.outputs.track }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,6 +65,20 @@ jobs:
           }
           JS
 
+      - name: Select the Play testing track
+        id: play-target
+        env:
+          PLAY_TARGET: ${{ github.event_name == 'push' && (vars.GOOGLE_PLAY_TESTING_TRACK || 'closed') || inputs.play-track }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          const track = process.env.PLAY_TARGET;
+          if (!['none', 'closed', 'open'].includes(track)) {
+            throw new Error('Choose none, closed or open for Play testing. Production uses manual promotion.');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `track=${track}\n`);
+          JS
+
       - name: Take the release notes from the changelog
         if: github.event_name == 'push'
         run: |
@@ -79,7 +102,7 @@ jobs:
 
           You can also [try the browser demo](https://shayanline.github.io/OpenIPTV), built from this release.
 
-          To volunteer for the Google Play closed test, [email the developer](mailto:sh.khaksar95@gmail.com?subject=OpenIPTV%20Google%20Play%20testing).
+          To volunteer for the Google Play closed test, [join the OpenIPTV testers group](https://groups.google.com/g/openiptv) and then [become a tester on Google Play](https://play.google.com/apps/testing/googleplay.shayanline.openiptv) with the same Google account.
           MD
 
       - run: npm ci
@@ -204,6 +227,50 @@ jobs:
             build/android/OpenIPTV-android*
           fail_on_unmatched_files: true
           body_path: release-notes.md
+
+  google-play:
+    needs: release
+    if: needs.release.outputs.play-track != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download the signed Play submission files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: OpenIPTV-Google-Play
+          path: build/android-play
+
+      - name: Authenticate to Google Play
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          credentials_json: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+
+      - name: Submit the bundle to testing
+        run: node scripts/google-play.mjs upload
+        env:
+          GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          GOOGLE_PLAY_TARGET: ${{ needs.release.outputs.play-track }}
+          GOOGLE_PLAY_CLOSED_TRACK: ${{ vars.GOOGLE_PLAY_CLOSED_TRACK || 'alpha' }}
+          GOOGLE_PLAY_OPEN_TRACK: ${{ vars.GOOGLE_PLAY_OPEN_TRACK || 'beta' }}
 
   # Pages needs its own deployment environment. Rebuilding avoids an extra bundle transfer.
   pages:
