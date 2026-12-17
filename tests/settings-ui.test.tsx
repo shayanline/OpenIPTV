@@ -730,8 +730,9 @@ test("playlist field errors clear independently and do not trap navigation befor
     [username, "Enter your username."],
     [password, "Enter your password."],
   ] as const) {
-    expect(field.nextElementSibling?.textContent).toBe(message);
-    expect(field.getAttribute("aria-describedby")).toBe(field.nextElementSibling?.id);
+    const description = document.getElementById(field.getAttribute("aria-describedby")!);
+    expect(description?.textContent).toBe(message);
+    expect(description?.getAttribute("role")).toBe("alert");
     expect(field.getAttribute("aria-invalid")).toBe("true");
   }
 
@@ -1882,45 +1883,73 @@ test("bulk hide sends its scoped write directly with no confirmation", async () 
   );
 });
 
-test("bulk hide covers every section category behind an active search", async () => {
-  let armed = false;
-  let resolveWrite!: () => void;
-  const pendingWrite = new Promise<void>((resolve) => {
-    resolveWrite = resolve;
-  });
-  const writes: unknown[] = [];
-  await mountApp(REORDER_PLAYLIST, {
-    personalWrite: (_id: string, value: unknown) => {
-      writes.push(value);
-      return armed ? pendingWrite : Promise.resolve();
-    },
-  });
-  await openContent();
-  await settle(0);
+test.each(["show", "hide"] as const)(
+  "bulk %s affects only matching categories and disables empty results",
+  async (action) => {
+    let armed = false;
+    let resolveWrite!: () => void;
+    const pendingWrite = new Promise<void>((resolve) => {
+      resolveWrite = resolve;
+    });
+    const writes: unknown[] = [];
+    await mountApp(REORDER_PLAYLIST, {
+      personalWrite: (_id: string, value: unknown) => {
+        writes.push(value);
+        return armed ? pendingWrite : Promise.resolve();
+      },
+    });
+    await openContent();
+    await settle(0);
+    if (action === "show") await chooseBulkHide();
 
-  fireEvent.click(document.querySelector<HTMLElement>('[data-lineup-action="search"]')!);
-  await settle(0);
-  fireEvent.change(document.querySelector<HTMLInputElement>(".lineup-search-input")!, {
-    target: { value: "News" },
-  });
-  await settle(700);
-  expect(visibilityRows().some((row) => visibilityRowText(row).includes("Sport"))).toBe(false);
+    fireEvent.click(document.querySelector<HTMLElement>('[data-lineup-action="search"]')!);
+    await settle(0);
+    fireEvent.change(document.querySelector<HTMLInputElement>(".lineup-search-input")!, {
+      target: { value: "News" },
+    });
+    await settle(700);
+    expect(visibilityRows().some((row) => visibilityRowText(row).includes("Sport"))).toBe(
+      false,
+    );
 
-  armed = true;
-  const mark = writes.length;
-  fireEvent.click(bulkButton("hide"));
-  await settle(700);
+    armed = true;
+    const mark = writes.length;
+    fireEvent.click(bulkButton(action));
+    await settle(700);
 
-  expect(writes.length).toBe(mark + 1);
-  await act(async () => {
-    resolveWrite();
-  });
-  await settle(700);
-  expect(writes.length).toBe(mark + 1);
-  expect(visibilityRows().every((row) => row.getAttribute("aria-checked") === "false")).toBe(
-    true,
-  );
-});
+    expect(writes.length).toBe(mark + 1);
+    await act(async () => {
+      resolveWrite();
+    });
+    await settle(700);
+    expect(writes.length).toBe(mark + 1);
+    expect(
+      visibilityRows().every(
+        (row) => row.getAttribute("aria-checked") === (action === "show" ? "true" : "false"),
+      ),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await settle(0);
+    const checked = (name: string) =>
+      visibilityRows()
+        .find((row) => visibilityRowText(row).includes(name))
+        ?.getAttribute("aria-checked");
+    expect(checked("News")).toBe(action === "show" ? "true" : "false");
+    expect(checked("Sport")).toBe(action === "show" ? "false" : "true");
+
+    fireEvent.change(document.querySelector<HTMLInputElement>(".lineup-search-input")!, {
+      target: { value: "No matching category" },
+    });
+    expect(bulkButton("show").disabled).toBe(true);
+    expect(bulkButton("hide").disabled).toBe(true);
+    await settle(700);
+    const beforeEmptyAction = writes.length;
+    fireEvent.click(bulkButton("show"));
+    fireEvent.click(bulkButton("hide"));
+    await settle(0);
+    expect(writes.length).toBe(beforeEmptyAction);
+  },
+);
 
 test("a scope mode change while editing exits the editor safely", async () => {
   await mountApp(REORDER_PLAYLIST);

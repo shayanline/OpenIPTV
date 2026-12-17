@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TextInput } from "../src/components/TextInput";
 import { SearchField } from "../src/components/SearchField";
@@ -8,6 +9,7 @@ import { TV_TARGETS } from "../src/services/tvTargets";
 
 afterEach(() => {
   cleanup();
+  document.documentElement.dir = "";
   document.querySelectorAll("meta[data-input-test-platform]").forEach((meta) => {
     meta.remove();
   });
@@ -16,6 +18,10 @@ afterEach(() => {
 
 function selectTV(target: string) {
   vi.stubGlobal("webapis", undefined);
+  if (target === "tizen") {
+    vi.stubGlobal("webapis", { avplay: {} });
+    return;
+  }
   if (target === "android") {
     vi.stubGlobal("OpenIPTVAndroid", { postMessage: vi.fn() });
     return;
@@ -29,21 +35,136 @@ function selectTV(target: string) {
 
 const otherTVs = ["android", ...Object.keys(TV_TARGETS)];
 
-test.each(otherTVs)("%s separates field focus from editing and retains the confirmation key", (target) => {
+function SearchHarness({
+  onSubmit,
+  autoEdit = false,
+}: {
+  onSubmit: (value: string) => void;
+  autoEdit?: boolean;
+}) {
+  const [value, setValue] = useState("News");
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  return (
+    <SearchField
+      value={value}
+      onChange={setValue}
+      onSubmit={onSubmit}
+      focused
+      keyboardOpen={keyboardOpen}
+      onFocus={autoEdit ? () => setKeyboardOpen(true) : undefined}
+      onKeyboardChange={autoEdit ? setKeyboardOpen : undefined}
+      shown={1}
+      total={1}
+    />
+  );
+}
+
+test.each(["tizen", "android"])(
+  "%s opens the native keyboard on Search focus and commits only when Done is pressed",
+  (target) => {
+    selectTV(target);
+    const onSubmit = vi.fn();
+    render(<SearchHarness onSubmit={onSubmit} autoEdit />);
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    expect(document.activeElement === input).toBe(true);
+    expect(input.readOnly).toBe(false);
+    expect(isEditingTextInput(input)).toBe(true);
+    fireEvent.change(input, { target: { value: "Local search" } });
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { keyCode: KEY.IME_DONE });
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("Local search");
+    expect(input.readOnly).toBe(true);
+    expect(isEditingTextInput(input)).toBe(false);
+    expect(document.activeElement === input).toBe(true);
+  },
+);
+
+test.each([
+  ["tizen", "ltr"],
+  ["tizen", "rtl"],
+  ["android", "ltr"],
+  ["android", "rtl"],
+])(
+  "%s password visibility is remote accessible in %s without replacing native editing",
+  (target, direction) => {
+    selectTV(target);
+    document.documentElement.dir = direction;
+    const ref = createRef<HTMLInputElement>();
+    render(
+      <>
+        <TextInput
+          ref={ref}
+          aria-label="Password"
+          type="password"
+          defaultValue="fixture-value"
+        />
+        <button type="button">Next field</button>
+      </>,
+    );
+    const input = screen.getByLabelText("Password") as HTMLInputElement;
+    const inlineEnd = direction === "rtl" ? KEY.LEFT : KEY.RIGHT;
+    const inlineStart = direction === "rtl" ? KEY.RIGHT : KEY.LEFT;
+    act(() => input.focus());
+    expect(input.type).toBe("password");
+    expect(ref.current).toBe(input);
+    fireEvent.keyDown(window, { keyCode: inlineEnd });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show password" }));
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER });
+    expect(input.type).toBe("text");
+    expect(input.value).toBe("fixture-value");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide password" }));
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER, repeat: true });
+    expect(input.type).toBe("text");
+    fireEvent.keyDown(window, { keyCode: inlineStart });
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER });
+    expect(isEditingTextInput(input)).toBe(true);
+    fireEvent.keyDown(window, { keyCode: KEY.IME_DONE });
+    expect(isEditingTextInput(input)).toBe(false);
+    act(() => screen.getByRole("button", { name: "Next field" }).focus());
+    expect(input.type).toBe("password");
+  },
+);
+
+test.each([
+  ["tizen", "ltr"],
+  ["tizen", "rtl"],
+  ["android", "ltr"],
+  ["android", "rtl"],
+])("%s search clearing commits an empty query and returns focus in %s", (target, direction) => {
   selectTV(target);
-  const onScreenKey = vi.fn();
-  const onEditingChange = vi.fn();
-  render(<Screen shown onScreenKey={onScreenKey} onEditingChange={onEditingChange} />);
+  document.documentElement.dir = direction;
+  const onSubmit = vi.fn();
+  render(<SearchHarness onSubmit={onSubmit} />);
   const input = screen.getByRole("textbox") as HTMLInputElement;
-  act(() => input.focus());
-  expect(isEditingTextInput(input)).toBe(false);
+  fireEvent.keyDown(window, { keyCode: direction === "rtl" ? KEY.LEFT : KEY.RIGHT });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear" }));
+  expect(document.activeElement?.getAttribute("aria-controls")).toBe(input.id);
   fireEvent.keyDown(window, { keyCode: KEY.ENTER });
-  expect(isEditingTextInput(input)).toBe(true);
-  fireEvent.keyDown(window, { keyCode: KEY.BACK });
-  expect(isEditingTextInput(input)).toBe(false);
+  expect(input.value).toBe("");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith("");
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   expect(document.activeElement).toBe(input);
-  expect(onScreenKey).not.toHaveBeenCalled();
 });
+
+test.each(otherTVs)(
+  "%s separates field focus from editing and retains the confirmation key",
+  (target) => {
+    selectTV(target);
+    const onScreenKey = vi.fn();
+    const onEditingChange = vi.fn();
+    render(<Screen shown onScreenKey={onScreenKey} onEditingChange={onEditingChange} />);
+    const input = screen.getByRole("textbox") as HTMLInputElement;
+    act(() => input.focus());
+    expect(isEditingTextInput(input)).toBe(false);
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER });
+    expect(isEditingTextInput(input)).toBe(true);
+    fireEvent.keyDown(window, { keyCode: KEY.BACK });
+    expect(isEditingTextInput(input)).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(onScreenKey).not.toHaveBeenCalled();
+  },
+);
 
 test.each(otherTVs)("%s Search opens its editor automatically and confirms once", (target) => {
   selectTV(target);

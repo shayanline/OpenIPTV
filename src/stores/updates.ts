@@ -22,6 +22,7 @@ interface SavedUpdates {
   checkedAt?: number;
   version?: string;
   notes?: string[];
+  ignoredVersion?: string;
 }
 
 interface UpdateState {
@@ -30,11 +31,14 @@ interface UpdateState {
   latest: string | null;
   notes: string[];
   checkedAt?: number;
+  /** Only this release is silenced. The available update and its dot remain visible. */
+  ignoredVersion: string | null;
   /** An update is waiting at this launch and the viewer asked to be told with a message. */
   prompt: boolean;
   check: (trigger: UpdateTrigger) => Promise<void>;
   showPrompt: () => void;
   dismissPrompt: () => void;
+  ignoreUpdate: () => void;
 }
 
 const KEY = "openiptv.updates";
@@ -49,6 +53,7 @@ function loadSaved(): SavedUpdates {
       ? { checkedAt: saved.checkedAt }
       : {}),
     ...(isVersion(saved.version) ? { version: saved.version } : {}),
+    ...(isVersion(saved.ignoredVersion) ? { ignoredVersion: saved.ignoredVersion } : {}),
     ...(Array.isArray(saved.notes)
       ? { notes: saved.notes.filter((note): note is string => typeof note === "string") }
       : {}),
@@ -63,15 +68,17 @@ function initialState() {
     latest: newer ? (saved.version as string) : null,
     notes: newer ? (saved.notes ?? []) : [],
     checkedAt: saved.checkedAt,
+    ignoredVersion: saved.ignoredVersion ?? null,
   };
 }
 
-function save(state: Pick<UpdateState, "checkedAt" | "latest" | "notes">) {
+function save(state: Pick<UpdateState, "checkedAt" | "latest" | "notes" | "ignoredVersion">) {
   write(
     KEY,
     JSON.stringify({
       checkedAt: state.checkedAt,
       ...(state.latest ? { version: state.latest, notes: state.notes } : {}),
+      ...(state.ignoredVersion ? { ignoredVersion: state.ignoredVersion } : {}),
     }),
   );
 }
@@ -89,12 +96,13 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         const channel = await resolveUpdateChannel();
         if (!channel) throw new Error("No update channel");
         if (channel === "play") {
-          save({ latest: null, notes: [] });
+          save({ latest: null, notes: [], ignoredVersion: null });
           set({
             status: "unknown",
             latest: null,
             notes: [],
             checkedAt: undefined,
+            ignoredVersion: null,
             prompt: false,
           });
           if (trigger === "manual") androidCommand({ action: "store" });
@@ -105,17 +113,18 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         const latest = version && compareVersions(version, APP_VERSION) > 0 ? version : null;
         const notes = latest ? manifest.notes : [];
         const checkedAt = Date.now();
-        save({ checkedAt, latest, notes });
+        const ignoredVersion = get().ignoredVersion;
+        save({ checkedAt, latest, notes, ignoredVersion });
         set({
           status: latest ? "available" : "current",
           latest,
           notes,
           checkedAt,
           prompt:
-            get().prompt ||
             (!!latest &&
-              trigger === "startup" &&
-              useSettings.getState().updateMode === "notify"),
+              latest !== ignoredVersion &&
+              (get().prompt ||
+                (trigger === "startup" && useSettings.getState().updateMode === "notify"))),
         });
       } catch {
         // A startup check fails silently and the next launch tries again.
@@ -131,12 +140,20 @@ export const useUpdates = create<UpdateState>((set, get) => ({
     if (
       currentUpdateChannel() !== "play" &&
       get().latest &&
+      get().latest !== get().ignoredVersion &&
       useSettings.getState().updateMode === "notify"
     )
       set({ prompt: true });
   },
 
   dismissPrompt: () => set({ prompt: false }),
+
+  ignoreUpdate() {
+    const state = get();
+    if (!state.latest) return;
+    save({ ...state, ignoredVersion: state.latest });
+    set({ ignoredVersion: state.latest, prompt: false });
+  },
 }));
 
 /** The dot on Settings stays for as long as an update is available, unless checks are off. */
@@ -148,8 +165,8 @@ export function useUpdateBadge(): boolean {
 
 /**
  * The launch step. The network check runs silently at most once a day, while an update already
- * found is announced again at every launch. Both wait for the first picture to settle and then
- * for idle time, so neither competes with tuning or a key press.
+ * found is announced again at every launch unless that release was ignored. Both wait for
+ * the first picture to settle and then for idle time, so neither competes with tuning or a key press.
  */
 export function scheduleStartupUpdateCheck(delay = 8000): () => void {
   if (!updatesSupported() || useSettings.getState().updateMode === "off") return () => {};

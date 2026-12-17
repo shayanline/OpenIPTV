@@ -89,6 +89,33 @@ test("Tab wraps between the enabled controls and skips disabled ones", () => {
   expect(document.activeElement).toBe(cancel);
 });
 
+test("a reading dialog scrolls remote directions and keeps Tab inside its controls", () => {
+  const onClose = vi.fn();
+  render(
+    <SettingsDialog title="Release notes" inputEnabled reading onClose={onClose}>
+      <p>A release with enough changes to scroll.</p>
+    </SettingsDialog>,
+  );
+  const reader = screen.getByRole("region", { name: "Release notes" });
+  const close = screen.getByRole("button", { name: "Close" });
+  expect(document.querySelector(".dialog-key-guide")?.textContent).toContain("Scroll");
+  Object.defineProperties(reader, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 600 },
+  });
+  expect(document.activeElement).toBe(reader);
+  fireEvent.keyDown(window, { keyCode: KEY.DOWN });
+  expect(reader.scrollTop).toBe(120);
+  fireEvent.keyDown(window, { keyCode: KEY.UP });
+  expect(reader.scrollTop).toBe(0);
+  fireEvent.keyDown(reader, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(close);
+  fireEvent.keyDown(close, { key: "Tab" });
+  expect(document.activeElement).toBe(reader);
+  fireEvent.keyDown(window, { keyCode: KEY.BACK });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 test("with every control disabled Tab keeps focus on the dialog panel", () => {
   render(
     <SettingsDialog title="Busy" inputEnabled onClose={vi.fn()} onSave={vi.fn()} busy>

@@ -35,6 +35,7 @@ import { PlaybackInfo } from "../components/PlaybackInfo";
 import { PictureState } from "../components/PictureState";
 import { KeyGuide } from "../components/KeyGuide";
 import { Icon } from "../components/Icon";
+import { PlaybackOptions, type PlaybackOption } from "../components/playback/PlaybackOptions";
 import {
   PlaybackDeck,
   type PlaybackDeckAction,
@@ -46,6 +47,7 @@ import { PlaybackDrawer } from "../components/playback/PlaybackDrawer";
 import { QuickSeek } from "../components/playback/QuickSeek";
 import { SubtitleLayer } from "../components/playback/SubtitleLayer";
 import { TrackPicker } from "../components/playback/TrackPicker";
+import { QualityPicker } from "../components/playback/QualityPicker";
 import { GuideList } from "../components/GuideList";
 import { useLocale } from "../hooks/useLocale";
 import type {
@@ -261,6 +263,7 @@ export function LiveScreen({
   const continuousReconnect = useSettings((state) => state.continuousReconnect);
   const showPlaybackStats = useSettings((state) => state.showPlaybackStats);
   const showNumbers = useSettings((state) => state.showNumbers);
+  const streamQuality = useSettings((state) => state.streamQuality);
   const hideEmptyCategories = useSettings((state) => state.hideEmptyCategories);
   const { direction, t, number } = useLocale();
   const view: View = liveSurface === "picture" ? "watch" : "panel";
@@ -291,16 +294,21 @@ export function LiveScreen({
   const [index, setIndex] = useState(0);
   const [pane, setPane] = useState<"rail" | "list">("list");
   const [guideIndex, setGuideIndex] = useState(0);
-  const [closingRail, setClosingRail] = useState<"guide" | "audio" | "subtitles" | null>(null);
+  const [closingRail, setClosingRail] = useState<
+    "guide" | "audio" | "subtitles" | "quality" | "options" | null
+  >(null);
   const guideReturnIndex = useRef(0);
   const guideOrigin = useRef<"live-browser" | "deck">("live-browser");
   const railCloseTimer = useRef<number | undefined>(undefined);
   const railCloseCommit = useRef<(() => void) | null>(null);
   const [deckFocus, setDeckFocus] = useState<PlaybackDeckFocus>("play-pause");
-  const [deckSeekPreview, setDeckSeekPreview] = useState<{
-    owner: PlaybackTarget;
-    seconds: number;
-  } | undefined>(undefined);
+  const [deckSeekPreview, setDeckSeekPreview] = useState<
+    | {
+        owner: PlaybackTarget;
+        seconds: number;
+      }
+    | undefined
+  >(undefined);
   const deckOpenRef = useRef(deckOpen);
   deckOpenRef.current = deckOpen;
   const surfaceRef = useRef(surface);
@@ -308,6 +316,7 @@ export function LiveScreen({
   const faultRef = useRef(playback.snapshot.fault);
   faultRef.current = playback.snapshot.fault;
   const drawerOrigin = useRef<PlaybackDeckFocus>("audio");
+  const playbackOptionsFocus = useRef<PlaybackOption>("quality");
   const finishRailClose = useCallback(() => {
     const commit = railCloseCommit.current;
     railCloseCommit.current = null;
@@ -323,7 +332,7 @@ export function LiveScreen({
     setClosingRail(null);
   }, []);
   const closeRailDrawer = useCallback(
-    (drawer: "guide" | "audio" | "subtitles", commit: () => void) => {
+    (drawer: "guide" | "audio" | "subtitles" | "quality" | "options", commit: () => void) => {
       if (railCloseCommit.current) return;
       railCloseCommit.current = commit;
       setClosingRail(drawer);
@@ -1652,6 +1661,11 @@ export function LiveScreen({
     [canStepFinite],
   );
 
+  useEffect(() => {
+    if (surface !== "quality" || !playback.snapshot.target) return;
+    playback.requestQualities?.();
+  }, [surface, playback.snapshot.target, playback.requestQualities]);
+
   /** Open a playback drawer over the deck, remembering which action asked for it. */
   const openPlaybackDrawer = useCallback(
     (drawer: PlaybackDrawerSurface, origin: PlaybackDeckFocus) => {
@@ -1668,9 +1682,11 @@ export function LiveScreen({
    */
   const closePlaybackDrawer = useCallback(
     (origin: PlaybackDeckFocus | "live-browser") => {
+      const returnToOptions =
+        drawerOrigin.current === "options" && playbackDrawer !== "options";
       const commit = () => {
-        onPlaybackDrawerChange(null);
-        if (origin !== "live-browser") setDeckFocus(origin);
+        onPlaybackDrawerChange(returnToOptions ? "options" : null);
+        if (!returnToOptions && origin !== "live-browser") setDeckFocus(origin);
       };
       if (playbackDrawer === "details") commit();
       else if (playbackDrawer) closeRailDrawer(playbackDrawer, commit);
@@ -1778,6 +1794,8 @@ export function LiveScreen({
           break;
         case "audio":
         case "subtitles":
+        case "quality":
+        case "options":
           playback.flushSeek();
           openPlaybackDrawer(action, action);
           break;
@@ -2851,6 +2869,8 @@ export function LiveScreen({
       currentStart: bannerGuide?.current?.startTimestamp,
       currentEnd: bannerGuide?.current?.stopTimestamp,
       nextProgramme: bannerGuide?.next?.title,
+      nextStart: bannerGuide?.next?.startTimestamp,
+      nextEnd: bannerGuide?.next?.stopTimestamp,
     }),
     [
       bannerChannel?.number,
@@ -2876,7 +2896,9 @@ export function LiveScreen({
       {/* ---- layer 1, the player -------------------------------------------------- */}
       {/* Native TV players draw beneath the page, so a browser video element would
           cover their picture with an opaque black box. */}
-      {!hasNativePlayer() && <video ref={videoRef} className="video" playsInline muted={false} />}
+      {!hasNativePlayer() && (
+        <video ref={videoRef} className="video" playsInline muted={false} />
+      )}
 
       {configured &&
         (loadFailed ||
@@ -3052,6 +3074,12 @@ export function LiveScreen({
             bannerGuide.items.length > 0
           }
           hasAudio={playback.capabilities.audioTracks.length > 0}
+          hasQuality={
+            playback.quality?.renditions.some(
+              (rendition) =>
+                rendition.bitrate > 0 || (rendition.width > 0 && rendition.height > 0),
+            ) ?? false
+          }
           hasSubtitles={playback.capabilities.subtitleTracks.length > 0}
           subtitleCue={subtitlesVisible ? playback.subtitleCue : ""}
           previousEnabled={
@@ -3068,68 +3096,124 @@ export function LiveScreen({
           targetKey={playback.shown?.id ?? current.id}
         />
       )}
-      {(playbackDrawer === "audio" || playbackDrawer === "subtitles") && !modal && (
-        <PlaybackDrawer
-          key={playbackDrawer}
-          title={t(`deck.${playbackDrawer}`)}
-          icon={playbackDrawer === "audio" ? "audio" : "subtitles"}
-          origin={drawerOrigin.current}
-          closing={closingRail === playbackDrawer}
-          onClosed={finishRailClose}
-          footer={
-            <KeyGuide
-              className="playback-drawer-hints ruled"
-              items={[
-                { keys: ["OK"], label: t("common.select") },
-                { keys: ["\u2190", "RETURN"], label: t("common.close") },
-              ]}
-            />
-          }
-          onBack={closePlaybackDrawer}
-        >
-          {playbackDrawer === "audio" ? (
-            <TrackPicker
-              kind="audio"
-              tracks={playback.capabilities.audioTracks}
-              selectedIdentity={
-                playback.capabilities.audioTracks.find((track) => track.selected)?.identity ??
-                null
-              }
-              selectedTrackId={playback.trackChoices?.audio?.trackId}
-              queuedSelection={playback.queuedTrackChoices?.audio}
-              deviceLanguage={navigator.language}
-              inputEnabled={inputEnabled && !closingRail}
-              onSelect={(engineIndex, identity) => {
-                const moved = playback.selectTrack("audio", engineIndex, { identity });
-                if (!moved) chrome.say(t("deck.trackUnavailable"));
-                return moved;
-              }}
-            />
-          ) : (
-            <TrackPicker
-              kind="subtitle"
-              tracks={playback.capabilities.subtitleTracks}
-              selectedIdentity={
-                playback.capabilities.subtitleTracks.find((track) => track.selected)
-                  ?.identity ?? null
-              }
-              selectedTrackId={playback.trackChoices?.subtitle?.trackId}
-              automaticSelected={playback.trackChoices?.subtitle?.automatic === true}
-              queuedSelection={playback.queuedTrackChoices?.subtitle}
-              deviceLanguage={navigator.language}
-              inputEnabled={inputEnabled && !closingRail}
-              onSelect={(engineIndex, identity, automatic) => {
-                const moved = playback.selectTrack("subtitle", engineIndex, {
-                  identity,
-                  automatic,
-                });
-                if (!moved) chrome.say(t("deck.trackUnavailable"));
-                return moved;
-              }}
-            />
-          )}
-        </PlaybackDrawer>
-      )}
+      {(playbackDrawer === "audio" ||
+        playbackDrawer === "subtitles" ||
+        playbackDrawer === "quality" ||
+        playbackDrawer === "options") &&
+        !modal && (
+          <PlaybackDrawer
+            key={playbackDrawer}
+            title={t(
+              playbackDrawer === "options"
+                ? "settings.playback"
+                : playbackDrawer === "quality"
+                  ? "quality.title"
+                  : `deck.${playbackDrawer}`,
+            )}
+            icon={
+              playbackDrawer === "options"
+                ? "sliders"
+                : playbackDrawer === "audio"
+                  ? "audio"
+                  : playbackDrawer === "quality"
+                    ? "quality"
+                    : "subtitles"
+            }
+            origin={drawerOrigin.current}
+            closing={closingRail === playbackDrawer}
+            onClosed={finishRailClose}
+            footer={
+              <KeyGuide
+                className="playback-drawer-hints ruled"
+                items={[
+                  { keys: ["OK"], label: t("common.select") },
+                  { keys: ["\u2190", "RETURN"], label: t("common.close") },
+                ]}
+              />
+            }
+            onBack={closePlaybackDrawer}
+          >
+            {playbackDrawer === "options" ? (
+              <PlaybackOptions
+                initialFocus={playbackOptionsFocus.current}
+                available={{
+                  quality:
+                    playback.quality?.renditions.some(
+                      (rendition) =>
+                        rendition.bitrate > 0 || (rendition.width > 0 && rendition.height > 0),
+                    ) ?? false,
+                  audio: playback.capabilities.audioTracks.length > 0,
+                  subtitles: playback.capabilities.subtitleTracks.length > 0,
+                }}
+                inputEnabled={inputEnabled && !closingRail}
+                onSelect={(option) => {
+                  playbackOptionsFocus.current = option;
+                  cancelRailClose();
+                  onPlaybackDrawerChange(option);
+                }}
+              />
+            ) : playbackDrawer === "quality" ? (
+              <QualityPicker
+                state={
+                  playback.quality ?? {
+                    choice: streamQuality,
+                    remembered: false,
+                    renditions: [],
+                    loading: false,
+                  }
+                }
+                defaultQuality={streamQuality}
+                kind={playback.snapshot.target?.kind ?? "live"}
+                inputEnabled={inputEnabled && !closingRail}
+                onSelect={(choice) => {
+                  const moved = playback.selectQuality?.(choice) ?? false;
+                  if (!moved) chrome.say(t("quality.unavailable"));
+                  return moved;
+                }}
+              />
+            ) : playbackDrawer === "audio" ? (
+              <TrackPicker
+                kind="audio"
+                tracks={playback.capabilities.audioTracks}
+                selectedIdentity={
+                  playback.capabilities.audioTracks.find((track) => track.selected)?.identity ??
+                  null
+                }
+                selectedTrackId={playback.trackChoices?.audio?.trackId}
+                queuedSelection={playback.queuedTrackChoices?.audio}
+                deviceLanguage={navigator.language}
+                inputEnabled={inputEnabled && !closingRail}
+                onSelect={(engineIndex, identity) => {
+                  const moved = playback.selectTrack("audio", engineIndex, { identity });
+                  if (!moved) chrome.say(t("deck.trackUnavailable"));
+                  return moved;
+                }}
+              />
+            ) : (
+              <TrackPicker
+                kind="subtitle"
+                tracks={playback.capabilities.subtitleTracks}
+                selectedIdentity={
+                  playback.capabilities.subtitleTracks.find((track) => track.selected)
+                    ?.identity ?? null
+                }
+                selectedTrackId={playback.trackChoices?.subtitle?.trackId}
+                automaticSelected={playback.trackChoices?.subtitle?.automatic === true}
+                queuedSelection={playback.queuedTrackChoices?.subtitle}
+                deviceLanguage={navigator.language}
+                inputEnabled={inputEnabled && !closingRail}
+                onSelect={(engineIndex, identity, automatic) => {
+                  const moved = playback.selectTrack("subtitle", engineIndex, {
+                    identity,
+                    automatic,
+                  });
+                  if (!moved) chrome.say(t("deck.trackUnavailable"));
+                  return moved;
+                }}
+              />
+            )}
+          </PlaybackDrawer>
+        )}
       {playbackDrawer === "details" && current && !modal && (
         <PlaybackDetails
           key={current.id}
@@ -3214,6 +3298,11 @@ export function LiveScreen({
                   placeholder={t("common.search")}
                   ariaLabel={t("search.ariaLabel")}
                   onChange={setQuery}
+                  onClear={() => {
+                    setQuery("");
+                    window.clearTimeout(queryTimer.current);
+                    setApplied("");
+                  }}
                   onSubmit={(value) => {
                     window.clearTimeout(queryTimer.current);
                     setApplied(value);

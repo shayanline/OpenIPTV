@@ -103,6 +103,72 @@ beforeEach(() => {
   );
 });
 
+test("the playlist editor reads a complete address without changing ordinary snapshots", async () => {
+  const s = await load();
+  const source = m3u("https://example.invalid/list.m3u?token=test-only-credential&format=m3u8");
+  s.useSettings.getState().addPlaylist("Private", source);
+  const playlist = s.remoteSnapshot().playlists[0];
+  const query = { playlistId: playlist.id, sourceVersion: playlist.sourceVersion };
+  expect(s.queryRemotePlaylistSource(query)).toEqual({ ok: true, ...query, source });
+  expect(JSON.stringify(s.remoteSnapshot())).not.toContain("test-only-credential");
+  expect(s.queryRemotePlaylistSource({ ...query, sourceVersion: 0 })).toMatchObject({
+    ok: false,
+    reason: "invalid",
+  });
+  expect(
+    s.queryRemotePlaylistSource({ ...query, sourceVersion: playlist.sourceVersion! + 1 }),
+  ).toMatchObject({ ok: false, reason: "conflict" });
+  expect(s.queryRemotePlaylistSource({ ...query, includePassword: true })).toMatchObject({
+    ok: false,
+    reason: "invalid",
+  });
+});
+
+test("an edited address cannot replace a newer source even with a fresh snapshot revision", async () => {
+  const s = await load();
+  s.useSettings.getState().addPlaylist("Private", m3u("https://example.invalid/old.m3u"));
+  const original = s.useSettings.getState().playlists[0];
+  const replacement = m3u("https://example.invalid/current.m3u?token=test-only-credential");
+  await s.useSettings.getState().updatePlaylist(original.id, "Current", replacement);
+  const current = s.remoteSnapshot();
+  vi.stubGlobal("fetch", vi.fn());
+  const result = await s.applyRemoteCommand({
+    id: "stale-full-address",
+    epoch: current.epoch,
+    revision: current.revision,
+    command: {
+      type: "playlist.update",
+      id: original.id,
+      name: "Obsolete",
+      source: m3u("https://example.invalid/obsolete.m3u"),
+      sourceVersion: original.sourceVersion,
+    },
+  });
+  expect(result.reason).toBe("conflict");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(s.useSettings.getState().playlists[0].source).toEqual(replacement);
+});
+
+test("remote quality settings accept the supported modes and reject an arbitrary bitrate", async () => {
+  const s = await load();
+  for (const value of ["adaptive", "highest", "lowest"]) {
+    const command = { type: "setting", key: "streamQuality", value };
+    expect(s.parseRemoteCommand(command)).toEqual(command);
+  }
+  expect(
+    s.parseRemoteCommand({ type: "setting", key: "streamQuality", value: 5_000_000 }),
+  ).toBeNull();
+  const current = s.remoteSnapshot();
+  const result = await s.applyRemoteCommand({
+    id: "stream-quality",
+    epoch: current.epoch,
+    revision: current.revision,
+    command: { type: "setting", key: "streamQuality", value: "highest" },
+  });
+  expect(result.ok).toBe(true);
+  expect(s.remoteSnapshot().settings.streamQuality).toBe("highest");
+});
+
 describe("remote command parsing", () => {
   test("accepts saved M3U preservation only on strictly version bound playlist updates", async () => {
     const { parseRemoteCommand } = await load();

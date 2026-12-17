@@ -65,7 +65,7 @@ test.each([false, true])(
       />,
     );
     act(() => vi.advanceTimersByTime(500));
-    expect(screen.getByText("Press OK to retry.")).toBeTruthy();
+    expect(screen.queryByText("Press OK to retry.")).toBeNull();
     const guide = document.querySelector(".picture-state-keys")!;
     expect(guide.textContent).toContain("Retry");
     expect(guide.textContent).toContain(finite ? "Back" : "Close the app");
@@ -166,7 +166,7 @@ test.each([false, true])(
       screen.getByRole("heading", { name: "Access to this stream was denied." }),
     ).toBeTruthy();
     expect(alert.textContent).not.toMatch(/format|decode|401|network|try another|come back/i);
-    expect(alert.querySelector(".picture-state-note")?.textContent).toBe("Press OK to retry.");
+    expect(alert.querySelector(".picture-state-note")).toBeNull();
     expect(alert.querySelector(".picture-state-doing")).toBeNull();
   },
 );
@@ -188,6 +188,26 @@ test("playback information distinguishes zero dropped frames from a growing tota
   totalFrames = 783;
   act(() => vi.advanceTimersByTime(1000));
   expect(screen.getByText("0 dropped / 783 total")).toBeTruthy();
+});
+
+test("open playback information refreshes adaptive resolution without reopening the panel", () => {
+  let width = 640;
+  const read = vi.fn(() => ({
+    engine: "AVPlay" as const,
+    switches: width === 640 ? 0 : 1,
+    width,
+    height: width === 640 ? 360 : 1080,
+  }));
+  render(<PlaybackInfo read={read} />);
+  act(() => vi.advanceTimersByTime(34));
+  const panel = document.querySelector(".playback-info");
+  expect(screen.getByText("640 × 360")).toBeTruthy();
+
+  width = 1920;
+  act(() => vi.advanceTimersByTime(1000));
+  expect(screen.getByText("1920 × 1080")).toBeTruthy();
+  expect(screen.queryByText("640 × 360")).toBeNull();
+  expect(document.querySelector(".playback-info")).toBe(panel);
 });
 
 test("information paints stable rows before sampling native diagnostics after its entrance", () => {
@@ -464,27 +484,119 @@ const playSeries = async () => {
 test.each([
   ["movie", playMovie],
   ["episode", playSeries],
-] as const)("continuous recovery hides the terminal error banner for a failing %s", async (_kind, play) => {
-  await mountVod({ continuousReconnect: true, faultPicture: true });
-  await play();
-  await settle(600);
-  expect(document.querySelector(".picture-state.failed")).toBeNull();
-  const before = playCalls.filter((call) => call[3] === "finite").length;
-  await settle(1000);
-  expect(playCalls.filter((call) => call[3] === "finite").length).toBeGreaterThan(before);
-  expect(document.querySelector(".picture-state.failed")).toBeNull();
+] as const)(
+  "%s controls and known audio tracks remain reachable before the first picture",
+  async (_kind, play) => {
+    await mountVod({
+      slowPicture: 5000,
+      playerTracks: [
+        {
+          id: "audio-en",
+          identity: "audio-en",
+          engineIndex: 0,
+          kind: "audio",
+          language: "en",
+          label: "English",
+          selected: true,
+        },
+      ],
+    });
+    await play();
+    emitPlayback({ type: "tracks" });
+    const attempts = playCalls.filter((call) => call[3] === "finite").length;
+    press(KEY.ENTER);
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    const audio = document.querySelector<HTMLButtonElement>('[data-control="audio"]')!;
+    expect(audio.disabled).toBe(false);
+    fireEvent.click(audio);
+    expect(document.querySelector(".playback-drawer .track-picker")).toBeTruthy();
+    expect(playCalls.filter((call) => call[3] === "finite")).toHaveLength(attempts);
+  },
+);
+
+test("Back returns from an EPG track picker to its grouped menu and then the deck", async () => {
+  await mountVod({
+    slowPicture: 5000,
+    playerTracks: [
+      {
+        id: "audio-en",
+        identity: "audio-en",
+        engineIndex: 0,
+        kind: "audio",
+        language: "en",
+        label: "English",
+        selected: true,
+      },
+    ],
+    fetchImplementation: async (input) => {
+      if (new URL(String(input)).searchParams.get("action") === "get_short_epg") {
+        const now = Math.floor(Date.now() / 1000);
+        return new Response(
+          JSON.stringify({
+            epg_listings: [
+              {
+                id: "now",
+                title: btoa("Current Programme"),
+                start_timestamp: String(now - 300),
+                stop_timestamp: String(now + 1800),
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return VOD_FETCH(input);
+    },
+  });
+  press(KEY.ENTER);
+  await settle(300);
+  emitPlayback({ type: "tracks" });
+  press(KEY.RIGHT);
+  const options = document.querySelector<HTMLButtonElement>('[data-control="options"]')!;
+  expect(options).toBeTruthy();
+  const attempts = playCalls.length;
+  fireEvent.click(options);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Audio" }));
+  expect(document.querySelector(".playback-drawer .track-picker[role=listbox]")).toBeTruthy();
   press(KEY.BACK);
-  await settle(0);
-  const stopped = playCalls.filter((call) => call[3] === "finite").length;
-  await settle(2000);
-  expect(playCalls.filter((call) => call[3] === "finite")).toHaveLength(stopped);
+  await settle(300);
+  expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Audio" }));
+  press(KEY.BACK);
+  await settle(300);
+  expect(document.querySelector('[data-control="options"][data-selected]')).toBeTruthy();
+  expect(playCalls).toHaveLength(attempts);
 });
+
+test.each([
+  ["movie", playMovie],
+  ["episode", playSeries],
+] as const)(
+  "continuous recovery hides the terminal error banner for a failing %s",
+  async (_kind, play) => {
+    await mountVod({ continuousReconnect: true, faultPicture: true });
+    await play();
+    await settle(600);
+    expect(document.querySelector(".picture-state.failed")).toBeNull();
+    const before = playCalls.filter((call) => call[3] === "finite").length;
+    await settle(1000);
+    expect(playCalls.filter((call) => call[3] === "finite").length).toBeGreaterThan(before);
+    expect(document.querySelector(".picture-state.failed")).toBeNull();
+    press(KEY.BACK);
+    await settle(0);
+    const stopped = playCalls.filter((call) => call[3] === "finite").length;
+    await settle(2000);
+    expect(playCalls.filter((call) => call[3] === "finite")).toHaveLength(stopped);
+  },
+);
 
 test("OK retries a failed movie while Return still returns to its origin", async () => {
   await mountVod({ faultPicture: true });
   await playMovie();
   await settle(600);
-  expect(screen.getByText("Press OK to retry.")).toBeTruthy();
+  const failure = document.querySelector(".picture-state.failed");
+  expect(failure?.getAttribute("role")).toBe("alert");
+  expect(failure?.textContent).toContain("Retry");
+  expect(screen.queryByText("Press OK to retry.")).toBeNull();
   const before = playCalls.filter((call) => call[3] === "finite").length;
   press(KEY.ENTER);
   await settle(1000);
@@ -862,7 +974,9 @@ test.each(["movie", "episode", "live"] as const)(
     await settle(0);
     expect(transport.getAttribute("aria-pressed")).toBe("false");
     expect(document.activeElement).toBe(slider);
-    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+      false,
+    );
     expect(seekChanges).toEqual([]);
   },
 );
@@ -895,7 +1009,9 @@ test.each(
     expect(document.querySelector(".playback-deck")).toBeTruthy();
     expect(document.activeElement).toBe(slider);
     expect(slider.getAttribute("data-selected")).toBe("true");
-    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+      false,
+    );
     expect(
       document.querySelector('[data-control="play-pause"]')?.getAttribute("aria-pressed"),
     ).toBe(String(paused));
@@ -973,9 +1089,6 @@ test("a held seek shows no paused card, and a playing intent stays clean after i
   await settle(0);
   press(KEY.BACK);
   await settle(0);
-  expect(document.querySelector(".playback-deck")).toBeTruthy();
-  press(KEY.BACK);
-  await settle(0);
 
   expect(seekChanges).toHaveLength(1);
   expect(document.querySelector(".playback-deck")).toBeNull();
@@ -987,6 +1100,44 @@ test("a held seek shows no paused card, and a playing intent stays clean after i
   });
   await settle(0);
   expect(document.querySelector(".picture-state.paused")).toBeNull();
+});
+
+test("OK toggles pause during a confirmed seek and Return closes the controls immediately", async () => {
+  let finishSeek: ((moved: boolean) => void) | undefined;
+  await mountVod({
+    seekImplementation: () =>
+      new Promise<boolean>((resolve) => {
+        finishSeek = resolve;
+      }),
+  });
+  await playMovie();
+
+  press(KEY.ENTER);
+  await settle(0);
+  press(KEY.UP);
+  await settle(0);
+  press(KEY.RIGHT);
+  await settle(0);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(seekChanges).toHaveLength(1);
+
+  press(KEY.ENTER);
+  await settle(0);
+  expect(
+    screen.getByRole("button", { name: "Play or pause" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
+
+  await act(async () => {
+    finishSeek?.(true);
+    await Promise.resolve();
+  });
+  await settle(0);
+  expect(document.querySelector(".picture-state.paused")).toBeTruthy();
+  expect(seekChanges).toHaveLength(1);
 });
 
 test("an explicit pause during a held seek earns the paused card once it lands", async () => {
@@ -1004,9 +1155,6 @@ test("an explicit pause during a held seek earns the paused card once it lands",
   await settle(0);
   press(KEY.ENTER);
   await settle(0);
-  press(KEY.BACK);
-  await settle(0);
-  expect(document.querySelector(".playback-deck")).toBeTruthy();
   press(KEY.BACK);
   await settle(0);
 

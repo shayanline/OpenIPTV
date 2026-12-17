@@ -728,9 +728,13 @@ async function authorisation(server: Awaited<ReturnType<typeof load>>) {
   return `Bearer ${paired.deviceId}:${paired.credential}`;
 }
 
-test("requires authentication for both lineup routes", async () => {
+test("requires authentication for lineup routes and the playlist source query", async () => {
   const server = await load();
-  for (const path of ["/api/v1/lineup/query", "/api/v1/lineup/mutation"]) {
+  for (const path of [
+    "/api/v1/lineup/query",
+    "/api/v1/lineup/mutation",
+    "/api/v1/playlist/source",
+  ]) {
     const response = await server.routeRemoteRequest({
       method: "POST",
       path,
@@ -739,6 +743,47 @@ test("requires authentication for both lineup routes", async () => {
     });
     expect(response.status).toBe(401);
   }
+});
+
+test("the authenticated source query returns only the requested version and keeps state redacted", async () => {
+  const server = await load();
+  const authorization = await authorisation(server);
+  const { useSettings } = await import("../src/stores/settings");
+  const source = {
+    kind: "m3u" as const,
+    url: "https://example.invalid/list.m3u?token=test-only-credential",
+  };
+  useSettings.setState({
+    playlists: [{ id: "one", name: "Private", source, sourceVersion: 3 }],
+    activePlaylistId: "one",
+  });
+  const request = {
+    method: "POST",
+    path: "/api/v1/playlist/source",
+    headers: { authorization, "content-type": "application/json" },
+    body: JSON.stringify({ playlistId: "one", sourceVersion: 3 }),
+  };
+  const response = await server.routeRemoteRequest(request);
+  expect(response.status).toBe(200);
+  expect(JSON.parse(response.body)).toEqual({
+    ok: true,
+    playlistId: "one",
+    sourceVersion: 3,
+    source,
+  });
+  const stale = await server.routeRemoteRequest({
+    ...request,
+    body: JSON.stringify({ playlistId: "one", sourceVersion: 2 }),
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.body).not.toContain("test-only-credential");
+  const state = await server.routeRemoteRequest({
+    method: "GET",
+    path: "/api/v1/state",
+    headers: { authorization },
+    body: "",
+  });
+  expect(state.body).not.toContain("test-only-credential");
 });
 
 test("rejects non JSON and unknown envelope fields", async () => {

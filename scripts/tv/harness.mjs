@@ -857,14 +857,16 @@ export async function walk(cdp, port, selectors, { before } = {}) {
   redesign.complete(REDESIGN_JOURNEYS.vodWarmPosterWalk);
   await capture(XTREAM_JOURNEYS.categoryPositionRestore);
   redesign.complete(REDESIGN_JOURNEYS.vodCategoryRestore);
-  await click("Search", "!!document.querySelector('.vod-search .search-field')");
+  await click(
+    "Search",
+    `(() => {
+      const field = document.querySelector('.vod-search .search-field');
+      return !!field && document.activeElement === field && !field.readOnly;
+    })()`,
+  );
   for (const ch of "Movie 010")
     await cdp.send("Input.dispatchKeyEvent", { type: "char", text: ch });
-  await d.press(
-    "ArrowRight",
-    39,
-    "document.activeElement && document.activeElement.classList.contains('vod-search-submit')",
-  );
+  // The TV keyboard confirms the draft before focus returns to the app.
   await d.press("Enter", 13, "!!document.querySelector('.vod-search .poster-card')");
   await capture(XTREAM_JOURNEYS.scopedSearchReturn);
   redesign.complete(REDESIGN_JOURNEYS.vodSearchReturn);

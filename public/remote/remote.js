@@ -325,12 +325,19 @@
     manageContent: "Manage content",
     editCredentials: "Edit credentials",
     editAddress: "Edit playlist address",
+    readAddress: "Reading the saved playlist address...",
+    readAddressFailed: "The saved playlist address could not be read. Try again.",
+    trustedNetwork: "This local HTTP connection is intended only for a trusted private network. Paired devices can read saved playlist addresses when editing them.",
     removePlaylist: "Remove playlist",
     breadcrumbs: "Breadcrumb",
     xtreamDetected: "This address contains an Xtream login.",
     keepM3u: "Keep M3U",
     useXtream: "Use Xtream",
     screenFit: "Screen fit",
+    streamQuality: "Stream Quality",
+    adaptiveQuality: "Adaptive",
+    highestQuality: "Highest",
+    lowestQuality: "Lowest",
     auto: "Auto",
     fill: "Fill",
     fit: "Fit",
@@ -711,7 +718,10 @@
     editingPlaylist = playlist.id;
     editingPlaylistSource = source.kind;
     editingPlaylistSavedM3u = source.kind === "m3u"
-      ? { url: source.url, sourceVersion: playlist.sourceVersion }
+      ? {
+          url: source.url, sourceVersion: playlist.sourceVersion,
+          loaded: typeof playlist.sourceVersion !== "number", loading: false, failed: false,
+        }
       : null;
     editPlaylistDismissedXtream = "";
     editingPlaylistDraft = {
@@ -722,6 +732,53 @@
       password: "",
       output: source.kind === "xtream" ? source.output : "m3u8",
     };
+    if (editingPlaylistSavedM3u && !editingPlaylistSavedM3u.loaded) {
+      void loadPlaylistEditSource(editingPlaylistSavedM3u);
+    }
+  }
+
+  function clearPlaylistEditDraft() {
+    editingPlaylistSavedM3u = null;
+    editingPlaylistDraft = {
+      name: "", url: "", server: "", username: "", password: "", output: "m3u8",
+    };
+  }
+
+  async function loadPlaylistEditSource(saved) {
+    if (!saved || saved.loading || saved !== editingPlaylistSavedM3u) return;
+    var id = editingPlaylist;
+    var requestAuth = auth;
+    saved.loading = true;
+    saved.failed = false;
+    saved.conflict = false;
+    var visibleForm = root.querySelector("[data-edit-playlist]");
+    if (visibleForm && visibleForm.dataset.id === id) renderManage();
+    var result = await request("/api/v1/playlist/source", {
+      method: "POST", headers: headers(true), cache: "no-store",
+      body: JSON.stringify({ playlistId: id, sourceVersion: saved.sourceVersion }),
+    }, "operation");
+    if (saved !== editingPlaylistSavedM3u || editingPlaylist !== id || auth !== requestAuth) return;
+    var form = root.querySelector("[data-edit-playlist]");
+    if (!form || form.dataset.id !== id) return;
+    saved.loading = false;
+    var body = result && result.body;
+    if (
+      !result || result.status !== 200 || !body || body.ok !== true ||
+      body.playlistId !== id || body.sourceVersion !== saved.sourceVersion ||
+      !body.source || body.source.kind !== "m3u" || typeof body.source.url !== "string"
+    ) {
+      saved.failed = true;
+      saved.conflict = !!result && result.status === 409;
+      renderManage();
+      return;
+    }
+    editingPlaylistDraft = readEditPlaylistDraft();
+    editingPlaylistDraft.url = body.source.url;
+    saved.url = body.source.url;
+    saved.loaded = true;
+    var field = root.querySelector('[name="editUrl"]');
+    if (field) field.value = body.source.url;
+    renderManage();
   }
 
   function readEditPlaylistDraft() {
@@ -760,6 +817,7 @@
     if (auth !== value) {
       managementConfirmation = null;
       editingPlaylist = "";
+      clearPlaylistEditDraft();
       editingPlaylistReturn = null;
       playlistFormEpoch += 1;
     }
@@ -7472,7 +7530,10 @@
         manageView.sub = "";
         manageView.subId = "";
       }
-      if (!playlistById(editingPlaylist)) editingPlaylist = "";
+      if (!playlistById(editingPlaylist)) {
+        editingPlaylist = "";
+        clearPlaylistEditDraft();
+      }
       editingPlaylistReturn = null;
     }
     if (manageView.page !== "playlists") {
@@ -7959,6 +8020,8 @@
     var ownBusy = entryOverlayBusy("playlist-edit");
     var fieldOff = ownBusy ? ' disabled data-operation-disabled="true"' : "";
     var laneOff = busy || commandInFlight ? " disabled" : "";
+    var saved = editingPlaylistSavedM3u;
+    var addressLocked = saved && !saved.loaded;
     var editSourceFields =
       editingPlaylistSource === "m3u"
         ? '<label>' +
@@ -7967,7 +8030,18 @@
           escape(editingPlaylistDraft.url) +
           '" required' +
           fieldOff +
+          (addressLocked ? ' readonly aria-busy="' + (saved.loading ? "true" : "false") + '"' : "") +
           "></label>" +
+          (addressLocked
+            ? '<p class="' + (saved.failed ? "playlist-form-error" : "muted") +
+              '" role="' + (saved.failed ? "alert" : "status") + '">' +
+              escape(saved.failed ? (saved.conflict ? l.conflict : l.readAddressFailed) : l.readAddress) +
+              "</p>" +
+              (saved.failed && !saved.conflict
+                ? '<button type="button" class="quiet" data-action="retry-playlist-source"' +
+                  laneOff + ">" + escape(l.retry) + "</button>"
+                : "")
+            : "") +
           xtreamSuggestionMarkup(l, "edit", editingPlaylistDraft, editPlaylistDismissedXtream, fieldOff)
         : xtreamFields("edit", editingPlaylistDraft, l, fieldOff, true, true);
     return (
@@ -8155,6 +8229,7 @@
           settingToggle("showNumbers", l.showNumbers) + settingToggle("showLogos", l.showLogos) +
           settingToggle("showClock", l.showClock)
         : settingSelect("aspectId", l.screenFit, [["auto", l.auto], ["fit", l.fit], ["fill", l.fill], ["stretch", l.stretch]]) +
+          settingSelect("streamQuality", l.streamQuality, [["adaptive", l.adaptiveQuality], ["highest", l.highestQuality], ["lowest", l.lowestQuality]]) +
           settingToggle("resumeLast", l.resumeLast) + settingToggle("compatibility", l.compatibility) +
           settingToggle("showPlaybackStats", l.playbackInfo) +
           settingToggle("continuousReconnect", l.continuousReconnect);
@@ -9152,7 +9227,10 @@
       return { ok: true };
     }
     if (command.type === "playlist.remove") {
-      if (editingPlaylist === command.id) editingPlaylist = "";
+      if (editingPlaylist === command.id) {
+        editingPlaylist = "";
+        clearPlaylistEditDraft();
+      }
       if (contentPlaylistId === command.id) clearPlaylistSubViews();
       if (!current.playlists.length) {
         managementConfirmation = null;
@@ -9598,6 +9676,7 @@
     playlistFormEpoch += 1;
     var ret = editingPlaylistReturn;
     editingPlaylist = "";
+    clearPlaylistEditDraft();
     editingPlaylistReturn = null;
     playlistFormError = "";
     manageView = { page: "playlists", sub: "list", subId: "" };
@@ -9766,6 +9845,10 @@
     }
     var editPlaylist = root.querySelector("[data-edit-playlist]");
     if (editPlaylist) {
+      var retrySource = editPlaylist.querySelector("[data-action=retry-playlist-source]");
+      if (retrySource) retrySource.addEventListener("click", function () {
+        void loadPlaylistEditSource(editingPlaylistSavedM3u);
+      });
       editPlaylist.addEventListener("submit", async function (event) {
         event.preventDefault();
         if (busy || commandInFlight) return;
@@ -9795,8 +9878,12 @@
         }
         var editEpoch = playlistFormEpoch;
         var editFeedback = { message: "", failed: false };
+        var update = { type: "playlist.update", id: id, name: name, source: source };
+        if (editingPlaylistSavedM3u && typeof editingPlaylistSavedM3u.sourceVersion === "number") {
+          update.sourceVersion = editingPlaylistSavedM3u.sourceVersion;
+        }
         var updated = await sendCommand(
-          { type: "playlist.update", id: id, name: name, source: source },
+          update,
           false,
           editPlaylist,
           false,

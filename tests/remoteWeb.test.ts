@@ -5,6 +5,12 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 interface RemoteApp {
   start(): Promise<void>;
   parsePairSecret(): string;
+  playlistForTest(id: string):
+    | {
+        source: { kind: string; url?: string };
+        sourceVersion?: number;
+      }
+    | undefined;
   sendCommandForTest(
     command: object,
     setup: boolean,
@@ -125,7 +131,7 @@ const labels = {
   revokeSelfConfirm:
     "This is the device you are using. Revoking access will disconnect it, and you will need to pair it again.",
   trustedNetwork:
-    "This local HTTP connection is intended only for a trusted private network. Account credentials and stream addresses are never shown.",
+    "This local HTTP connection is intended only for a trusted private network. Paired devices can read saved playlist addresses when editing them.",
   invalidUrl: "That is not a complete web address.",
   cache: "Clear downloaded cache",
   cacheConfirm: "Clear downloaded cache?",
@@ -167,6 +173,7 @@ const snapshot = (change: Record<string, unknown> = {}) => ({
     showNumbers: true,
     showLogos: true,
     aspectId: "fill",
+    streamQuality: "adaptive",
     showClock: true,
     resumeLast: true,
     compatibility: false,
@@ -421,21 +428,42 @@ function crumb(label: string) {
   ) as HTMLAnchorElement | undefined;
 }
 
-function loadApp(): RemoteApp {
+function loadApp(options: { sourceReadsFromFetch?: boolean } = {}): RemoteApp {
   document.body.innerHTML = '<div id="app"></div>';
   (window as unknown as { __OPENIPTV_TEST__: boolean }).__OPENIPTV_TEST__ = true;
   const source = readFileSync(join(process.cwd(), "public/remote/remote.js"), "utf8").replace(
     "    start: start,",
-    "    start: start,\n    sendCommandForTest: sendCommand,\n    renderManageForTest: renderManage,\n    replaceAuthForTest: function(next) { auth = next; renderManage(); },\n    showNotificationForTest: showNotification,",
+    "    start: start,\n    playlistForTest: playlistById,\n    sendCommandForTest: sendCommand,\n    renderManageForTest: renderManage,\n    replaceAuthForTest: function(next) { auth = next; renderManage(); },\n    showNotificationForTest: showNotification,",
   );
+  let app: RemoteApp;
+  const remoteFetch = (path: RequestInfo | URL, init?: RequestInit) => {
+    // Keep source reads separate from command response queues unless a test owns that route.
+    if (String(path) === "/api/v1/playlist/source" && !options.sourceReadsFromFetch) {
+      const query = JSON.parse(String(init?.body));
+      const playlist = app.playlistForTest(query.playlistId);
+      return reply(
+        playlist?.source.kind === "m3u" ? 200 : 404,
+        playlist
+          ? {
+              ok: true,
+              playlistId: query.playlistId,
+              sourceVersion: playlist.sourceVersion,
+              source: playlist.source,
+            }
+          : { ok: false, reason: "notFound" },
+      );
+    }
+    return fetch(path, init);
+  };
   new Function("window", "document", "localStorage", "fetch", "confirm", source)(
     window,
     document,
     localStorage,
-    fetch,
+    remoteFetch,
     window.confirm,
   );
-  return (window as unknown as { OpenIPTVRemote: RemoteApp }).OpenIPTVRemote;
+  app = (window as unknown as { OpenIPTVRemote: RemoteApp }).OpenIPTVRemote;
+  return app;
 }
 
 beforeEach(() => {
@@ -667,6 +695,7 @@ test("appearance and playback list their controls and options in the player orde
   await vi.waitFor(() => expect(document.querySelector('[data-page="playback"]')).toBeTruthy());
   expect(settingKeys()).toEqual([
     "aspectId",
+    "streamQuality",
     "resumeLast",
     "compatibility",
     "showPlaybackStats",
@@ -674,6 +703,8 @@ test("appearance and playback list their controls and options in the player orde
   ]);
   expect(optionValues("aspectId")).toEqual(["auto", "fit", "fill", "stretch"]);
   expect(optionLabels("aspectId")).toEqual(["Auto", "Fit", "Fill", "Stretch"]);
+  expect(optionValues("streamQuality")).toEqual(["adaptive", "highest", "lowest"]);
+  expect(optionLabels("streamQuality")).toEqual(["Adaptive", "Highest", "Lowest"]);
 });
 
 test("labels playlist fields and actions with their context", async () => {
@@ -1487,6 +1518,98 @@ test("a phone rename submits explicit saved M3U preservation without the redacte
   expect(JSON.parse(fetchMock.mock.calls[1][1].body).command.source).not.toHaveProperty("url");
 });
 
+test("opening the editor loads the complete address and preserves its credential parameters when edited", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  const initial = snapshot();
+  const address = "http://example.com/list.m3u?token=test-only-credential%2Bvalue&format=m3u8";
+  let submitted: Record<string, unknown> | undefined;
+  const fetchMock = vi.fn().mockImplementation((path: string, init?: RequestInit) => {
+    if (path === "/api/v1/state") return reply(200, initial);
+    if (path === "/api/v1/playlist/source")
+      return reply(200, {
+        ok: true,
+        playlistId: "pl-1",
+        sourceVersion: 1,
+        source: { kind: "m3u", url: address },
+      });
+    if (path === "/api/v1/command") {
+      submitted = JSON.parse(String(init?.body)).command;
+      return reply(200, { ok: true, snapshot: initial });
+    }
+    return reply(404, {});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.history.replaceState({}, "", "/#playlists/list");
+  await loadApp({ sourceReadsFromFetch: true }).start();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  openPlaylistEdit();
+  await vi.waitFor(() => {
+    const field = document.querySelector<HTMLInputElement>('[name="editUrl"]');
+    expect(field?.value).toBe(address);
+    expect(field?.readOnly).toBe(false);
+  });
+  const sourceRequest = fetchMock.mock.calls.find(
+    (call) => call[0] === "/api/v1/playlist/source",
+  );
+  expect(JSON.parse(sourceRequest?.[1].body)).toEqual({ playlistId: "pl-1", sourceVersion: 1 });
+  expect(sourceRequest?.[1].cache).toBe("no-store");
+  const field = document.querySelector('[name="editUrl"]') as HTMLInputElement;
+  field.value = address.replace("list.m3u", "updated.m3u");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  document
+    .querySelector("[data-edit-playlist]")
+    ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await vi.waitFor(() =>
+    expect(submitted).toMatchObject({
+      type: "playlist.update",
+      id: "pl-1",
+      sourceVersion: 1,
+      source: { kind: "m3u", url: address.replace("list.m3u", "updated.m3u") },
+    }),
+  );
+});
+
+test("a late address response cannot overwrite a reopened editor's newer draft", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  const initial = snapshot();
+  const pending = deferredReply();
+  const address = "http://example.com/list.m3u?token=test-only-credential";
+  const source = {
+    ok: true,
+    playlistId: "pl-1",
+    sourceVersion: 1,
+    source: { kind: "m3u", url: address },
+  };
+  let reads = 0;
+  const fetchMock = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/v1/state") return reply(200, initial);
+    if (path === "/api/v1/playlist/source")
+      return ++reads === 1 ? pending.promise : reply(200, source);
+    return reply(404, {});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  window.history.replaceState({}, "", "/#playlists/list");
+  await loadApp({ sourceReadsFromFetch: true }).start();
+  openPlaylistEdit();
+  expect((document.querySelector('[name="editUrl"]') as HTMLInputElement).readOnly).toBe(true);
+  (document.querySelector("[data-action=cancel-edit-playlist]") as HTMLButtonElement).click();
+  openPlaylistEdit();
+  await vi.waitFor(() =>
+    expect((document.querySelector('[name="editUrl"]') as HTMLInputElement).value).toBe(
+      address,
+    ),
+  );
+  const edited = address.replace("list.m3u", "new-draft.m3u");
+  const field = document.querySelector('[name="editUrl"]') as HTMLInputElement;
+  field.value = edited;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  pending.complete(200, source);
+  await pending.promise;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect((document.querySelector('[name="editUrl"]') as HTMLInputElement).value).toBe(edited);
+  expect(localStorage.getItem("openiptv.remote")).not.toContain("test-only-credential");
+});
+
 test("a phone edit retains its original M3U source version after a newer snapshot arrives", async () => {
   localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
   const initial = snapshot();
@@ -1579,6 +1702,7 @@ test("edits and refreshes an existing playlist", async () => {
     type: "playlist.update",
     id: "pl-1",
     name: "Renamed news",
+    sourceVersion: 1,
     source: { kind: "m3u", url: "http://example.com/renamed.m3u?token=new-edit-token" },
   });
   expect(JSON.parse(fetchMock.mock.calls[2][1].body).command).toEqual({
@@ -3997,6 +4121,11 @@ test("a failed playlist edit keeps the typed draft", async () => {
   await loadApp().start();
 
   openPlaylistEdit();
+  await vi.waitFor(() =>
+    expect((document.querySelector('[name="editUrl"]') as HTMLInputElement).readOnly).toBe(
+      false,
+    ),
+  );
   (document.querySelector('[name="editName"]') as HTMLInputElement).value = "Renamed news";
   (document.querySelector('[name="editUrl"]') as HTMLInputElement).value =
     "http://example.com/renamed.m3u";
@@ -6512,13 +6641,21 @@ test("the order dialog offers the settled option sequence per scope and kind", a
   await showKindCategories("movie", "Cinema");
   await drillIntoFirstCategory("Cinema");
   expect(await orderValues()).toEqual([
-    "provider", "alphabetical", "rating", "release-date", "custom",
+    "provider",
+    "alphabetical",
+    "rating",
+    "release-date",
+    "custom",
   ]);
 
   await showKindCategories("series", "Shows");
   await drillIntoFirstCategory("Shows");
   expect(await orderValues()).toEqual([
-    "provider", "alphabetical", "rating", "release-date", "custom",
+    "provider",
+    "alphabetical",
+    "rating",
+    "release-date",
+    "custom",
   ]);
 });
 

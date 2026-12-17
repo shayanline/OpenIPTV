@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "Плейлист при запуске",
@@ -172,6 +172,8 @@ export default {
   "common.backToPicture": "Вернуться к изображению",
   "common.channelNumber": "Номер канала",
   "common.clear": "Очистить",
+  "input.showPassword": "Показать пароль",
+  "input.hidePassword": "Скрыть пароль",
   "common.save": "Сохранить",
   "common.cancel": "Отмена",
   "common.addPlaylist": "Добавить плейлист",
@@ -274,7 +276,8 @@ export default {
   "settings.fillHint": "Заполняет экран, обрезая края изображения",
   "settings.fit": "Вписать",
   "settings.auto": "Авто",
-  "settings.autoHint": "Авторежим растягивает узкое изображение прямого эфира без обрезки и сохраняет пропорции фильмов и сериалов.",
+  "settings.autoHint":
+    "Авторежим растягивает узкое изображение прямого эфира без обрезки и сохраняет пропорции фильмов и сериалов.",
   "settings.fitHint": "Показывает изображение целиком, с полосами, если оно не заполняет экран",
   "settings.stretch": "Растянуть",
   "settings.stretchHint": "Заполняет экран, искажая изображение",
@@ -321,6 +324,26 @@ export default {
   "deck.seek": "Перемотка",
   "deck.goLive": "К прямому эфиру",
   "deck.audio": "Аудио",
+  "quality.title": "Качество потока",
+  "playlist.readAddress": "Чтение сохранённого адреса списка...",
+  "playlist.readAddressFailed":
+    "Не удалось прочитать сохранённый адрес списка. Попробуйте снова.",
+  "quality.adaptive": "Адаптивное",
+  "quality.highest": "Максимальное",
+  "quality.lowest": "Минимальное",
+  "quality.useSettings": "Использовать настройки",
+  "quality.defaultHint":
+    "Сохранённый выбор имеет приоритет. Максимальное и Минимальное фиксируют качество.",
+  "quality.unavailable": "Выбор разрешения недоступен для этого потока.",
+  "quality.savedUnavailable": "Не удалось применить выбранное качество.",
+  "quality.loading": "Чтение доступных разрешений...",
+  "quality.rememberLive": "Этот выбор сохраняется для этого канала.",
+  "quality.rememberMovie": "Этот выбор сохраняется для этого фильма.",
+  "quality.rememberEpisode": "Этот выбор сохраняется для этой серии.",
+  "quality.rememberCatchup": "Этот выбор сохраняется для этой передачи.",
+  "quality.queued": "Изменение применяется при возобновлении воспроизведения.",
+  "quality.original": "Исходное",
+  "quality.single": "Этот поток предлагает одно разрешение.",
   "deck.subtitles": "Субтитры",
   "deck.automatic": "Автоматически",
   "deck.off": "Выкл.",
@@ -400,7 +423,6 @@ export default {
   "search.channelName": "Название канала",
   "search.ariaLabel": "Поиск каналов по названию",
   "picture.connecting": "Подключение",
-  "picture.retry": "Нажмите OK, чтобы повторить попытку.",
   "picture.connectingPercent": ({ percent }) => `Подключение ${percent}%`,
   "picture.slow": "Этот канал отвечает медленно. Попытка продолжается…",
   "picture.failedAfterRetries":
@@ -618,7 +640,7 @@ export default {
     "Телевизор недоступен. Оставьте OpenIPTV открытым и повторите попытку.",
   "remote.revoked": "У этого телефона больше нет доступа.",
   "remote.trustedNetwork":
-    "Это локальное HTTP-соединение предназначено только для доверенной частной сети. Данные учётной записи и адреса потоков не отображаются.",
+    "Это локальное соединение по HTTP предназначено только для доверенной частной сети. Сопряжённые устройства могут читать сохранённые адреса списков при редактировании.",
   "playlist.accountActive": "Активна",
   "playlist.accountInactive": "Неактивна",
   "playlist.accountExpired": "Истекла",
@@ -674,7 +696,7 @@ export default {
   "updates.lastChecked": ({ time }) => `Последняя проверка ${time}`,
   "updates.check": "Проверить обновления",
   "updates.checkNow": "Проверить сейчас",
-  "updates.automatic": "Автоматические обновления",
+  "updates.automatic": "Автоматическая проверка обновлений",
   "updates.modeNotify": "Проверять и уведомлять",
   "updates.modeNotifyHint":
     "Проверяет раз в день при запуске OpenIPTV и показывает сообщение, когда доступно обновление.",
@@ -684,6 +706,9 @@ export default {
   "updates.modeOff": "Выкл.",
   "updates.modeOffHint": "OpenIPTV проверяет только когда вы выбираете «Проверить сейчас».",
   "updates.notes": "Что нового",
+  "updates.viewChangelog": "Посмотреть изменения",
+  "updates.changelogVersion": ({ version }) => `Изменения в OpenIPTV ${version}`,
+  "updates.ignore": "Пропустить обновление",
   "updates.howTo": "Как обновить",
   "updates.samsungSteps":
     "Отсканируйте код телефоном или компьютером. Установите последний OpenIPTV.wgt через Apps2Samsung или TizenBrew с тем же сертификатом, что и раньше.",
@@ -698,5 +723,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `Доступна версия OpenIPTV ${version}. Открывает настройки со сведениями об обновлении.`,
   "updates.info": "Об обновлении",
-  "updates.later": "Позже",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

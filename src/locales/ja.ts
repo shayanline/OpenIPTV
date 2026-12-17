@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "起動時のプレイリスト",
@@ -163,6 +163,8 @@ export default {
   "common.backToPicture": "映像に戻る",
   "common.channelNumber": "チャンネル番号",
   "common.clear": "クリア",
+  "input.showPassword": "パスワードを表示",
+  "input.hidePassword": "パスワードを非表示",
   "common.save": "保存",
   "common.cancel": "キャンセル",
   "common.addPlaylist": "プレイリストを追加",
@@ -265,13 +267,13 @@ export default {
   "settings.fillHint": "映像の端を切り取って画面いっぱいに表示",
   "settings.fit": "合わせる",
   "settings.auto": "自動",
-  "settings.autoHint": "自動モードは幅の狭いライブ映像を切り取らずに拡大し、映画やシリーズの縦横比を維持します。",
+  "settings.autoHint":
+    "自動モードは幅の狭いライブ映像を切り取らずに拡大し、映画やシリーズの縦横比を維持します。",
   "settings.fitHint": "画面に収まらない場合はバーを表示して映像全体を表示",
   "settings.stretch": "引き伸ばす",
   "settings.stretchHint": "映像を変形して画面いっぱいに表示",
   "settings.continuousReconnect": "継続的な再接続",
-  "settings.continuousReconnectHint":
-    "再生に失敗した場合は自動的に再試行を続けます。",
+  "settings.continuousReconnectHint": "再生に失敗した場合は自動的に再試行を続けます。",
   "settings.playbackInfo": "再生情報",
   "settings.playbackInfoHint": "再生情報を標準で表示します。",
   "playbackInfo.title": "再生情報",
@@ -311,6 +313,26 @@ export default {
   "deck.seek": "シーク",
   "deck.goLive": "ライブに戻る",
   "deck.audio": "音声",
+  "quality.title": "配信画質",
+  "playlist.readAddress": "保存したプレイリストのアドレスを読み込んでいます...",
+  "playlist.readAddressFailed":
+    "保存したプレイリストのアドレスを読み込めませんでした。もう一度お試しください。",
+  "quality.adaptive": "自動調整",
+  "quality.highest": "最高",
+  "quality.lowest": "最低",
+  "quality.useSettings": "設定を使用",
+  "quality.defaultHint":
+    "保存した選択がこの設定より優先されます。「最高」と「最低」は画質を固定します。",
+  "quality.unavailable": "この配信では解像度を選択できません。",
+  "quality.savedUnavailable": "選択した画質を適用できませんでした。",
+  "quality.loading": "利用可能な解像度を読み込んでいます...",
+  "quality.rememberLive": "この選択はこのチャンネル用に保存されます。",
+  "quality.rememberMovie": "この選択はこの映画用に保存されます。",
+  "quality.rememberEpisode": "この選択はこのエピソード用に保存されます。",
+  "quality.rememberCatchup": "この選択はこの番組用に保存されます。",
+  "quality.queued": "再生を再開すると、この変更が適用されます。",
+  "quality.original": "オリジナル",
+  "quality.single": "この配信には解像度が一つあります。",
   "deck.subtitles": "字幕",
   "deck.automatic": "自動",
   "deck.off": "オフ",
@@ -391,7 +413,6 @@ export default {
   "search.channelName": "チャンネル名",
   "search.ariaLabel": "名前でチャンネルを検索",
   "picture.connecting": "接続中",
-  "picture.retry": "再試行するには OK を押してください。",
   "picture.connectingPercent": ({ percent }) => `接続中 ${percent}%`,
   "picture.slow": "このチャンネルは遅れています。引き続き試行中…",
   "picture.failedAfterRetries":
@@ -606,7 +627,7 @@ export default {
     "テレビを利用できません。OpenIPTVを開いたまま、もう一度お試しください。",
   "remote.revoked": "このデバイスにはアクセス権がありません。",
   "remote.trustedNetwork":
-    "このローカルHTTP接続は、信頼できるプライベートネットワーク専用です。アカウント情報やストリームアドレスは表示されません。",
+    "このローカルHTTP接続は、信頼できるプライベートネットワーク専用です。ペアリング済みの端末は、編集時に保存したプレイリストのアドレスを読み取れます。",
   "playlist.accountActive": "有効",
   "playlist.accountInactive": "無効",
   "playlist.accountExpired": "期限切れ",
@@ -654,30 +675,36 @@ export default {
   "updates.upToDate": "OpenIPTV は最新です。",
   "updates.available": ({ version }) => `OpenIPTV ${version} が利用可能です。`,
   "updates.checking": "アップデートを確認しています…",
-  "updates.failed": "アップデートを確認できませんでした。ネットワーク接続を確認して、もう一度お試しください。",
+  "updates.failed":
+    "アップデートを確認できませんでした。ネットワーク接続を確認して、もう一度お試しください。",
   "updates.notChecked": "アップデートはまだ確認されていません。",
   "updates.lastChecked": ({ time }) => `最終確認 ${time}`,
   "updates.check": "アップデートを確認",
   "updates.checkNow": "今すぐ確認",
-  "updates.automatic": "自動アップデート",
+  "updates.automatic": "更新の自動確認",
   "updates.modeNotify": "確認して通知",
-  "updates.modeNotifyHint": "OpenIPTV の起動時に1日1回確認し、アップデートがあるとメッセージを表示します。",
+  "updates.modeNotifyHint":
+    "OpenIPTV の起動時に1日1回確認し、アップデートがあるとメッセージを表示します。",
   "updates.modeBadge": "確認のみ",
   "updates.modeBadgeHint": "OpenIPTV の起動時に1日1回確認し、設定にドットを表示します。",
   "updates.modeOff": "オフ",
   "updates.modeOffHint": "OpenIPTV は「今すぐ確認」を選んだときだけ確認します。",
   "updates.notes": "新機能",
+  "updates.viewChangelog": "変更履歴を見る",
+  "updates.changelogVersion": ({ version }) => `OpenIPTV ${version} の変更履歴`,
+  "updates.ignore": "この更新を無視",
   "updates.howTo": "アップデート方法",
   "updates.samsungSteps":
     "スマートフォンかパソコンでコードを読み取ってください。以前と同じ証明書で、Apps2Samsung または TizenBrew を使って最新の OpenIPTV.wgt をインストールします。",
   "updates.directSteps":
     "スマートフォンかパソコンでコードを読み取ってください。以前と同じ入手元から、最新の OpenIPTV-android.apk をこのアプリに上書きインストールします。",
-  "updates.keepData": "先に OpenIPTV をアンインストールしないでください。アンインストールするとプレイリストと設定が削除されます。",
+  "updates.keepData":
+    "先に OpenIPTV をアンインストールしないでください。アンインストールするとプレイリストと設定が削除されます。",
   "updates.googlePlay": "Google Play",
   "updates.googlePlayHint": "Google Play が OpenIPTV のアップデートをインストールします。",
   "updates.openGooglePlay": "Google Play で開く",
   "updates.dialogTitle": "アップデートがあります",
-  "updates.dialogBody": ({ version }) => `OpenIPTV ${version} が利用可能です。設定を開いてアップデート情報を確認します。`,
+  "updates.dialogBody": ({ version }) =>
+    `OpenIPTV ${version} が利用可能です。設定を開いてアップデート情報を確認します。`,
   "updates.info": "アップデート情報",
-  "updates.later": "後で",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

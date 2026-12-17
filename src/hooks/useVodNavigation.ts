@@ -139,6 +139,7 @@ export type VodAction =
   | { type: "search-open" }
   | { type: "search-close" }
   | { type: "query"; value: string }
+  | { type: "query-clear" }
   | { type: "query-apply"; value: string }
   | { type: "search-control-focus"; control: "search-field" | "search-submit" }
   | { type: "search-category-focus"; index: number }
@@ -195,6 +196,7 @@ export interface VodNavigation {
   focusCatalogueAction: (index: number) => void;
   rememberWindow: (firstRow: number, search?: boolean, visibleRows?: number) => void;
   setQuery: (value: string) => void;
+  clearQuery: () => void;
   submitQuery: () => void;
   focusSearchControl: (control: "search-field" | "search-submit") => void;
   setKeyboardOpen: (open: boolean) => void;
@@ -646,6 +648,23 @@ export function reduceVodNavigation(
   }
   if (action.type === "query" && state.search) {
     return { ...state, search: { ...state.search, query: action.value } };
+  }
+  if (action.type === "query-clear" && state.search) {
+    return {
+      ...state,
+      zone: "search-field",
+      search: {
+        ...state.search,
+        query: "",
+        applied: "",
+        control: "search-field",
+        keyboardOpen: false,
+        itemKey: "",
+        itemIndex: 0,
+        categoryIndex: 0,
+        firstRow: 0,
+      },
+    };
   }
   if (action.type === "query-apply" && state.search) {
     return {
@@ -1525,6 +1544,12 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
     [dispatch],
   );
 
+  const clearQuery = useCallback(() => {
+    dispatch({ type: "query-clear" });
+    optionsRef.current.onQuerySettled("");
+    settlePosters();
+  }, [dispatch, settlePosters]);
+
   const submitQuery = useCallback(() => {
     const search = stateRef.current.search;
     if (!search?.query.trim()) return;
@@ -1832,6 +1857,7 @@ export function useVodNavigation(options: VodNavigationOptions): VodNavigation {
     focusCatalogueAction: (index) => dispatch({ type: "catalogue-action-focus", index }),
     rememberWindow,
     setQuery,
+    clearQuery,
     submitQuery,
     focusSearchControl: (control) => dispatch({ type: "search-control-focus", control }),
     setKeyboardOpen: (open: boolean) => dispatch({ type: "keyboard", open }),

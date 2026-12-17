@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "قائمة التشغيل عند البدء",
@@ -153,6 +153,8 @@ export default {
   "common.backToPicture": "العودة إلى الصورة",
   "common.channelNumber": "رقم القناة",
   "common.clear": "مسح",
+  "input.showPassword": "إظهار كلمة المرور",
+  "input.hidePassword": "إخفاء كلمة المرور",
   "common.save": "حفظ",
   "common.cancel": "إلغاء",
   "common.addPlaylist": "إضافة قائمة تشغيل",
@@ -252,13 +254,13 @@ export default {
   "settings.fillHint": "ملء الشاشة مع قص حواف الصورة",
   "settings.fit": "ملاءمة",
   "settings.auto": "تلقائي",
-  "settings.autoHint": "يوسع الوضع التلقائي صورة البث المباشر الضيقة دون قص ويحافظ على أبعاد الأفلام والمسلسلات.",
+  "settings.autoHint":
+    "يوسع الوضع التلقائي صورة البث المباشر الضيقة دون قص ويحافظ على أبعاد الأفلام والمسلسلات.",
   "settings.fitHint": "الصورة كاملة مع أشرطة إذا لم تملأ الشاشة",
   "settings.stretch": "تمديد",
   "settings.stretchHint": "ملء الشاشة بتشويه الصورة",
   "settings.continuousReconnect": "إعادة اتصال مستمرة",
-  "settings.continuousReconnectHint":
-    "يواصل إعادة محاولة التشغيل تلقائيًا عند فشله.",
+  "settings.continuousReconnectHint": "يواصل إعادة محاولة التشغيل تلقائيًا عند فشله.",
   "settings.playbackInfo": "معلومات التشغيل",
   "settings.playbackInfoHint": "عرض تفاصيل التشغيل افتراضيًا.",
   "playbackInfo.title": "معلومات التشغيل",
@@ -298,6 +300,24 @@ export default {
   "deck.seek": "التنقل",
   "deck.goLive": "إلى البث المباشر",
   "deck.audio": "الصوت",
+  "quality.title": "جودة البث",
+  "playlist.readAddress": "جارٍ قراءة عنوان قائمة التشغيل المحفوظ...",
+  "playlist.readAddressFailed": "تعذرت قراءة عنوان قائمة التشغيل المحفوظ. حاول مجددًا.",
+  "quality.adaptive": "تكيفية",
+  "quality.highest": "الأعلى",
+  "quality.lowest": "الأدنى",
+  "quality.useSettings": "استخدام الإعدادات",
+  "quality.defaultHint": "تتجاوز الخيارات المحفوظة هذا الإعداد. يثبت الأعلى والأدنى الجودة.",
+  "quality.unavailable": "اختيار الدقة غير متاح لهذا البث.",
+  "quality.savedUnavailable": "تعذر تطبيق الجودة المحددة.",
+  "quality.loading": "جارٍ قراءة الدقات المتاحة...",
+  "quality.rememberLive": "يُحفظ هذا الاختيار لهذه القناة.",
+  "quality.rememberMovie": "يُحفظ هذا الاختيار لهذا الفيلم.",
+  "quality.rememberEpisode": "يُحفظ هذا الاختيار لهذه الحلقة.",
+  "quality.rememberCatchup": "يُحفظ هذا الاختيار لهذا البرنامج.",
+  "quality.queued": "يُطبق هذا التغيير عند استئناف التشغيل.",
+  "quality.original": "الأصلية",
+  "quality.single": "يوفر هذا البث دقة واحدة.",
   "deck.subtitles": "الترجمة",
   "deck.automatic": "تلقائي",
   "deck.off": "إيقاف",
@@ -377,7 +397,6 @@ export default {
   "search.channelName": "اسم القناة",
   "search.ariaLabel": "البحث في القنوات حسب الاسم",
   "picture.connecting": "جارٍ الاتصال",
-  "picture.retry": "اضغط على موافق لإعادة المحاولة.",
   "picture.connectingPercent": ({ percent }) => `جارٍ الاتصال ${percent}%`,
   "picture.slow": "هذه القناة بطيئة. ما زلنا نحاول…",
   "picture.failedAfterRetries": "تمت المحاولة ثلاث مرات دون نجاح. جرّب قناة أخرى ثم عد لاحقًا.",
@@ -587,7 +606,7 @@ export default {
   "remote.tvUnavailable": "التلفزيون غير متاح. أبقِ OpenIPTV مفتوحًا وحاول مرة أخرى.",
   "remote.revoked": "لم يعد لهذا الجهاز حق الوصول.",
   "remote.trustedNetwork":
-    "اتصال HTTP المحلي هذا مخصص لشبكة خاصة موثوقة فقط. لا تظهر بيانات الحساب أو عناوين البث.",
+    "اتصال HTTP المحلي هذا مخصص لشبكة خاصة موثوقة فقط. يمكن للأجهزة المقترنة قراءة عناوين قوائم التشغيل المحفوظة عند تعديلها.",
   "playlist.accountActive": "نشط",
   "playlist.accountInactive": "غير نشط",
   "playlist.accountExpired": "منتهي الصلاحية",
@@ -640,7 +659,7 @@ export default {
   "updates.lastChecked": ({ time }) => `آخر تحقق ${time}`,
   "updates.check": "التحقق من التحديثات",
   "updates.checkNow": "تحقق الآن",
-  "updates.automatic": "التحديثات التلقائية",
+  "updates.automatic": "التحقق التلقائي من التحديثات",
   "updates.modeNotify": "تحقق وأشعِر",
   "updates.modeNotifyHint": "يتحقق مرة يوميًا عند بدء OpenIPTV ويعرض رسالة عند توفر تحديث.",
   "updates.modeBadge": "تحقق فقط",
@@ -648,6 +667,9 @@ export default {
   "updates.modeOff": "إيقاف",
   "updates.modeOffHint": "يتحقق OpenIPTV فقط عند اختيار تحقق الآن.",
   "updates.notes": "الجديد",
+  "updates.viewChangelog": "عرض سجل التغييرات",
+  "updates.changelogVersion": ({ version }) => `سجل تغييرات OpenIPTV ${version}`,
+  "updates.ignore": "تجاهل التحديث",
   "updates.howTo": "كيفية التحديث",
   "updates.samsungSteps":
     "امسح الرمز بهاتفك أو حاسوبك. ثبّت أحدث OpenIPTV.wgt باستخدام Apps2Samsung أو TizenBrew وبالشهادة نفسها المستخدمة سابقًا.",
@@ -662,5 +684,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} متاح. يفتح الإعدادات لمعلومات التحديث.`,
   "updates.info": "معلومات التحديث",
-  "updates.later": "لاحقًا",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "Başlangıç oynatma listesi",
@@ -160,6 +160,8 @@ export default {
   "common.backToPicture": "Görüntüye dön",
   "common.channelNumber": "Kanal numarası",
   "common.clear": "Temizle",
+  "input.showPassword": "Parolayı göster",
+  "input.hidePassword": "Parolayı gizle",
   "common.save": "Kaydet",
   "common.cancel": "İptal",
   "common.addPlaylist": "Oynatma listesi ekle",
@@ -261,7 +263,8 @@ export default {
   "settings.fillHint": "Görüntünün kenarlarını kırparak ekranı doldurur",
   "settings.fit": "Sığdır",
   "settings.auto": "Otomatik",
-  "settings.autoHint": "Otomatik mod dar canlı videoyu kırpmadan genişletir ve film ile dizilerin oranlarını korur.",
+  "settings.autoHint":
+    "Otomatik mod dar canlı videoyu kırpmadan genişletir ve film ile dizilerin oranlarını korur.",
   "settings.fitHint": "Ekranı doldurmadığında çubuklarla birlikte görüntünün tamamını gösterir",
   "settings.stretch": "Uzat",
   "settings.stretchHint": "Görüntüyü bozarak ekranı doldurur",
@@ -307,6 +310,25 @@ export default {
   "deck.seek": "Sarma",
   "deck.goLive": "Canlıya git",
   "deck.audio": "Ses",
+  "quality.title": "Yayın kalitesi",
+  "playlist.readAddress": "Kaydedilen oynatma listesi adresi okunuyor...",
+  "playlist.readAddressFailed": "Kaydedilen oynatma listesi adresi okunamadı. Tekrar deneyin.",
+  "quality.adaptive": "Uyarlanabilir",
+  "quality.highest": "En yüksek",
+  "quality.lowest": "En düşük",
+  "quality.useSettings": "Ayarları Kullan",
+  "quality.defaultHint":
+    "Kaydedilen seçimler bu ayardan önceliklidir. En yüksek ve En düşük kaliteyi sabit tutar.",
+  "quality.unavailable": "Bu yayın için çözünürlük seçimi kullanılamıyor.",
+  "quality.savedUnavailable": "Seçilen kalite uygulanamadı.",
+  "quality.loading": "Kullanılabilir çözünürlükler okunuyor...",
+  "quality.rememberLive": "Bu seçim bu kanal için hatırlanır.",
+  "quality.rememberMovie": "Bu seçim bu film için hatırlanır.",
+  "quality.rememberEpisode": "Bu seçim bu bölüm için hatırlanır.",
+  "quality.rememberCatchup": "Bu seçim bu program için hatırlanır.",
+  "quality.queued": "Bu değişiklik oynatma devam ettiğinde uygulanır.",
+  "quality.original": "Orijinal",
+  "quality.single": "Bu yayın tek çözünürlük sunar.",
   "deck.subtitles": "Altyazı",
   "deck.automatic": "Otomatik",
   "deck.off": "Kapalı",
@@ -386,7 +408,6 @@ export default {
   "search.channelName": "Kanal adı",
   "search.ariaLabel": "Kanalları ada göre ara",
   "picture.connecting": "Bağlanıyor",
-  "picture.retry": "Yeniden denemek için OK tuşuna basın.",
   "picture.connectingPercent": ({ percent }) => `%${percent} bağlanıyor`,
   "picture.slow": "Bu kanal yavaş. Hâlâ deneniyor…",
   "picture.failedAfterRetries":
@@ -600,7 +621,7 @@ export default {
   "remote.tvUnavailable": "Televizyona ulaşılamıyor. OpenIPTV'yi açık tutup yeniden deneyin.",
   "remote.revoked": "Bu cihazın artık erişimi yok.",
   "remote.trustedNetwork":
-    "Bu yerel HTTP bağlantısı yalnızca güvenilir bir özel ağ içindir. Hesap bilgileri ve yayın adresleri hiçbir zaman gösterilmez.",
+    "Bu yerel HTTP bağlantısı yalnızca güvenilir bir özel ağ içindir. Eşleştirilmiş cihazlar düzenleme sırasında kaydedilen oynatma listesi adreslerini okuyabilir.",
   "playlist.accountActive": "Etkin",
   "playlist.accountInactive": "Etkin değil",
   "playlist.accountExpired": "Süresi doldu",
@@ -655,7 +676,7 @@ export default {
   "updates.lastChecked": ({ time }) => `Son denetim ${time}`,
   "updates.check": "Güncellemeleri denetle",
   "updates.checkNow": "Şimdi denetle",
-  "updates.automatic": "Otomatik güncellemeler",
+  "updates.automatic": "Otomatik güncelleme denetimi",
   "updates.modeNotify": "Denetle ve bildir",
   "updates.modeNotifyHint":
     "OpenIPTV açılırken günde bir kez denetler ve güncelleme olduğunda bir ileti gösterir.",
@@ -665,6 +686,9 @@ export default {
   "updates.modeOff": "Kapalı",
   "updates.modeOffHint": "OpenIPTV yalnızca Şimdi denetle'yi seçtiğinizde denetler.",
   "updates.notes": "Yenilikler",
+  "updates.viewChangelog": "Değişiklikleri görüntüle",
+  "updates.changelogVersion": ({ version }) => `OpenIPTV ${version} değişiklikleri`,
+  "updates.ignore": "Güncellemeyi yoksay",
   "updates.howTo": "Nasıl güncellenir",
   "updates.samsungSteps":
     "Kodu telefonunuz veya bilgisayarınızla tarayın. En son OpenIPTV.wgt dosyasını Apps2Samsung veya TizenBrew ile, önceki sertifikanın aynısını kullanarak yükleyin.",
@@ -679,5 +703,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} kullanılabilir. Güncelleme bilgisi için Ayarlar'ı açar.`,
   "updates.info": "Güncelleme bilgisi",
-  "updates.later": "Daha sonra",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

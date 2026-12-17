@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -42,6 +43,10 @@ internal class AndroidPlayer(
     var session: Long = 0
         private set
     private var player: ExoPlayer? = null
+    private var qualityCandidate: ExoPlayer? = null
+    private var qualityFailed = false
+    private var qualityAlignments = 0
+    private var hasPicture = false
     private var audioDecoderName: String? = null
     private var mediaSession: MediaSession? = null
     private var address: String? = null
@@ -52,11 +57,27 @@ internal class AndroidPlayer(
     private var inferHls = false
     private var switches = 0
     private var previousFormat: Format? = null
+    private val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+        .setInitialBitrateEstimate(5_000_000L).build()
+    private data class QualityChoice(
+        val mode: String = "adaptive",
+        val width: Int = 0,
+        val height: Int = 0,
+        val bitrate: Int = 0,
+    )
+    private data class VideoChoice(val group: TrackGroup, val index: Int, val format: Format)
+    private var quality = QualityChoice()
+    private var defaultQuality = "adaptive"
     private data class TrackChoice(val group: TrackGroup, val index: Int, val type: Int)
     private var trackChoices = emptyList<TrackChoice>()
     private var trackSignature = ""
     private var trackRevision = 0L
     private val handler = Handler(Looper.getMainLooper())
+    private val qualityTimeout = Runnable {
+        cancelQualityCandidate()
+        qualityFailed = true
+        player?.let { publishQualities(it.currentTracks) }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             publishState()
@@ -78,6 +99,7 @@ internal class AndroidPlayer(
         wantsPlay = true
         switches = 0
         previousFormat = null
+        readQuality(command)
         val extension = Uri.parse(url).lastPathSegment.orEmpty().substringAfterLast('.', "")
         inferHls = !finite && extension.lowercase() !in
             setOf("m3u8", "mpd", "ism", "ts", "mpegts", "mp4", "mkv", "webm", "mp3", "aac")
@@ -85,7 +107,7 @@ internal class AndroidPlayer(
         if (foreground) prepare()
     }
 
-    private fun prepare() {
+    private fun prepare(staging: Boolean = false) {
         val url = address ?: return
         val source = DefaultMediaSourceFactory(
             DefaultHttpDataSource.Factory()
@@ -95,11 +117,16 @@ internal class AndroidPlayer(
                 .setAllowCrossProtocolRedirects(true),
         )
         val owned = ExoPlayer.Builder(context, playbackRenderers(context))
-            .setMediaSourceFactory(source).build()
-        player = owned
-        view.player = owned
+            .setMediaSourceFactory(source).setBandwidthMeter(bandwidthMeter).build()
+        if (staging) qualityCandidate = owned
+        else {
+            player = owned
+            view.setKeepContentOnPlayerReset(true)
+            view.player = owned
+        }
         owned.trackSelectionParameters = owned.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        applyQuality(owned, Tracks.EMPTY)
         owned.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -108,9 +135,13 @@ internal class AndroidPlayer(
             true,
         )
         owned.setHandleAudioBecomingNoisy(true)
-        owned.volume = if (muted) 0f else 1f
+        owned.volume = if (muted || staging) 0f else 1f
         owned.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (qualityCandidate === owned) {
+                    if (playbackState == Player.STATE_READY) finishQualitySwitch(owned)
+                    return
+                }
                 if (player !== owned) return
                 when (playbackState) {
                     Player.STATE_BUFFERING -> event("buffering")
@@ -130,13 +161,20 @@ internal class AndroidPlayer(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (player !== owned && qualityCandidate !== owned) return
+                applyQuality(owned, tracks)
                 if (player !== owned) return
                 publishTracks(tracks)
+                publishQualities(tracks)
                 publishState()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (player === owned) publishState()
+            }
+
+            override fun onRenderedFirstFrame() {
+                if (player === owned) hasPicture = true
             }
 
             override fun onCues(cueGroup: CueGroup) {
@@ -157,6 +195,10 @@ internal class AndroidPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (qualityCandidate === owned) {
+                    qualityTimeout.run()
+                    return
+                }
                 if (player !== owned) return
                 // Extensionless live URLs can carry either HLS or a progressive TS stream.
                 if (inferHls && error.errorCode in setOf(
@@ -213,7 +255,22 @@ internal class AndroidPlayer(
                 if (player === owned) publishState()
             }
         })
-        // Controller commands take the same route as remote keys so React stays authoritative.
+        if (!staging) bindMediaSession(owned)
+        val item = MediaItem.Builder().setUri(url)
+        if (inferHls) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        owned.setMediaItem(item.build())
+        val start = if (staging) player?.currentPosition ?: 0 else positionMs
+        if (finite && start > 0) owned.seekTo(start)
+        owned.prepare()
+        owned.playWhenReady = wantsPlay && !staging
+        if (!staging) {
+            handler.removeCallbacks(ticker)
+            handler.post(ticker)
+        }
+    }
+
+    private fun bindMediaSession(owned: ExoPlayer) {
+        mediaSession?.release()
         val controller = object : ForwardingPlayer(owned) {
             override fun play() = key(415)
             override fun pause() = key(19)
@@ -222,14 +279,78 @@ internal class AndroidPlayer(
                 key(if (playWhenReady) 415 else 19)
         }
         mediaSession = MediaSession.Builder(context, controller).build()
-        val item = MediaItem.Builder().setUri(url)
-        if (inferHls) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-        owned.setMediaItem(item.build())
-        if (finite && positionMs > 0) owned.seekTo(positionMs)
-        owned.prepare()
-        owned.playWhenReady = wantsPlay
-        handler.removeCallbacks(ticker)
-        handler.post(ticker)
+    }
+
+    private fun cancelQualityCandidate() {
+        handler.removeCallbacks(qualityTimeout)
+        val previous = qualityCandidate
+        qualityCandidate = null
+        previous?.release()
+    }
+
+    private fun finishQualitySwitch(candidate: ExoPlayer) {
+        val current = player ?: return
+        if (qualityCandidate !== candidate || !wantsPlay) return
+        var position = current.currentPosition
+        if (!finite && current.currentLiveOffset != C.TIME_UNSET &&
+            candidate.duration > 0 && candidate.duration != C.TIME_UNSET
+        ) position = (candidate.duration - current.currentLiveOffset).coerceAtLeast(0)
+        if (candidate.isCurrentMediaItemSeekable && qualityAlignments < 2 &&
+            kotlin.math.abs(candidate.currentPosition - position) > 150
+        ) {
+            qualityAlignments += 1
+            candidate.seekTo(position)
+            handler.post {
+                if (qualityCandidate === candidate && candidate.playbackState == Player.STATE_READY) {
+                    finishQualitySwitch(candidate)
+                }
+            }
+            return
+        }
+        val selected = candidate.trackSelectionParameters.buildUpon()
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+            selected.setTrackTypeDisabled(
+                type, current.trackSelectionParameters.disabledTrackTypes.contains(type),
+            )
+            val sourceGroup = current.currentTracks.groups.firstOrNull {
+                it.type == type && it.isSelected
+            } ?: continue
+            val sourceIndex = (0 until sourceGroup.length).firstOrNull {
+                sourceGroup.isTrackSelected(it)
+            } ?: continue
+            val format = sourceGroup.getTrackFormat(sourceIndex)
+            for (group in candidate.currentTracks.groups) {
+                if (group.type != type) continue
+                val index = (0 until group.length).firstOrNull {
+                    group.getTrackFormat(it) == format
+                } ?: continue
+                selected.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(index)))
+                break
+            }
+        }
+        val parameters = selected.build()
+        if (parameters != candidate.trackSelectionParameters) {
+            candidate.trackSelectionParameters = parameters
+            handler.post {
+                if (qualityCandidate === candidate && candidate.playbackState == Player.STATE_READY) {
+                    finishQualitySwitch(candidate)
+                }
+            }
+            return
+        }
+        handler.removeCallbacks(qualityTimeout)
+        qualityCandidate = null
+        player = candidate
+        bindMediaSession(candidate)
+        view.player = candidate
+        candidate.volume = if (muted) 0f else 1f
+        current.release()
+        candidate.playWhenReady = wantsPlay
+        publishTracks(candidate.currentTracks, true)
+        publishCue("")
+        publishQualities(candidate.currentTracks)
+        publishState()
+        event("playing")
     }
 
     fun pause() {
@@ -239,7 +360,13 @@ internal class AndroidPlayer(
 
     fun resumePlayback() {
         wantsPlay = true
+        val prepared = qualityCandidate
+        if (prepared != null && prepared.playbackState == Player.STATE_READY) {
+            finishQualitySwitch(prepared)
+            return
+        }
         player?.play()
+        if (qualityFailed && hasPicture) beginQualitySwitch()
     }
 
     fun seek(seconds: Double) {
@@ -341,6 +468,132 @@ internal class AndroidPlayer(
         current.trackSelectionParameters = parameters.build()
     }
 
+    private fun readQuality(command: JSONObject) {
+        val modes = setOf("adaptive", "highest", "lowest")
+        defaultQuality = command.optString("defaultQuality").takeIf { it in modes } ?: "adaptive"
+        quality = when (val value = command.opt("quality")) {
+            is String -> QualityChoice(value.takeIf { it in modes } ?: "adaptive")
+            is JSONObject -> {
+                val width = value.optInt("width", 0).coerceAtLeast(0)
+                val height = value.optInt("height", 0).coerceAtLeast(0)
+                val bitrate = value.optDouble("bitrate", 0.0)
+                if (value.optString("mode") == "fixed" && bitrate.isFinite() && bitrate >= 0 &&
+                    (bitrate > 0 || (width > 0 && height > 0))
+                ) QualityChoice("fixed", width, height, bitrate.coerceAtMost(Int.MAX_VALUE.toDouble()).toInt())
+                else QualityChoice()
+            }
+            else -> QualityChoice()
+        }
+    }
+
+    private fun videoChoices(tracks: Tracks): List<VideoChoice> {
+        val result = mutableListOf<VideoChoice>()
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (index in 0 until group.length) {
+                if (result.size >= 512) return result
+                val format = group.getTrackFormat(index)
+                if (!group.isTrackSupported(index) || format.roleFlags and C.ROLE_FLAG_TRICK_PLAY != 0) continue
+                result.add(VideoChoice(group.mediaTrackGroup, index, format))
+            }
+        }
+        return result
+    }
+
+    private fun fixedVideoChoice(choices: List<VideoChoice>): VideoChoice? {
+        if (quality.mode != "fixed") return null
+        val dimensionsKnown = choices.any { it.format.width > 0 && it.format.height > 0 }
+        return choices.filter {
+            !dimensionsKnown || quality.width == 0 || quality.height == 0 ||
+                (it.format.width == quality.width && it.format.height == quality.height)
+        }.minByOrNull { kotlin.math.abs(it.format.bitrate.toLong() - quality.bitrate) }
+    }
+
+    private fun applyQuality(current: ExoPlayer, tracks: Tracks) {
+        if (qualityCandidate != null && current === player) return
+        val choices = videoChoices(tracks)
+        val fixed = fixedVideoChoice(choices)
+        val mode = if (quality.mode == "fixed" && fixed == null && choices.isNotEmpty()) {
+            defaultQuality
+        } else quality.mode
+        val parameters = current.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setViewportSizeToPhysicalDisplaySize(true)
+            .setMinVideoSize(0, 0).setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setMinVideoBitrate(0).setMaxVideoBitrate(Int.MAX_VALUE)
+            .setForceHighestSupportedBitrate(mode == "highest")
+            .setForceLowestBitrate(mode == "lowest")
+        if (mode != "adaptive") parameters.clearViewportSizeConstraints()
+        if (fixed != null) {
+            parameters.setOverrideForType(TrackSelectionOverride(fixed.group, listOf(fixed.index)))
+        } else if (mode == "fixed") {
+            // Constrain the first selection before the manifest supplies concrete track groups.
+            if (quality.width > 0 && quality.height > 0) {
+                parameters.setMinVideoSize(quality.width, quality.height)
+                    .setMaxVideoSize(quality.width, quality.height)
+            } else if (quality.bitrate > 0) {
+                parameters.setMinVideoBitrate(quality.bitrate).setMaxVideoBitrate(quality.bitrate)
+            }
+            parameters.setForceHighestSupportedBitrate(true)
+        }
+        val next = parameters.build()
+        if (next != current.trackSelectionParameters) current.trackSelectionParameters = next
+    }
+
+    private fun publishQualities(tracks: Tracks) {
+        val choices = videoChoices(tracks)
+        val payload = JSONArray()
+        for ((index, choice) in choices.withIndex()) {
+            payload.put(
+                JSONObject().put("engineIndex", index)
+                    .put("width", choice.format.width.coerceAtLeast(0))
+                    .put("height", choice.format.height.coerceAtLeast(0))
+                    .put("bitrate", choice.format.bitrate.coerceAtLeast(0)),
+            )
+        }
+        emit(
+            JSONObject().put("type", "qualities").put("session", session)
+                .put("renditions", payload)
+                .put("loading", qualityCandidate != null)
+                .put("unavailable", qualityFailed ||
+                    (quality.mode == "fixed" && choices.isNotEmpty() && fixedVideoChoice(choices) == null)),
+        )
+    }
+
+    fun setQuality(command: JSONObject) {
+        val previous = quality
+        val previousDefault = defaultQuality
+        readQuality(command)
+        if (quality == previous && defaultQuality == previousDefault && !qualityFailed) return
+        cancelQualityCandidate()
+        qualityFailed = false
+        val current = player ?: return
+        val chosen = fixedVideoChoice(videoChoices(current.currentTracks))?.format
+        val showing = current.videoFormat
+        val sameFormat = chosen != null && showing != null &&
+            chosen.width == showing.width && chosen.height == showing.height &&
+            chosen.bitrate == showing.bitrate
+        val parameters = current.trackSelectionParameters
+        val alreadyAdaptive = quality.mode == "adaptive" &&
+            !parameters.forceHighestSupportedBitrate && !parameters.forceLowestBitrate &&
+            parameters.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO }
+        if (hasPicture && !sameFormat && !alreadyAdaptive) beginQualitySwitch()
+        else applyQuality(current, current.currentTracks)
+        publishQualities(current.currentTracks)
+    }
+
+    private fun beginQualitySwitch() {
+        cancelQualityCandidate()
+        qualityFailed = false
+        qualityAlignments = 0
+        try {
+            prepare(staging = true)
+            handler.postDelayed(qualityTimeout, 15_000)
+        } catch (_: RuntimeException) {
+            qualityTimeout.run()
+        }
+    }
+
     private fun publishCue(text: String) {
         emit(JSONObject().put("type", "cue").put("session", session).put("text", text))
     }
@@ -364,6 +617,9 @@ internal class AndroidPlayer(
     }
 
     private fun release() {
+        cancelQualityCandidate()
+        qualityFailed = false
+        hasPicture = false
         handler.removeCallbacks(ticker)
         mediaSession?.release()
         mediaSession = null

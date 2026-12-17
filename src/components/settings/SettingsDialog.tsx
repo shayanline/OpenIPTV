@@ -6,7 +6,7 @@ import { containsOwnedFocus, useSpatialNav } from "../../hooks/useSpatialNav";
 import { isEditingTextInput } from "../../services/inputEditing";
 import { verticalFormTargets } from "../../services/formNavigation";
 import { Icon } from "../Icon";
-import { DialogGuide } from "../KeyGuide";
+import { DialogGuide, KeyGuide } from "../KeyGuide";
 import { textInputExit } from "../TextInput";
 
 const FOCUSABLE = "button, input, select, textarea, [href], [tabindex]";
@@ -37,10 +37,12 @@ export function SettingsDialog({
   saveLabel,
   saveDisabled = false,
   closeLabel,
+  headerContent,
   footerStart,
   feedback,
   className,
   busyLabel,
+  reading = false,
 }: {
   title: string;
   children: React.ReactNode;
@@ -52,13 +54,17 @@ export function SettingsDialog({
   saveLabel?: string;
   saveDisabled?: boolean;
   closeLabel?: string;
+  headerContent?: React.ReactNode;
   footerStart?: React.ReactNode;
   feedback?: React.ReactNode;
   className?: string;
   busyLabel?: string;
+  /** Give a reading surface focus so remote directions can scroll its text. */
+  reading?: boolean;
 }) {
   const { t } = useLocale();
   const box = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLElement>(null);
   const { move } = useSpatialNav(box, false);
   const inputEnabledRef = useRef(inputEnabled);
   inputEnabledRef.current = inputEnabled;
@@ -122,6 +128,19 @@ export function SettingsDialog({
       }
       event.preventDefault();
       const panel = box.current;
+      const reader = reading && active === body.current ? body.current : null;
+      if (reader && (code === KEY.UP || code === KEY.DOWN)) {
+        const maximum = Math.max(0, reader.scrollHeight - reader.clientHeight);
+        const step = Math.max(48, Math.round(reader.clientHeight * 0.6));
+        const next = Math.max(
+          0,
+          Math.min(maximum, reader.scrollTop + (code === KEY.DOWN ? step : -step)),
+        );
+        if (next !== reader.scrollTop) {
+          reader.scrollTop = next;
+          return;
+        }
+      }
       if (
         (code === KEY.UP || code === KEY.DOWN) &&
         panel?.querySelector("[data-ordered-form]")
@@ -208,7 +227,16 @@ export function SettingsDialog({
         <h2>
           <span>{title}</span>
         </h2>
-        <div className="settings-dialog-body">{children}</div>
+        {headerContent && <div className="settings-dialog-header-content">{headerContent}</div>}
+        <section
+          ref={body}
+          className="settings-dialog-body"
+          aria-label={title}
+          tabIndex={reading ? 0 : undefined}
+          data-settings-detail-first={reading || undefined}
+        >
+          {children}
+        </section>
         {feedback && <div className="settings-dialog-feedback">{feedback}</div>}
         <div
           className={`dialog-actions ${
@@ -219,7 +247,17 @@ export function SettingsDialog({
                 : "dialog-actions-close"
           }`}
         >
-          <DialogGuide />
+          {reading ? (
+            <KeyGuide
+              className="page-key-guide dialog-key-guide"
+              items={[
+                { keys: ["\u2191", "\u2193"], label: t("common.scroll") },
+                { keys: ["Return"], label: t("common.close") },
+              ]}
+            />
+          ) : (
+            <DialogGuide />
+          )}
           {footerStart && <div className="dialog-footer-start">{footerStart}</div>}
           <button type="button" className="btn tonal" disabled={busy} onClick={dismiss}>
             <Icon name="close" />

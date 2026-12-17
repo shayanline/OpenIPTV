@@ -371,7 +371,6 @@ if (!STREAM) {
     try {
       av.open(${JSON.stringify(STREAM)});
       av.setDisplayRect(0, 0, 1920, 1080);
-      av.setStreamingProperty("ADAPTIVE_INFO", "STARTBITRATE=LOWEST");
       av.setListener({ onerror: (code) => { window.__avError = String(code); } });
       return new Promise((res) => {
         av.prepareAsync(

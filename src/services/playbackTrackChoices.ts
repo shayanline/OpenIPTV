@@ -1,6 +1,7 @@
 import type { PlaybackTarget } from "../types";
 import { whenIdle } from "./idle";
 import { sourceFingerprint } from "./m3u";
+import { streamQualityChoiceFrom, type StreamQualityChoice } from "./playbackQuality";
 import { readJSON, remove, write } from "./store";
 
 export interface TrackSelection {
@@ -12,6 +13,7 @@ export interface TrackSelection {
 export interface PlaybackTrackChoices {
   audio: TrackSelection | null;
   subtitle: TrackSelection | null;
+  quality?: StreamQualityChoice;
 }
 
 interface SavedChoices extends PlaybackTrackChoices {
@@ -35,7 +37,8 @@ const selectionFrom = (value: unknown): TrackSelection | null => {
   if (
     choice.trackId !== undefined &&
     (typeof choice.trackId !== "string" || choice.trackId.length > 4096)
-  ) return null;
+  )
+    return null;
   return {
     identity: choice.identity as string | null,
     ...(choice.automatic === true ? { automatic: true } : {}),
@@ -58,17 +61,19 @@ function entries(): SavedChoices[] {
       entry.playlistId.length > 512
     )
       continue;
+    const quality = streamQualityChoiceFrom(entry.quality);
     saved.push({
       key: entry.key,
       playlistId: entry.playlistId,
       audio: selectionFrom(entry.audio),
       subtitle: selectionFrom(entry.subtitle),
+      ...(quality ? { quality } : {}),
     });
   }
   return saved;
 }
 
-// Persist only an opaque item key and normalized track identities, never a media address.
+// Persist only opaque item keys and playback choices, never media addresses.
 const keyFor = (target: PlaybackTarget) =>
   sourceFingerprint(target.playlistId, target.kind, target.progress?.itemKey ?? target.id, "");
 
@@ -78,6 +83,11 @@ export function playbackTrackChoices(target: PlaybackTarget): PlaybackTrackChoic
   return {
     audio: entry?.audio ? { ...entry.audio } : null,
     subtitle: entry?.subtitle ? { ...entry.subtitle } : null,
+    ...(entry?.quality
+      ? {
+          quality: typeof entry.quality === "object" ? { ...entry.quality } : entry.quality,
+        }
+      : {}),
   };
 }
 
@@ -103,6 +113,26 @@ export function rememberPlaybackTrackChoice(
   const key = keyFor(target);
   saved = entries().filter((entry) => entry.key !== key);
   saved.push({ key, playlistId: target.playlistId, ...choices });
+  if (saved.length > MAX_CHOICES) saved.shift();
+  saveLater();
+}
+
+export function rememberPlaybackQuality(
+  target: PlaybackTarget,
+  quality: StreamQualityChoice | null,
+): void {
+  const choices = playbackTrackChoices(target);
+  if (quality === null) delete choices.quality;
+  else {
+    const normalized = streamQualityChoiceFrom(quality);
+    if (!normalized) return;
+    choices.quality = normalized;
+  }
+  const key = keyFor(target);
+  saved = entries().filter((entry) => entry.key !== key);
+  if (choices.audio || choices.subtitle || choices.quality) {
+    saved.push({ key, playlistId: target.playlistId, ...choices });
+  }
   if (saved.length > MAX_CHOICES) saved.shift();
   saveLater();
 }

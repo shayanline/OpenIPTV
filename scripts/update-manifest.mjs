@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-/** The bullets of one changelog release, as plain text without Markdown links or emphasis. */
+/** The parser folds wrapped bullet lines and removes Markdown links and emphasis. */
 export function changelogNotes(changelog, version) {
   const lines = changelog.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === `## ${version}`);
@@ -21,16 +21,32 @@ export function changelogNotes(changelog, version) {
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith("## ")) break;
     const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (!bullet) continue;
-    notes.push(
-      bullet[1]
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        .replace(/`|\*\*|__/g, "")
-        .trim(),
-    );
+    if (bullet) notes.push(bullet[1].trim());
+    else if (/^\s+\S/.test(line) && notes.length > 0)
+      notes[notes.length - 1] += ` ${line.trim()}`;
   }
   if (!notes.length) throw new Error(`CHANGELOG.md has no notes for ${version}.`);
-  return notes;
+  return notes.map((note) =>
+    note
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`|\*\*|__/g, "")
+      .trim(),
+  );
+}
+
+/** Bundle the installed release and its history without exposing a newer draft entry. */
+export function changelogHistory(changelog, installedVersion) {
+  const versions = changelog
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("## "))
+    .map((line) => line.slice(3).trim())
+    .filter((version) => VERSION.test(version));
+  const installed = versions.indexOf(installedVersion);
+  if (installed < 0) throw new Error(`CHANGELOG.md has no entry for ${installedVersion}.`);
+  return versions.slice(installed).map((version) => ({
+    version,
+    notes: changelogNotes(changelog, version),
+  }));
 }
 
 export function buildUpdateManifest({ version, changelog, googlePlay }) {

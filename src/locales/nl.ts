@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "Afspeellijst bij opstarten",
@@ -166,6 +166,8 @@ export default {
   "common.backToPicture": "Terug naar het beeld",
   "common.channelNumber": "Kanaalnummer",
   "common.clear": "Wissen",
+  "input.showPassword": "Wachtwoord tonen",
+  "input.hidePassword": "Wachtwoord verbergen",
   "common.save": "Opslaan",
   "common.cancel": "Annuleren",
   "common.addPlaylist": "Een afspeellijst toevoegen",
@@ -267,7 +269,8 @@ export default {
   "settings.fillHint": "Vult het scherm en snijdt de randen van het beeld af",
   "settings.fit": "Passend",
   "settings.auto": "Automatisch",
-  "settings.autoHint": "Automatisch verbreedt smalle livebeelden zonder bijsnijden en behoudt de verhoudingen van films en series.",
+  "settings.autoHint":
+    "Automatisch verbreedt smalle livebeelden zonder bijsnijden en behoudt de verhoudingen van films en series.",
   "settings.fitHint": "Het volledige beeld, met balken als het scherm niet wordt gevuld",
   "settings.stretch": "Uitrekken",
   "settings.stretchHint": "Vult het scherm door het beeld te vervormen",
@@ -313,6 +316,26 @@ export default {
   "deck.seek": "Spoelen",
   "deck.goLive": "Naar live",
   "deck.audio": "Audio",
+  "quality.title": "Streamkwaliteit",
+  "playlist.readAddress": "Het opgeslagen afspeellijstadres wordt gelezen...",
+  "playlist.readAddressFailed":
+    "Het opgeslagen afspeellijstadres kon niet worden gelezen. Probeer het opnieuw.",
+  "quality.adaptive": "Adaptief",
+  "quality.highest": "Hoogste",
+  "quality.lowest": "Laagste",
+  "quality.useSettings": "Instellingen gebruiken",
+  "quality.defaultHint":
+    "Opgeslagen keuzes hebben voorrang. Hoogste en Laagste houden de kwaliteit vast.",
+  "quality.unavailable": "De resolutie kan voor deze stream niet worden gekozen.",
+  "quality.savedUnavailable": "De gekozen kwaliteit kon niet worden toegepast.",
+  "quality.loading": "Beschikbare resoluties worden gelezen...",
+  "quality.rememberLive": "Deze keuze wordt voor deze zender onthouden.",
+  "quality.rememberMovie": "Deze keuze wordt voor deze film onthouden.",
+  "quality.rememberEpisode": "Deze keuze wordt voor deze aflevering onthouden.",
+  "quality.rememberCatchup": "Deze keuze wordt voor dit programma onthouden.",
+  "quality.queued": "Deze wijziging geldt zodra het afspelen wordt hervat.",
+  "quality.original": "Origineel",
+  "quality.single": "Deze stream biedt één resolutie.",
   "deck.subtitles": "Ondertiteling",
   "deck.automatic": "Automatisch",
   "deck.off": "Uit",
@@ -393,7 +416,6 @@ export default {
   "search.channelName": "Kanaalnaam",
   "search.ariaLabel": "Kanalen op naam zoeken",
   "picture.connecting": "Verbinden",
-  "picture.retry": "Druk op OK om het opnieuw te proberen.",
   "picture.connectingPercent": ({ percent }) => `Verbinden ${percent}%`,
   "picture.slow": "Dit kanaal reageert langzaam. Er wordt nog steeds geprobeerd…",
   "picture.failedAfterRetries":
@@ -615,7 +637,7 @@ export default {
     "De tv is niet beschikbaar. Houd OpenIPTV geopend en probeer het opnieuw.",
   "remote.revoked": "Deze apparaat heeft geen toegang meer.",
   "remote.trustedNetwork":
-    "Deze lokale HTTP-verbinding is alleen bedoeld voor een vertrouwd privénetwerk. Accountgegevens en streamadressen worden nooit getoond.",
+    "Deze lokale verbinding via HTTP is alleen bedoeld voor een vertrouwd privénetwerk. Gekoppelde apparaten kunnen opgeslagen afspeellijstadressen lezen tijdens het bewerken.",
   "playlist.accountActive": "Actief",
   "playlist.accountInactive": "Inactief",
   "playlist.accountExpired": "Verlopen",
@@ -673,7 +695,7 @@ export default {
   "updates.lastChecked": ({ time }) => `Laatst gecontroleerd ${time}`,
   "updates.check": "Op updates controleren",
   "updates.checkNow": "Nu controleren",
-  "updates.automatic": "Automatische updates",
+  "updates.automatic": "Automatisch controleren op updates",
   "updates.modeNotify": "Controleren en melden",
   "updates.modeNotifyHint":
     "Controleert één keer per dag bij het opstarten van OpenIPTV en toont een bericht als er een update is.",
@@ -683,6 +705,9 @@ export default {
   "updates.modeOff": "Uit",
   "updates.modeOffHint": "OpenIPTV controleert alleen als je Nu controleren kiest.",
   "updates.notes": "Wat is er nieuw",
+  "updates.viewChangelog": "Wijzigingen bekijken",
+  "updates.changelogVersion": ({ version }) => `Wijzigingen in OpenIPTV ${version}`,
+  "updates.ignore": "Update negeren",
   "updates.howTo": "Zo update je",
   "updates.samsungSteps":
     "Scan de code met je telefoon of computer. Installeer de nieuwste OpenIPTV.wgt met Apps2Samsung of TizenBrew, met hetzelfde certificaat als eerder.",
@@ -697,5 +722,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} is beschikbaar. Opent Instellingen voor update-informatie.`,
   "updates.info": "Update-info",
-  "updates.later": "Later",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

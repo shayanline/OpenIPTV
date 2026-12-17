@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "Lista de inicio",
@@ -167,6 +167,8 @@ export default {
   "common.backToPicture": "Volver a la imagen",
   "common.channelNumber": "Número de canal",
   "common.clear": "Borrar",
+  "input.showPassword": "Mostrar contraseña",
+  "input.hidePassword": "Ocultar contraseña",
   "common.save": "Guardar",
   "common.cancel": "Cancelar",
   "common.addPlaylist": "Añadir una lista de reproducción",
@@ -270,13 +272,13 @@ export default {
   "settings.fillHint": "Rellena la pantalla recortando los bordes de la imagen",
   "settings.fit": "Ajustar",
   "settings.auto": "Automático",
-  "settings.autoHint": "El modo automático amplía el vídeo en directo estrecho sin recortar y conserva las proporciones de películas y series.",
+  "settings.autoHint":
+    "El modo automático amplía el vídeo en directo estrecho sin recortar y conserva las proporciones de películas y series.",
   "settings.fitHint": "La imagen completa, con barras si no llena la pantalla",
   "settings.stretch": "Estirar",
   "settings.stretchHint": "Rellena la pantalla deformando la imagen",
   "settings.continuousReconnect": "Reconexión continua",
-  "settings.continuousReconnectHint":
-    "Reintenta automáticamente la reproducción cuando falla.",
+  "settings.continuousReconnectHint": "Reintenta automáticamente la reproducción cuando falla.",
   "settings.playbackInfo": "Información de reproducción",
   "settings.playbackInfoHint": "Mostrar los detalles de reproducción de forma predeterminada.",
   "playbackInfo.title": "Información de reproducción",
@@ -316,6 +318,26 @@ export default {
   "deck.seek": "Búsqueda",
   "deck.goLive": "Ir al directo",
   "deck.audio": "Audio",
+  "quality.title": "Calidad de la transmisión",
+  "playlist.readAddress": "Leyendo la dirección guardada de la lista...",
+  "playlist.readAddressFailed":
+    "No se pudo leer la dirección guardada de la lista. Inténtalo de nuevo.",
+  "quality.adaptive": "Adaptativa",
+  "quality.highest": "Máxima",
+  "quality.lowest": "Mínima",
+  "quality.useSettings": "Usar Ajustes",
+  "quality.defaultHint":
+    "Las elecciones guardadas tienen prioridad. Máxima y Mínima mantienen una calidad fija.",
+  "quality.unavailable": "No se puede elegir la resolución de esta transmisión.",
+  "quality.savedUnavailable": "No se ha podido aplicar la calidad seleccionada.",
+  "quality.loading": "Leyendo las resoluciones disponibles...",
+  "quality.rememberLive": "Esta elección se recuerda para este canal.",
+  "quality.rememberMovie": "Esta elección se recuerda para esta película.",
+  "quality.rememberEpisode": "Esta elección se recuerda para este episodio.",
+  "quality.rememberCatchup": "Esta elección se recuerda para este programa.",
+  "quality.queued": "Este cambio se aplica al reanudar la reproducción.",
+  "quality.original": "Original",
+  "quality.single": "Esta transmisión ofrece una resolución.",
   "deck.subtitles": "Subtítulos",
   "deck.automatic": "Automático",
   "deck.off": "Desactivado",
@@ -395,7 +417,6 @@ export default {
   "search.channelName": "Nombre del canal",
   "search.ariaLabel": "Buscar canales por nombre",
   "picture.connecting": "Conectando",
-  "picture.retry": "Pulsa OK para volver a intentarlo.",
   "picture.connectingPercent": ({ percent }) => `Conectando ${percent}%`,
   "picture.slow": "Este canal está tardando. Se sigue intentando…",
   "picture.failedAfterRetries":
@@ -622,7 +643,7 @@ export default {
     "El televisor no está disponible. Mantén OpenIPTV abierto e inténtalo de nuevo.",
   "remote.revoked": "Este dispositivo ya no tiene acceso.",
   "remote.trustedNetwork":
-    "Esta conexión HTTP local está destinada únicamente a una red privada de confianza. Las credenciales y direcciones de transmisión nunca se muestran.",
+    "Esta conexión HTTP local está destinada únicamente a una red privada de confianza. Los dispositivos vinculados pueden leer las direcciones guardadas de las listas al editarlas.",
   "playlist.accountActive": "Activa",
   "playlist.accountInactive": "Inactiva",
   "playlist.accountExpired": "Caducada",
@@ -679,7 +700,7 @@ export default {
   "updates.lastChecked": ({ time }) => `Última comprobación ${time}`,
   "updates.check": "Buscar actualizaciones",
   "updates.checkNow": "Comprobar ahora",
-  "updates.automatic": "Actualizaciones automáticas",
+  "updates.automatic": "Comprobación automática de actualizaciones",
   "updates.modeNotify": "Comprobar y avisar",
   "updates.modeNotifyHint":
     "Comprueba una vez al día al iniciar OpenIPTV y muestra un mensaje cuando hay una actualización.",
@@ -689,6 +710,9 @@ export default {
   "updates.modeOff": "Desactivadas",
   "updates.modeOffHint": "OpenIPTV solo comprueba cuando seleccionas Comprobar ahora.",
   "updates.notes": "Novedades",
+  "updates.viewChangelog": "Ver novedades",
+  "updates.changelogVersion": ({ version }) => `Novedades de OpenIPTV ${version}`,
+  "updates.ignore": "Ignorar actualización",
   "updates.howTo": "Cómo actualizar",
   "updates.samsungSteps":
     "Escanea el código con el teléfono o el ordenador. Instala el último OpenIPTV.wgt con Apps2Samsung o TizenBrew, usando el mismo certificado que antes.",
@@ -703,5 +727,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} está disponible. Abre Ajustes para ver la información de la actualización.`,
   "updates.info": "Info de actualización",
-  "updates.later": "Más tarde",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

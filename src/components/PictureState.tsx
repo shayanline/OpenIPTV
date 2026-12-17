@@ -98,7 +98,6 @@ export function PictureState({
             <div className="picture-state-heading-copy">
               <h2 className="picture-state-word">{t(reason.whyKey)}</h2>
               <p className="picture-state-channel">{channel || t("channel.unnamed")}</p>
-              <p className="picture-state-note">{t("picture.retry")}</p>
             </div>
           </div>
         </section>

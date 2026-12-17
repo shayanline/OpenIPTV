@@ -1,7 +1,7 @@
 export type AppMode = "live" | "movie" | "series";
 export type PictureSurface = "picture";
 export type PrimarySurface = "panel" | "playback-deck" | "vod" | "playlists";
-export type DrawerSurface = "guide" | "audio" | "subtitles" | "details";
+export type DrawerSurface = "guide" | "audio" | "subtitles" | "details" | "quality" | "options";
 export type PlaybackDrawerSurface = Exclude<DrawerSurface, "guide">;
 export type ModalSurface = "settings" | "onboarding" | "exit" | "update";
 export type PopupSurface = "confirmation";

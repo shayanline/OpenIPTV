@@ -63,7 +63,7 @@ test("the playback deck is a primary surface alongside the panel", () => {
   expect(activeSurface(stack({ primary: "playback-deck" }))).toBe("playback-deck");
 });
 
-test.each(["guide", "audio", "subtitles", "details"] as const)(
+test.each(["guide", "quality", "audio", "subtitles", "details"] as const)(
   "the %s drawer owns input above the deck",
   (drawer) => {
     expect(activeSurface(stack({ primary: "playback-deck", drawer }))).toBe(drawer);

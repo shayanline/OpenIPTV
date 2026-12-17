@@ -1532,6 +1532,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
             },
           }}
           onQuery={navigation.setQuery}
+          onClear={navigation.clearQuery}
           onSubmit={navigation.submitQuery}
           onExitUp={() =>
             navigation.handleKey(KEY.UP, { preventDefault() {} } as KeyboardEvent)

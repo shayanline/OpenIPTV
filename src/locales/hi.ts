@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "शुरुआती प्लेलिस्ट",
@@ -151,6 +151,8 @@ export default {
   "common.backToPicture": "चित्र पर वापस जाएँ",
   "common.channelNumber": "चैनल नंबर",
   "common.clear": "साफ़ करें",
+  "input.showPassword": "पासवर्ड दिखाएँ",
+  "input.hidePassword": "पासवर्ड छिपाएँ",
   "common.save": "सहेजें",
   "common.cancel": "रद्द करें",
   "common.addPlaylist": "प्लेलिस्ट जोड़ें",
@@ -251,13 +253,13 @@ export default {
   "settings.fillHint": "चित्र के किनारों को काटकर स्क्रीन भरता है",
   "settings.fit": "फ़िट",
   "settings.auto": "स्वचालित",
-  "settings.autoHint": "स्वचालित मोड संकरे लाइव वीडियो को बिना काटे फैलाता है और फ़िल्मों तथा सीरीज़ का अनुपात बनाए रखता है।",
+  "settings.autoHint":
+    "स्वचालित मोड संकरे लाइव वीडियो को बिना काटे फैलाता है और फ़िल्मों तथा सीरीज़ का अनुपात बनाए रखता है।",
   "settings.fitHint": "पूरा चित्र दिखाता है, स्क्रीन न भरने पर बार दिखाई देते हैं",
   "settings.stretch": "खींचें",
   "settings.stretchHint": "चित्र को विकृत करके स्क्रीन भरता है",
   "settings.continuousReconnect": "निरंतर पुनःकनेक्ट",
-  "settings.continuousReconnectHint":
-    "प्लेबैक विफल होने पर अपने आप फिर से प्रयास करता रहता है।",
+  "settings.continuousReconnectHint": "प्लेबैक विफल होने पर अपने आप फिर से प्रयास करता रहता है।",
   "settings.playbackInfo": "प्लेबैक जानकारी",
   "settings.playbackInfoHint": "प्लेबैक का विवरण डिफ़ॉल्ट रूप से दिखाएँ।",
   "playbackInfo.title": "प्लेबैक जानकारी",
@@ -297,6 +299,25 @@ export default {
   "deck.seek": "खोज",
   "deck.goLive": "लाइव पर जाएं",
   "deck.audio": "ऑडियो",
+  "quality.title": "स्ट्रीम गुणवत्ता",
+  "playlist.readAddress": "सहेजा गया प्लेलिस्ट पता पढ़ा जा रहा है...",
+  "playlist.readAddressFailed": "सहेजा गया प्लेलिस्ट पता पढ़ा नहीं जा सका। फिर कोशिश करें।",
+  "quality.adaptive": "अनुकूली",
+  "quality.highest": "उच्चतम",
+  "quality.lowest": "न्यूनतम",
+  "quality.useSettings": "सेटिंग का उपयोग करें",
+  "quality.defaultHint":
+    "सहेजे गए विकल्प इस सेटिंग पर प्राथमिकता रखते हैं। उच्चतम और न्यूनतम में गुणवत्ता स्थिर रहती है।",
+  "quality.unavailable": "इस स्ट्रीम के लिए रिज़ॉल्यूशन का चयन उपलब्ध नहीं है।",
+  "quality.savedUnavailable": "चुनी गई गुणवत्ता लागू नहीं की जा सकी।",
+  "quality.loading": "उपलब्ध रिज़ॉल्यूशन पढ़े जा रहे हैं...",
+  "quality.rememberLive": "यह विकल्प इस चैनल के लिए याद रखा जाता है।",
+  "quality.rememberMovie": "यह विकल्प इस फ़िल्म के लिए याद रखा जाता है।",
+  "quality.rememberEpisode": "यह विकल्प इस एपिसोड के लिए याद रखा जाता है।",
+  "quality.rememberCatchup": "यह विकल्प इस कार्यक्रम के लिए याद रखा जाता है।",
+  "quality.queued": "प्लेबैक फिर शुरू होने पर यह बदलाव लागू होगा।",
+  "quality.original": "मूल",
+  "quality.single": "इस स्ट्रीम में एक रिज़ॉल्यूशन है।",
   "deck.subtitles": "उपशीर्षक",
   "deck.automatic": "स्वचालित",
   "deck.off": "बंद",
@@ -374,7 +395,6 @@ export default {
   "search.channelName": "चैनल का नाम",
   "search.ariaLabel": "नाम से चैनल खोजें",
   "picture.connecting": "कनेक्ट हो रहा है",
-  "picture.retry": "फिर से प्रयास करने के लिए OK दबाएँ।",
   "picture.connectingPercent": ({ percent }) => `${percent}% कनेक्ट हो रहा है`,
   "picture.slow": "यह चैनल धीमा है। अभी भी प्रयास किया जा रहा है…",
   "picture.failedAfterRetries": "तीन प्रयास सफल नहीं हुए। कोई दूसरा चैनल आज़माएँ और बाद में लौटें।",
@@ -582,7 +602,7 @@ export default {
   "remote.tvUnavailable": "टीवी उपलब्ध नहीं है। OpenIPTV खुला रखें और फिर कोशिश करें।",
   "remote.revoked": "इस डिवाइस के पास अब एक्सेस नहीं है।",
   "remote.trustedNetwork":
-    "यह स्थानीय HTTP कनेक्शन केवल विश्वसनीय निजी नेटवर्क के लिए है। खाते की जानकारी और स्ट्रीम पते कभी नहीं दिखाए जाते।",
+    "यह स्थानीय HTTP कनेक्शन केवल विश्वसनीय निजी नेटवर्क के लिए है। जुड़े हुए डिवाइस संपादन के समय सहेजे गए प्लेलिस्ट पते पढ़ सकते हैं।",
   "playlist.accountActive": "सक्रिय",
   "playlist.accountInactive": "निष्क्रिय",
   "playlist.accountExpired": "समाप्त",
@@ -609,8 +629,7 @@ export default {
   "exit.stay": "ऐप खुला रखें",
   "exit.body": "आप इसे Apps row से फिर खोल सकते हैं।",
   "exit.browserBody": "अगर आपका ब्राउज़र अनुमति देता है, तो यह मौजूदा ब्राउज़र टैब बंद कर देगा।",
-  "exit.browserBlocked":
-    "आपके ब्राउज़र ने यह टैब बंद नहीं किया। इसे ब्राउज़र के टैब नियंत्रणों से बंद करें।",
+  "exit.browserBlocked": "आपके ब्राउज़र ने यह टैब बंद नहीं किया। इसे ब्राउज़र के टैब नियंत्रणों से बंद करें।",
   "lineup.playlistSettings": "प्लेलिस्ट सेटिंग्स",
   "lineup.categoryVisibility": "श्रेणी दृश्यता",
   "lineup.channelVisibility": "चैनल दृश्यता",
@@ -636,7 +655,7 @@ export default {
   "updates.lastChecked": ({ time }) => `पिछली जाँच ${time}`,
   "updates.check": "अपडेट जाँचें",
   "updates.checkNow": "अभी जाँचें",
-  "updates.automatic": "स्वचालित अपडेट",
+  "updates.automatic": "अपडेट की अपने आप जाँच",
   "updates.modeNotify": "जाँचें और सूचित करें",
   "updates.modeNotifyHint":
     "OpenIPTV शुरू होने पर दिन में एक बार जाँचता है और अपडेट उपलब्ध होने पर संदेश दिखाता है।",
@@ -646,6 +665,9 @@ export default {
   "updates.modeOff": "बंद",
   "updates.modeOffHint": "OpenIPTV केवल तब जाँचता है जब आप अभी जाँचें चुनते हैं।",
   "updates.notes": "नया क्या है",
+  "updates.viewChangelog": "बदलावों की सूची देखें",
+  "updates.changelogVersion": ({ version }) => `OpenIPTV ${version} में बदलाव`,
+  "updates.ignore": "अपडेट अनदेखा करें",
   "updates.howTo": "अपडेट कैसे करें",
   "updates.samsungSteps":
     "अपने फ़ोन या कंप्यूटर से कोड स्कैन करें। पहले वाले ही प्रमाणपत्र के साथ Apps2Samsung या TizenBrew से नवीनतम OpenIPTV.wgt इंस्टॉल करें।",
@@ -660,5 +682,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} उपलब्ध है। अपडेट की जानकारी के लिए सेटिंग्स खोलता है।`,
   "updates.info": "अपडेट जानकारी",
-  "updates.later": "बाद में",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

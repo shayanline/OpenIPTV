@@ -11,6 +11,7 @@ import {
   xtreamSource,
 } from "../services/playlistUrl";
 import { readJSON, write } from "../services/store";
+import { isStreamQualityMode, type StreamQualityMode } from "../services/playbackQuality";
 import { usePersonal } from "./personal";
 import { removePlaylistLineup, resetLineups } from "./lineup";
 import type { LineupOrderMode } from "../services/lineup";
@@ -106,6 +107,7 @@ interface Settings extends ContentSectionVisibility {
   showLogos: boolean;
   /** How a picture that is not the shape of the screen should be fitted to it. */
   aspectId: AspectId;
+  streamQuality: StreamQualityMode;
   showClock: boolean;
   showPlaybackStats: boolean;
   hideEmptyCategories: boolean;
@@ -161,6 +163,7 @@ const DEFAULTS = {
   showNumbers: true,
   showLogos: true,
   aspectId: "auto" as AspectId,
+  streamQuality: "adaptive" as StreamQualityMode,
   showClock: true,
   showPlaybackStats: false,
   hideEmptyCategories: true,
@@ -278,6 +281,9 @@ function load(): typeof DEFAULTS {
     if (key in saved) merged[key] = saved[key];
   }
   if (!isLocalePreference(merged.locale)) merged.locale = DEFAULTS.locale;
+  if (!isStreamQualityMode(merged.streamQuality)) {
+    merged.streamQuality = DEFAULTS.streamQuality;
+  }
   if (!UPDATE_MODES.includes(merged.updateMode as UpdateMode)) {
     merged.updateMode = DEFAULTS.updateMode;
   }

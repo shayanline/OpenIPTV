@@ -4,6 +4,17 @@ import { onAndroid } from "./android";
 import { AndroidPlayer } from "./androidPlayer";
 import { createRepairingPlaylistLoader } from "./browserRepair";
 import { loadHlsLibrary } from "./hlsLoader";
+import { PlaybackHandover } from "./playbackHandover";
+import {
+  availableNativeBitrates,
+  DEFAULT_STARTUP_BANDWIDTH,
+  DEFAULT_STARTUP_STREAM_BITRATE,
+  renditionForQuality,
+  sameStreamQuality,
+  type StreamQualityChoice,
+  type StreamQualityMode,
+  type StreamRendition,
+} from "./playbackQuality";
 import {
   normalizeAvPlayTracks,
   normalizeBrowserTracks,
@@ -32,6 +43,7 @@ export type { Fit } from "./playbackFit";
  * candidates prefer native HLS when available, except when repair needs the HLS loader.
  */
 const loadHls = loadHlsLibrary;
+const HLS_BANDWIDTH_MAX_AGE_MS = 120_000;
 
 /**
  * One play/stop interface over native TV players and browser video.
@@ -133,12 +145,17 @@ const AVPLAY_MODE: Record<ResolvedFit, string> = {
   stretch: "PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO",
 };
 
-const OBJECT_FIT: Record<ResolvedFit, string> = { fit: "contain", fill: "cover", stretch: "fill" };
+const OBJECT_FIT: Record<ResolvedFit, string> = {
+  fit: "contain",
+  fill: "cover",
+  stretch: "fill",
+};
 
 declare global {
   interface Window {
     webapis?: {
       avplay?: AVPlay;
+      avplaystore?: { getPlayer(): { avplay: AVPlay } };
       network?: {
         getIp?: () => string;
         isConnectedToGateway?: () => boolean;
@@ -154,6 +171,20 @@ declare global {
   }
 }
 
+interface NativePlayerLease {
+  player: AVPlay;
+  leased: boolean;
+}
+
+interface PlayerOptions {
+  replaced?: (player: Player) => void;
+  nativeLease?: NativePlayerLease;
+  initialBitrate?: number;
+  staging?: boolean;
+}
+
+const nativeQualityPlayers = new WeakMap<object, NativePlayerLease[]>();
+
 export interface PlayerOpenRequest {
   url: string;
   browserRepair: boolean;
@@ -161,6 +192,8 @@ export interface PlayerOpenRequest {
   segmentSeconds: number;
   mode: "live" | "finite";
   startSeconds: number;
+  quality?: StreamQualityChoice;
+  defaultQuality?: StreamQualityMode;
 }
 
 export interface PlaybackClock {
@@ -181,6 +214,13 @@ export type PlayerEvent =
   | { type: "ended" }
   | { type: "error"; code: string; warmKind: "network" | "media" | null }
   | { type: "tracks"; tracks: MediaTrack[] }
+  | {
+      type: "qualities";
+      renditions: StreamRendition[];
+      loading: boolean;
+      unavailable?: boolean;
+      reopening?: boolean;
+    }
   | { type: "subtitle"; text: string; durationMs: number };
 
 export type PlaybackDynamicRange =
@@ -231,6 +271,15 @@ const extensionOf = (address: string): string => {
   try {
     const name = new URL(address, window.location.href).pathname;
     return name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  } catch {
+    return "";
+  }
+};
+
+const originOf = (address: string): string => {
+  try {
+    const origin = new URL(address, window.location.href).origin;
+    return origin === "null" ? "" : origin;
   } catch {
     return "";
   }
@@ -299,6 +348,16 @@ const streamInfo = (value: unknown): Record<string, unknown> => {
   } catch {
     return {};
   }
+};
+
+const streamResolution = (value: string): { width: number; height: number } | null => {
+  const info = streamInfo(value);
+  const dimensions = /^(\d+)\s*[xX]\s*(\d+)$/.exec(value);
+  const width = finite(info.width ?? dimensions?.[1]);
+  const height = finite(info.height ?? dimensions?.[2]);
+  return width && height && Number.isInteger(width) && Number.isInteger(height)
+    ? { width, height }
+    : null;
 };
 
 const dynamicRange = (...values: unknown[]): PlaybackDynamicRange | undefined => {
@@ -377,9 +436,34 @@ interface HlsRange {
   transfer?: PlaybackDynamicRange;
   width?: number;
   height?: number;
+  bitrate?: number;
+  averageBitrate?: number;
 }
 
 const HLS_ATTRIBUTE = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/gi;
+const MANIFEST_METADATA_BYTES = 512 * 1024;
+
+async function manifestMetadataText(response: Response): Promise<string> {
+  const reader = response.body?.getReader?.();
+  if (!reader) return response.text();
+  const bytes = new Uint8Array(MANIFEST_METADATA_BYTES);
+  let length = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (length + chunk.value.byteLength > bytes.length) {
+        await reader.cancel();
+        throw new Error("MANIFEST_METADATA_TOO_LARGE");
+      }
+      bytes.set(chunk.value, length);
+      length += chunk.value.byteLength;
+    }
+    return new TextDecoder().decode(bytes.subarray(0, length));
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 const manifestRanges = (text: string): HlsRange[] => {
   if (!text.trimStart().startsWith("#EXTM3U")) return [];
@@ -409,6 +493,8 @@ const manifestRanges = (text: string): HlsRange[] => {
       transfer: hlsVideoRange(attributes["VIDEO-RANGE"]),
       width: finite(resolution[0]),
       height: finite(resolution[1]),
+      bitrate: finite(Number(attributes.BANDWIDTH)),
+      averageBitrate: finite(Number(attributes["AVERAGE-BANDWIDTH"])),
     };
   }
   return variants;
@@ -445,6 +531,7 @@ export class Player {
   private android: AndroidPlayer | null = null;
   private androidHidden = false;
   private hls: InstanceType<typeof HlsType> | null = null;
+  private hlsBandwidth: { origin: string; estimate: number; at: number } | null = null;
   private video: HTMLVideoElement | null = null;
   private gesture: (() => void) | null = null;
   /** Whether this attempt has already reported why it failed. */
@@ -485,37 +572,81 @@ export class Player {
   private trackChangesAllowed = true;
   private nativeClock: PlaybackClock | null = null;
   private nativeStats: PlaybackStats | null = null;
+  private nativeResolution: { width: number; height: number } | null = null;
   private nativeReleasePending = false;
   private sourceUrl = "";
+  private openRequest: PlayerOpenRequest | null = null;
+  private qualityChoice: StreamQualityChoice = "adaptive";
+  private defaultQuality: StreamQualityMode = "adaptive";
+  private qualityRenditions: StreamRendition[] = [];
+  private qualityLoading = false;
+  private qualityUnavailable = false;
+  private qualityClock: PlaybackClock | null = null;
+  private qualityLiveOffset: number | null = null;
+  private browserQualitySwitchable = false;
+  private browserOpening = false;
+  private avPlayPreparing = false;
+  private ownsVideo = false;
+  private qualityNeedsHandover = false;
+  private readonly handover = new PlaybackHandover(() => {
+    this.qualityNeedsHandover = false;
+    this.qualityLoading = false;
+    this.qualityUnavailable = true;
+    this.publishQualities();
+  });
+  private avPlayAttempt = 0;
+  private nativeQualityBitrate = 0;
+  private nativeQualityFrame = 0;
   private manifestVariants: HlsRange[] = [];
   private manifestProbe: AbortController | null = null;
   private manifestProbed = false;
+  private manifestMetadata: Promise<void> | null = null;
   private trackMetadataProbe: AbortController | null = null;
   private trackMetadataProbed = false;
   private trackMetadataCache: { url: string; tracks: MatroskaTrack[] } | null = null;
 
-  constructor(emit: (e: PlayerEvent) => void) {
+  constructor(
+    emit: (e: PlayerEvent) => void,
+    private readonly options: PlayerOptions = {},
+  ) {
     this.sink = emit;
     if (onAndroid()) {
-      this.android = new AndroidPlayer((event) => {
-        if (event.type === "error") this.fail(event.code);
-        else if (event.type === "tracks") this.setTracks(event.tracks);
-        else this.emit(event);
-      }, () => this.setFit(this.fit));
+      this.android = new AndroidPlayer(
+        (event) => {
+          if (event.type === "error") this.fail(event.code);
+          else if (event.type === "tracks") this.setTracks(event.tracks);
+          else if (event.type === "qualities") {
+            this.qualityRenditions = event.renditions;
+            this.qualityLoading = event.loading;
+            this.qualityUnavailable = event.unavailable ?? false;
+            this.emit(event);
+          } else this.emit(event);
+        },
+        () => this.setFit(this.fit),
+      );
     }
   }
 
+  private avplay(): AVPlay | undefined {
+    return this.options.nativeLease?.player ?? window.webapis?.avplay;
+  }
+
   private emit(e: PlayerEvent) {
+    if (e.type === "playing") {
+      this.qualityClock = null;
+      this.qualityLiveOffset = null;
+    }
     this.sink(e);
   }
 
   /** Where the playhead is, in seconds, or null when neither engine will say. */
   getPosition(): number | null {
     if (this.android) return this.android.getPosition();
+    if (this.qualityClock) return this.qualityClock.position;
     if (this.nativeSeek) return this.nativeClock?.position ?? null;
     if (onTizen()) {
       try {
-        const av = window.webapis?.avplay;
+        const av = this.avplay();
         const state = av?.getState();
         if (!av || (state !== "READY" && state !== "PLAYING" && state !== "PAUSED"))
           return null;
@@ -538,7 +669,7 @@ export class Player {
     if (this.nativeSeek) return this.nativeClock?.duration ?? null;
     if (onTizen()) {
       try {
-        const av = window.webapis?.avplay;
+        const av = this.avplay();
         const state = av?.getState();
         if (!av || (state !== "READY" && state !== "PLAYING" && state !== "PAUSED"))
           return null;
@@ -553,6 +684,7 @@ export class Player {
   }
 
   getClock(): PlaybackClock {
+    if (this.qualityClock) return { ...this.qualityClock };
     if (this.android) return this.android.getClock();
     if (this.nativeSeek) {
       return (
@@ -572,7 +704,7 @@ export class Player {
     let seekableEnd: number | null = null;
     if (onTizen()) {
       try {
-        const av = window.webapis?.avplay;
+        const av = this.avplay();
         const state = av?.getState();
         if (av && (state === "READY" || state === "PLAYING" || state === "PAUSED")) {
           if (this.mode === "live") {
@@ -613,13 +745,17 @@ export class Player {
     }
   }
 
+  canChangeTracks(): boolean {
+    return this.trackChangesAllowed && !this.nativeSeek && !this.avPlayPreparing;
+  }
+
   canPause(): boolean {
     if (this.android) return this.android.isActive();
     if (!onTizen()) return !!this.video;
     if (this.nativeSeek)
       return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
     try {
-      const state = window.webapis?.avplay?.getState();
+      const state = this.avplay()?.getState();
       return state === "PLAYING" || state === "PAUSED";
     } catch {
       return false;
@@ -658,7 +794,7 @@ export class Player {
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("ended", this.onEnded);
     video.addEventListener("error", this.onMediaError);
-    video.addEventListener("loadedmetadata", this.refreshFit);
+    video.addEventListener("loadedmetadata", this.onMetadata);
     video.addEventListener("resize", this.refreshFit);
     this.refreshFit();
   }
@@ -670,10 +806,20 @@ export class Player {
     this.video.removeEventListener("waiting", this.onWaiting);
     this.video.removeEventListener("ended", this.onEnded);
     this.video.removeEventListener("error", this.onMediaError);
-    this.video.removeEventListener("loadedmetadata", this.refreshFit);
+    this.video.removeEventListener("loadedmetadata", this.onMetadata);
     this.video.removeEventListener("resize", this.refreshFit);
+    const removed = this.video;
     this.video = null;
+    if (this.ownsVideo) {
+      this.ownsVideo = false;
+      removed.remove();
+    }
   }
+
+  private onMetadata = () => {
+    this.refreshFit();
+    if (!this.hls && !onTizen()) this.requestQualities();
+  };
 
   private onPlaying = () => {
     this.refreshFit();
@@ -727,6 +873,11 @@ export class Player {
     this.lastLevel = -1;
     this.frameSample = null;
     this.sourceUrl = url;
+    this.openRequest = { ...request };
+    this.qualityChoice = request.quality ?? "adaptive";
+    this.defaultQuality = request.defaultQuality ?? "adaptive";
+    this.qualityLoading = true;
+    this.publishQualities();
     window.addEventListener("resize", this.refreshFit);
 
     // A hard bound on how long a channel may sit there doing nothing.
@@ -738,10 +889,20 @@ export class Player {
      * the coordinator's job, so this method only starts the attempt.
      */
     if (this.android) {
-      this.android.play(url, this.effectiveFit(), mode, startSeconds);
+      this.android.play(
+        url,
+        this.effectiveFit(),
+        mode,
+        startSeconds,
+        this.qualityChoice,
+        this.defaultQuality,
+      );
       this.android.command("mute", { muted: this.muted });
-    } else if (onTizen()) this.playAVPlay(url, bufferSeconds, startSeconds, generation);
-    else void this.playBrowser(url, browserRepair, startSeconds, generation);
+    } else if (onTizen()) {
+      const bitrate = this.options.initialBitrate;
+      this.options.initialBitrate = undefined;
+      this.playAVPlay(url, bufferSeconds, startSeconds, generation, bitrate);
+    } else void this.playBrowser(url, browserRepair, startSeconds, generation);
   }
 
   /**
@@ -754,7 +915,7 @@ export class Player {
    * instead, and the viewer sees the ordinary loading state until then.
    */
   private tryPlay(video: HTMLVideoElement, generation = this.generation) {
-    if (this.held) return;
+    if (this.held || this.options.staging) return;
     const attempt = this.nativeAttempt;
     Promise.resolve(video.play()).catch((e: unknown) => {
       if (generation !== this.generation || attempt !== this.nativeAttempt) return;
@@ -821,16 +982,18 @@ export class Player {
     bufferSeconds: number,
     startSeconds: number,
     generation: number,
+    fixedBitrate?: number,
   ) {
     if (generation !== this.generation) return;
     if (
       this.deferAVPlay("open", () =>
-        this.playAVPlay(url, bufferSeconds, startSeconds, generation),
+        this.playAVPlay(url, bufferSeconds, startSeconds, generation, fixedBitrate),
       )
     )
       return;
-    const av = window.webapis!.avplay!;
-    const current = () => generation === this.generation;
+    const av = this.avplay()!;
+    const attempt = ++this.avPlayAttempt;
+    const current = () => generation === this.generation && attempt === this.avPlayAttempt;
     try {
       ensureSurface();
 
@@ -838,31 +1001,30 @@ export class Player {
       if (state !== "NONE" && state !== "IDLE") av.stop(); // any state -> IDLE
 
       av.open(url); // NONE|IDLE -> IDLE
+      this.triedUnselectedAudio = false;
 
       // The rect is always in a 1920x1080 space whatever the panel or the app resolution,
       // and letterbox keeps a channel of any aspect from being stretched to fill it.
       av.setDisplayRect(0, 0, 1920, 1080);
       this.refreshFit();
 
-      /*
-       * IDLE only. Joining on the lowest rendition puts a picture up quickly and the
-       * adaptive logic climbs from there, which is what makes zapping feel immediate.
-       *
-       * `SKIPBITRATE=LOWEST` used to be here beside it and was costing quality. Samsung
-       * documents that parameter twice and the two disagree: the adaptive streaming guide
-       * calls it "bit rate to ignore during streaming", the AVPlay reference calls it "the
-       * bandwidth to use after a skip operation". Under the first reading the pair asked the
-       * set to start on the lowest rendition and to ignore the lowest rendition, in one
-       * string, which is either contradictory or a way of skipping the rendition we had just
-       * chosen. Neither is what anyone wanted, and nothing here skips: there is no timeline
-       * to skip along.
-       *
-       * Worth knowing that this does nothing for a good many channels: plenty of playlists
-       * point straight at a single rendition rather than at a master, and with no ladder to
-       * choose from there is no choice to influence. It costs nothing where it does not
-       * apply, and helps on the ones that do offer variants.
-       */
-      av.setStreamingProperty?.("ADAPTIVE_INFO", "STARTBITRATE=LOWEST");
+      const quality = this.effectiveQuality();
+      const initialBitrate =
+        quality === "highest"
+          ? "HIGHEST"
+          : quality === "lowest"
+            ? "LOWEST"
+            : typeof quality === "object" && quality.bitrate > 0
+              ? String(quality.bitrate)
+              : String(DEFAULT_STARTUP_STREAM_BITRATE);
+      this.nativeQualityBitrate = fixedBitrate ?? 0;
+      av.setStreamingProperty?.(
+        "ADAPTIVE_INFO",
+        (fixedBitrate ? `BITRATES=${fixedBitrate}~${fixedBitrate}|` : "") +
+          `STARTBITRATE=${fixedBitrate || initialBitrate}`,
+      );
+      if (this.options.staging)
+        av.setStreamingProperty?.("PREBUFFER_MODE", String(Math.round(startSeconds * 1000)));
 
       /*
        * How much to have in hand before starting, which is not how much to keep afterwards.
@@ -930,6 +1092,7 @@ export class Player {
           current() && this.emit({ type: "buffering-progress", percent }),
         onbufferingcomplete: () => {
           if (!current()) return;
+          if (this.fit === "auto") this.refreshFit();
           this.emit({ type: "buffering-complete" });
           refreshAudio();
         },
@@ -948,6 +1111,10 @@ export class Player {
           const value = String(data).trim();
           if (event === "PLAYER_MSG_HTTP_ERROR_CODE") status = value;
           if (/PLAYER_MSG_AVPLAY_PAUSED?$/.test(event)) this.emit({ type: "paused" });
+          if (event === "PLAYER_MSG_RESOLUTION_CHANGED") {
+            this.nativeResolution = streamResolution(value);
+            if (this.fit === "auto") this.refreshFit();
+          }
           if (event === "PLAYER_MSG_BITRATE_CHANGE") {
             if (this.lastBitrate && this.lastBitrate !== value) this.switches += 1;
             this.lastBitrate = value;
@@ -956,7 +1123,8 @@ export class Player {
             event === "PLAYER_MSG_RESOLUTION_CHANGED" ||
             event === "PLAYER_MSG_BITRATE_CHANGE" ||
             event === "PLAYER_SPARSE_TRACK_DETECT"
-          ) this.queueAvPlayAudio(av, generation);
+          )
+            this.queueAvPlayAudio(av, generation);
         },
         /*
          * onerrormsg where the firmware sends one, onerror otherwise, and never both: they
@@ -970,46 +1138,103 @@ export class Player {
           this.fail(withStatus(`${String(code)} ${String(message)}`.trim(), status)),
       });
 
+      this.avPlayPreparing = true;
       this.emit({ type: "buffering-start" });
       av.prepareAsync(
         // IDLE -> READY
         () => {
           if (!current()) return;
-          const startPlayback = () => {
-            if (!current() || this.held) return;
-            if (this.deferAVPlay("transport", startPlayback)) return;
-            try {
-              this.refreshFit();
-              this.readAvPlayTracks(av);
-              this.applySubtitleSilence(av);
-              if (!current() || this.held) return;
-              this.failed = false;
-              if (av.getState() !== "PLAYING") av.play(); // READY -> PLAYING
-              if (!current() || this.held || this.failed) return;
-              this.emit({ type: "playing" });
-              refreshAudio();
-            } catch (error) {
-              this.fail(codeOf(error));
-            }
-          };
-          if (this.mode === "finite" && startSeconds > 0) {
-            if (av.seekTo) {
-              void this.seekTo(startSeconds).then((moved) => {
-                if (!current()) return;
-                if (!moved) this.resumeLimitation = "SEEK_FAILED";
-                startPlayback();
-              });
+          const completePreparation = () => {
+            if (!current()) return;
+            if (this.deferAVPlay("quality-prepare", completePreparation)) return;
+            this.avPlayPreparing = false;
+            this.readAvPlayQualities(av);
+            if (!this.qualityRenditions.length) this.requestQualities();
+            const selected = renditionForQuality(
+              this.qualityRenditions,
+              this.effectiveQuality(),
+            );
+            if (
+              (selected?.bitrate ?? 0) !== this.nativeQualityBitrate &&
+              this.qualityRenditions.length > 1
+            ) {
+              // AVPlay accepts bitrate bounds only in IDLE, after discovering its ladder.
+              this.playAVPlay(
+                url,
+                bufferSeconds,
+                startSeconds,
+                generation,
+                selected?.bitrate || undefined,
+              );
               return;
-            } else {
+            }
+            const startPlayback = () => {
+              if (!current() || this.held) return;
+              if (this.deferAVPlay("transport", startPlayback)) return;
+              try {
+                this.refreshFit();
+                this.readAvPlayTracks(av);
+                this.applySubtitleSilence(av);
+                if (!current() || this.held) return;
+                this.failed = false;
+                if (this.options.staging) {
+                  this.emit({ type: "playing" });
+                  return;
+                }
+                if (av.getState() !== "PLAYING") av.play(); // READY -> PLAYING
+                if (!current() || this.held || this.failed) return;
+                if (this.fit === "auto") this.refreshFit();
+                this.emit({ type: "playing" });
+                refreshAudio();
+              } catch (error) {
+                this.fail(codeOf(error));
+              }
+            };
+            let resumeSeconds = this.mode === "finite" ? startSeconds : 0;
+            if (this.mode === "live" && this.qualityLiveOffset !== null) {
+              try {
+                const range = parseAvPlayLiveRange(
+                  av.getStreamingProperty?.("GET_LIVE_DURATION") ?? "",
+                );
+                if (range)
+                  resumeSeconds = Math.max(
+                    range.startSeconds,
+                    range.endSeconds - this.qualityLiveOffset,
+                  );
+              } catch {}
+            }
+            if (resumeSeconds > 0 && !this.options.staging) {
+              if (av.seekTo) {
+                void this.seekTo(resumeSeconds).then((moved) => {
+                  if (!current()) return;
+                  if (!moved) this.resumeLimitation = "SEEK_FAILED";
+                  startPlayback();
+                });
+                return;
+              }
               this.resumeLimitation = "SEEK_UNSUPPORTED";
             }
-          }
-          startPlayback();
+            startPlayback();
+          };
+          if (
+            typeof this.qualityChoice === "object" &&
+            !this.manifestProbed &&
+            extensionOf(this.sourceUrl) === "m3u8"
+          ) {
+            void this.probeManifestDynamicRange().then(completePreparation);
+          } else completePreparation();
         },
-        (e) => current() && this.fail(codeOf(e)),
+        (e) => {
+          if (!current()) return;
+          this.avPlayPreparing = false;
+          this.fail(codeOf(e));
+        },
       );
     } catch (e) {
-      this.fail(codeOf(e));
+      if (current()) {
+        this.avPlayPreparing = false;
+        this.fail(codeOf(e));
+      }
     }
   }
 
@@ -1022,28 +1247,34 @@ export class Player {
   private effectiveFit(): ResolvedFit {
     if (this.fit !== "auto") return this.fit;
     if (this.mode === "finite") return "fit";
-    if (this.android) return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
+    if (this.android)
+      return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
     if (onTizen()) {
       try {
-        const av = window.webapis?.avplay;
+        const av = this.avplay();
         const state = av?.getState();
-        if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state)) return "fit";
-        const track = av?.getCurrentStreamInfo?.()
-          .find((item) => item.type === "VIDEO");
+        if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state))
+          return "fit";
+        const track = av?.getCurrentStreamInfo?.().find((item) => item.type === "VIDEO");
         const info = track ? streamInfo(track.extra_info) : {};
         return resolveFit(this.fit, this.mode, {
-          width: finite(info.width),
-          height: finite(info.height),
+          width: this.nativeResolution?.width ?? finite(info.width),
+          height: this.nativeResolution?.height ?? finite(info.height),
           pixelAspectRatio: pixelAspectRatio(info.pixelaspectratio ?? info.par ?? info.sar),
         });
       } catch {
         return resolveFit(this.fit, this.mode, {});
       }
     }
-    return resolveFit(this.fit, this.mode, {
-      width: this.video?.videoWidth,
-      height: this.video?.videoHeight,
-    }, this.screenAspect());
+    return resolveFit(
+      this.fit,
+      this.mode,
+      {
+        width: this.video?.videoWidth,
+        height: this.video?.videoHeight,
+      },
+      this.screenAspect(),
+    );
   }
 
   private screenAspect(): number {
@@ -1056,17 +1287,18 @@ export class Player {
 
   setFit(fit: Fit) {
     this.fit = fit;
+    if (onTizen() && this.deferAVPlay("fit", () => this.setFit(fit))) return;
     const effective = this.effectiveFit();
     if (this.android) {
       this.android.command("fit", { fit: effective });
       return;
     }
     if (onTizen()) {
-      if (this.deferAVPlay("fit", () => this.setFit(fit))) return;
       try {
-        window.webapis?.avplay?.setDisplayMethod?.(
+        this.avplay()?.setDisplayMethod?.(
           fit === "auto" && effective === "stretch"
-            ? "PLAYER_DISPLAY_MODE_FULL_SCREEN" : AVPLAY_MODE[effective],
+            ? "PLAYER_DISPLAY_MODE_FULL_SCREEN"
+            : AVPLAY_MODE[effective],
         );
       } catch {
         /* older firmware, or not playing yet: the next open applies it */
@@ -1153,7 +1385,7 @@ export class Player {
       return;
     }
     if (this.deferAVPlay("visibility", () => this.hide())) return;
-    const av = window.webapis!.avplay!;
+    const av = this.avplay()!;
     try {
       const state = av.getState();
       if (state === "READY" || state === "PLAYING" || state === "PAUSED") av.suspend?.();
@@ -1175,7 +1407,7 @@ export class Player {
       return;
     }
     if (this.deferAVPlay("visibility", () => this.show())) return;
-    const av = window.webapis!.avplay!;
+    const av = this.avplay()!;
     try {
       if (av.getState() !== "NONE") av.restore?.();
     } catch {
@@ -1189,6 +1421,8 @@ export class Player {
     startSeconds: number,
     generation: number,
   ): void {
+    this.qualityLoading = false;
+    this.publishQualities();
     this.watchNativeTracks(video, generation);
     const start = () => {
       this.nativeAttempt += 1;
@@ -1224,6 +1458,7 @@ export class Player {
 
     if (
       !browserRepair &&
+      this.qualityChoice === "adaptive" &&
       prefersNativeHls() &&
       video.canPlayType("application/vnd.apple.mpegurl")
     ) {
@@ -1231,18 +1466,25 @@ export class Player {
       return;
     }
 
+    this.browserOpening = true;
     let Hls: typeof HlsType;
     try {
       Hls = await loadHls();
     } catch {
       if (generation === this.generation && this.video === video) {
+        this.browserOpening = false;
         this.fail("HLS_LIBRARY_NETWORK_ERROR", "network");
       }
       return;
     }
     // The viewer may have moved on while the engine was being fetched, and this attempt is
     // then for a channel nobody is watching.
+    if (this.options.staging)
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
     if (generation !== this.generation || this.video !== video || this.failed) return;
+    this.browserOpening = false;
 
     // hls.js first, native second, and not the other way round. Chrome answers "maybe" to
     // canPlayType for HLS and then cannot play it, so asking the browser what it supports
@@ -1250,6 +1492,10 @@ export class Player {
     // engine; native is for Safari, which genuinely does play HLS and where hls.js does
     // not run.
     if (!Hls.isSupported()) {
+      if (this.options.staging && this.effectiveQuality() !== "adaptive") {
+        this.fail("NOT_SUPPORTED");
+        return;
+      }
       if (video.canPlayType("application/vnd.apple.mpegurl")) {
         this.playNative(video, url, startSeconds, generation);
       } else {
@@ -1265,7 +1511,18 @@ export class Player {
      * duration. The hour is a DVR window for players that offer one, and this one does not,
      * so every frame behind the playhead is memory spent on something nobody can ask for.
      */
+    const origin = originOf(url);
+    const previousBandwidth = this.hlsBandwidth;
+    const bandwidthAge = previousBandwidth ? Date.now() - previousBandwidth.at : Infinity;
+    const bandwidth =
+      previousBandwidth &&
+      previousBandwidth.origin === origin &&
+      bandwidthAge >= 0 &&
+      bandwidthAge < HLS_BANDWIDTH_MAX_AGE_MS
+        ? previousBandwidth.estimate
+        : undefined;
     const hls = new Hls({
+      autoStartLoad: false,
       pLoader: browserRepair ? createRepairingPlaylistLoader(Hls) : undefined,
       // Nothing here touches how far behind live to sit. That is the standard's business,
       // and the default already follows it.
@@ -1278,11 +1535,10 @@ export class Player {
       // Nothing can rewind, so nothing behind the playhead is worth keeping.
       backBufferLength: 0,
 
-      // Join on the lowest rendition, as the TV path is told to. On a slow connection that
-      // is the difference between a picture in three seconds and a picture in fifteen, and a
-      // viewer who cannot tell a slow channel from a dead one will give up long before the
-      // best rendition arrives. The adaptive logic climbs from there within a few segments.
-      startLevel: 0,
+      // Reuse a recent source measurement without delaying startup for a separate probe.
+      // The engine still owns the initial rendition and subsequent quality changes.
+      testBandwidth: false,
+      abrEwmaDefaultEstimate: bandwidth ?? DEFAULT_STARTUP_BANDWIDTH,
 
       // A ceiling in front of the playhead, in time and in bytes. The library's own
       // starting point of thirty seconds is left alone, this only stops it growing.
@@ -1315,6 +1571,20 @@ export class Player {
       if (this.lastLevel >= 0 && this.lastLevel !== data.level) this.switches += 1;
       this.lastLevel = data.level;
     });
+    hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
+      if (
+        generation !== this.generation ||
+        !origin ||
+        data.id !== "main" ||
+        typeof data.frag.sn !== "number" ||
+        !(data.stats.loaded > 0)
+      )
+        return;
+      const estimate = hls.bandwidthEstimate;
+      if (Number.isFinite(estimate) && estimate > 0) {
+        this.hlsBandwidth = { origin, estimate, at: Date.now() };
+      }
+    });
     hls.on(Hls.Events.BUFFER_CODECS, (_event, data) => {
       if (generation !== this.generation) return;
       if (data.audio) this.browserCodecs.audio = data.audio.codec || data.audio.levelCodec;
@@ -1330,6 +1600,8 @@ export class Player {
     });
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       if (generation !== this.generation) return;
+      this.readHlsQualities(hls);
+      this.applyHlsQuality(true);
       this.readHlsTracks(hls);
       /*
        * TextTrack objects are created asynchronously, when a subtitle track is actually
@@ -1338,6 +1610,7 @@ export class Player {
        */
       this.watchLoadedMetadata(video, generation, () => this.watchTextTracks(video));
       if (this.mode === "finite" && startSeconds > 0) video.currentTime = startSeconds;
+      hls.startLoad(this.mode === "finite" && startSeconds > 0 ? startSeconds : -1);
       this.tryPlay(video, generation);
     });
     hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
@@ -1636,8 +1909,471 @@ export class Player {
     return [...this.tracks];
   }
 
+  getQualityRenditions(): StreamRendition[] {
+    return this.qualityRenditions.map((rendition) => ({ ...rendition }));
+  }
+
+  private effectiveQuality(): StreamQualityChoice {
+    return typeof this.qualityChoice === "object" &&
+      this.qualityRenditions.length > 0 &&
+      !renditionForQuality(this.qualityRenditions, this.qualityChoice)
+      ? this.defaultQuality
+      : this.qualityChoice;
+  }
+
+  private publishQualities(reopening = false): void {
+    this.emit({
+      type: "qualities",
+      renditions: this.getQualityRenditions(),
+      loading: this.qualityLoading,
+      unavailable:
+        this.qualityUnavailable ||
+        (typeof this.qualityChoice === "object" &&
+          this.qualityRenditions.length > 0 &&
+          !renditionForQuality(this.qualityRenditions, this.qualityChoice)),
+      reopening,
+    });
+  }
+
+  private readHlsQualities(hls: HlsType): void {
+    const hasVideo = hls.levels.some((level) => level.videoCodec || level.height);
+    this.qualityRenditions = hls.levels.slice(0, 512).flatMap((level, engineIndex) =>
+      hasVideo && !level.videoCodec && !level.height
+        ? []
+        : [
+            {
+              id: `hls-${engineIndex}`,
+              engineIndex,
+              width: level.width || 0,
+              height: level.height || 0,
+              bitrate: level.bitrate || level.averageBitrate || 0,
+            },
+          ],
+    );
+    this.qualityLoading = false;
+    this.publishQualities();
+  }
+
+  private applyHlsQuality(starting = false): void {
+    if (!this.hls) return;
+    const level =
+      renditionForQuality(this.qualityRenditions, this.effectiveQuality())?.engineIndex ?? -1;
+    this.hls.startLevel = level;
+    if (starting) {
+      this.hls.loadLevel = level;
+    } else if (level === -1 || level === this.hls.currentLevel) {
+      this.hls.loadLevel = level;
+    } else {
+      // A decoder without a staging surface must replace its current rendition directly.
+      this.hls.currentLevel = level;
+    }
+    this.publishQualities();
+  }
+
+  private readAvPlayQualities(av: AVPlay): void {
+    if (!av.setStreamingProperty) {
+      this.qualityLoading = false;
+      this.publishQualities();
+      return;
+    }
+    let bitrates: number[] = [];
+    try {
+      bitrates = availableNativeBitrates(av.getStreamingProperty?.("AVAILABLE_BITRATE") ?? "");
+    } catch {
+      // Manifest metadata can still describe variants when firmware omits the bitrate list.
+    }
+    if (bitrates.length && (!this.nativeQualityBitrate || !this.qualityRenditions.length)) {
+      this.qualityRenditions = bitrates.map((bitrate, engineIndex) => ({
+        id: `avplay-${bitrate}`,
+        engineIndex,
+        width: 0,
+        height: 0,
+        bitrate,
+      }));
+    } else if (!this.qualityRenditions.length && this.manifestVariants.length) {
+      this.qualityRenditions = this.manifestVariants
+        .slice(0, 512)
+        .map((variant, engineIndex) => ({
+          id: `avplay-${engineIndex}`,
+          engineIndex,
+          width: variant.width ?? 0,
+          height: variant.height ?? 0,
+          bitrate: variant.bitrate ?? variant.averageBitrate ?? 0,
+        }));
+    }
+    this.qualityRenditions = this.qualityRenditions.map((rendition) => {
+      if (!this.manifestVariants.length) return rendition;
+      const variant = this.manifestVariants.reduce((best, candidate) => {
+        const distance = (item: HlsRange) =>
+          Math.min(
+            Math.abs((item.bitrate ?? Infinity) - rendition.bitrate),
+            Math.abs((item.averageBitrate ?? Infinity) - rendition.bitrate),
+          );
+        return distance(candidate) < distance(best) ? candidate : best;
+      });
+      return {
+        ...rendition,
+        width: variant.width ?? 0,
+        height: variant.height ?? 0,
+      };
+    });
+    this.qualityLoading = false;
+    this.publishQualities();
+  }
+
+  requestQualities(): void {
+    if (this.browserOpening || this.avPlayPreparing) return;
+    if (this.hls) {
+      this.readHlsQualities(this.hls);
+      return;
+    }
+    if (this.android) {
+      this.publishQualities();
+      return;
+    }
+    const generation = this.generation;
+    if (onTizen()) {
+      if (this.deferAVPlay("qualities", () => this.requestQualities())) return;
+      const av = this.avplay();
+      if (!av || !["READY", "PLAYING", "PAUSED"].includes(av.getState())) return;
+      this.readAvPlayQualities(av);
+      this.qualityLoading = !this.manifestProbed && extensionOf(this.sourceUrl) === "m3u8";
+      this.publishQualities();
+      const update = () => {
+        if (generation !== this.generation) return;
+        if (this.deferAVPlay("quality-metadata", update)) return;
+        this.readAvPlayQualities(av);
+        if (av.getState() === "PLAYING" && !this.held) this.applyAvPlayQuality();
+      };
+      void this.probeManifestDynamicRange().then(update);
+      return;
+    }
+    if (extensionOf(this.sourceUrl) !== "m3u8") return;
+    try {
+      if (!window.MediaSource?.isTypeSupported('video/mp4; codecs="avc1.42E01E"')) return;
+    } catch {
+      return;
+    }
+    this.qualityLoading = true;
+    this.publishQualities();
+    void this.probeManifestDynamicRange()
+      .then(() => {
+        if (generation !== this.generation) return;
+        this.browserQualitySwitchable = this.manifestVariants.length > 0;
+        this.qualityRenditions = this.manifestVariants
+          .slice(0, 512)
+          .map((variant, engineIndex) => ({
+            id: `native-${engineIndex}`,
+            engineIndex,
+            width: variant.width ?? 0,
+            height: variant.height ?? 0,
+            bitrate: variant.bitrate ?? variant.averageBitrate ?? 0,
+          }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (generation !== this.generation) return;
+        this.qualityLoading = false;
+        this.publishQualities();
+      });
+  }
+
+  selectQuality(
+    choice: StreamQualityChoice,
+    fallback: StreamQualityMode = "adaptive",
+  ): boolean {
+    if (
+      sameStreamQuality(choice, this.qualityChoice) &&
+      fallback === this.defaultQuality &&
+      !this.qualityUnavailable
+    )
+      return true;
+    if (
+      !this.android &&
+      !this.hls &&
+      !onTizen() &&
+      !this.browserQualitySwitchable &&
+      !this.browserOpening
+    ) {
+      return false;
+    }
+    if (onTizen() && !this.avplay()?.setStreamingProperty) return false;
+    if (this.handover.preparing) {
+      this.handover.cancel();
+      this.qualityLoading = false;
+    }
+    this.qualityNeedsHandover = false;
+    this.qualityUnavailable = false;
+    this.qualityChoice = choice;
+    this.defaultQuality = fallback;
+    if (this.openRequest)
+      this.openRequest = { ...this.openRequest, quality: choice, defaultQuality: fallback };
+    if (this.browserOpening && !this.hls) {
+      this.publishQualities();
+      return true;
+    }
+    if (this.android) {
+      this.android.command("quality", { quality: choice, defaultQuality: fallback });
+    } else if (this.hls) {
+      const rendition = renditionForQuality(this.qualityRenditions, this.effectiveQuality());
+      const replaceBufferedQuality = rendition
+        ? rendition.engineIndex !== this.hls.currentLevel
+        : this.effectiveQuality() === "adaptive" && !this.hls.autoLevelEnabled;
+      if (
+        replaceBufferedQuality &&
+        this.video &&
+        this.video.readyState >= 2 &&
+        this.options.replaced &&
+        this.video.parentElement
+      ) {
+        if (!this.prepareQualityHandover()) {
+          this.qualityUnavailable = true;
+          this.qualityLoading = false;
+          this.publishQualities();
+        }
+        return true;
+      }
+      this.qualityNeedsHandover = false;
+      this.applyHlsQuality();
+    } else if (onTizen()) {
+      if (this.deferAVPlay("quality", () => this.applyAvPlayQuality())) return true;
+      this.applyAvPlayQuality();
+    } else if (this.openRequest && this.effectiveQuality() !== "adaptive") {
+      if (this.video && this.video.readyState >= 2 && this.options.replaced) {
+        if (!this.prepareQualityHandover()) {
+          this.qualityUnavailable = true;
+          this.publishQualities();
+        }
+        return true;
+      }
+      const request = { ...this.openRequest, startSeconds: this.getPosition() ?? 0 };
+      this.play(request);
+    }
+    this.publishQualities();
+    return true;
+  }
+
+  private applyAvPlayQuality(afterPaint = false): void {
+    const request = this.openRequest;
+    if (!request || this.avPlayPreparing) return;
+    if (this.qualityRenditions.length <= 1) {
+      this.publishQualities();
+      return;
+    }
+    const bitrate =
+      renditionForQuality(this.qualityRenditions, this.effectiveQuality())?.bitrate ?? 0;
+    if (bitrate === this.nativeQualityBitrate) return;
+    if (!afterPaint) {
+      const generation = this.generation;
+      cancelAnimationFrame(this.nativeQualityFrame);
+      this.nativeQualityFrame = requestAnimationFrame(() => {
+        this.nativeQualityFrame = requestAnimationFrame(() => {
+          this.nativeQualityFrame = 0;
+          if (generation === this.generation) this.applyAvPlayQuality(true);
+        });
+      });
+      return;
+    }
+    if (this.deferAVPlay("quality", () => this.applyAvPlayQuality(true))) return;
+    if (this.options.replaced && window.webapis?.avplaystore) {
+      if (!this.prepareQualityHandover()) {
+        this.qualityUnavailable = true;
+        this.qualityLoading = false;
+        this.publishQualities();
+      }
+      return;
+    }
+    const clock = this.getClock();
+    this.qualityClock = clock;
+    const edge = clock.engineLiveEdge ?? clock.seekableEnd;
+    this.qualityLiveOffset =
+      this.mode === "live" &&
+      clock.position !== null &&
+      edge !== null &&
+      edge - clock.position > (this.segmentSeconds ?? 2) * 2
+        ? edge - clock.position
+        : null;
+    this.publishQualities(true);
+    this.playAVPlay(
+      request.url,
+      request.bufferSeconds,
+      this.mode === "finite" ? (clock.position ?? request.startSeconds) : 0,
+      this.generation,
+      bitrate,
+    );
+  }
+
+  private prepareQualityHandover(): boolean {
+    const request = this.openRequest;
+    if (!request || !this.options.replaced || this.held || this.avPlayPreparing) return false;
+    const started = this.handover.prepare(() => {
+      let lease: NativePlayerLease | undefined;
+      if (onTizen()) {
+        const store = window.webapis?.avplaystore;
+        if (!store) return null;
+        const players = nativeQualityPlayers.get(store) ?? [];
+        nativeQualityPlayers.set(store, players);
+        lease = players.find((entry) => !entry.leased);
+        if (!lease) {
+          if (players.length >= 2) return null;
+          lease = { player: store.getPlayer().avplay, leased: false };
+          players.push(lease);
+        }
+        lease.leased = true;
+      } else if (!this.video?.parentElement) return null;
+
+      let ready!: () => void;
+      let failed!: () => void;
+      const prepared = new Promise<void>((resolve, reject) => {
+        ready = resolve;
+        failed = () => reject(new Error("Quality preparation failed"));
+      });
+      const candidate = new Player(
+        (event) => {
+          if (event.type === "error") failed();
+          else if (event.type === "playing" && onTizen()) ready();
+        },
+        {
+          replaced: this.options.replaced,
+          nativeLease: lease,
+          initialBitrate:
+            renditionForQuality(this.qualityRenditions, this.effectiveQuality())?.bitrate ||
+            undefined,
+          staging: true,
+        },
+      );
+      const dispose = () => {
+        candidate.sink = () => {};
+        candidate.teardown(true);
+        candidate.detach();
+      };
+      try {
+        if (!onTizen()) {
+          const video = document.createElement("video");
+          video.className = this.video!.className;
+          video.playsInline = true;
+          video.preload = "auto";
+          video.style.visibility = "hidden";
+          video.addEventListener("canplay", ready);
+          this.video!.parentElement!.appendChild(video);
+          candidate.attach(video);
+          candidate.ownsVideo = true;
+          candidate.setMuted(true);
+        }
+        candidate.fit = this.fit;
+        candidate.hlsBandwidth = this.hlsBandwidth;
+        candidate.play({
+          ...request,
+          startSeconds:
+            this.mode === "finite" ? (this.getPosition() ?? request.startSeconds) : 0,
+          quality: this.qualityChoice,
+          defaultQuality: this.defaultQuality,
+        });
+        candidate.qualityRenditions = this.getQualityRenditions();
+        candidate.manifestVariants = this.manifestVariants.slice();
+        candidate.manifestProbed = this.manifestVariants.length > 0;
+        return {
+          ready: prepared,
+          dispose,
+          align: async () => {
+            const readyVideo = async () => {
+              const video = candidate.video;
+              if (!video) return;
+              await video.play();
+              if (!video.seeking && video.readyState >= 2) return;
+              await new Promise<void>((resolve) => {
+                const settled = () => {
+                  if (video.seeking || video.readyState < 2) return;
+                  video.removeEventListener("canplay", settled);
+                  video.removeEventListener("seeked", settled);
+                  resolve();
+                };
+                video.addEventListener("canplay", settled);
+                video.addEventListener("seeked", settled);
+                settled();
+              });
+            };
+            await readyVideo();
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              if (this.held || candidate.failed) return false;
+              const from = this.getClock();
+              const to = candidate.getClock();
+              let position = from.position;
+              const fromDate = this.hls?.playingDate?.getTime();
+              const toDate = candidate.hls?.playingDate?.getTime();
+              if (
+                this.mode === "live" &&
+                position !== null &&
+                fromDate !== undefined &&
+                toDate !== undefined &&
+                Number.isFinite(fromDate) &&
+                Number.isFinite(toDate) &&
+                to.position !== null
+              )
+                position = to.position + (fromDate - toDate) / 1000;
+              else if (
+                this.mode === "live" &&
+                position !== null &&
+                from.engineLiveEdge !== null &&
+                to.engineLiveEdge !== null
+              )
+                position += to.engineLiveEdge - from.engineLiveEdge;
+              if (
+                position === null ||
+                to.position === null ||
+                to.seekableStart === null ||
+                to.seekableEnd === null
+              )
+                break;
+              if (Math.abs(position - to.position) < 0.15) break;
+              if (!(await candidate.seekTo(Math.max(0, position)))) return false;
+              await readyVideo();
+            }
+            return !this.held && !candidate.failed;
+          },
+          commit: () => {
+            candidate.options.staging = false;
+            if (onTizen() && !candidate.resumePlayback()) {
+              dispose();
+              this.qualityLoading = false;
+              this.qualityUnavailable = true;
+              this.publishQualities();
+              return;
+            }
+            const sink = this.sink;
+            this.sink = () => {};
+            if (this.video) this.video.style.visibility = "hidden";
+            candidate.muteBeforeSettings = this.muteBeforeSettings;
+            this.muteBeforeSettings = null;
+            const muted = this.muted;
+            candidate.switches = this.switches + 1;
+            this.teardown(true);
+            this.detach();
+            this.options.replaced!(candidate);
+            candidate.sink = sink;
+            candidate.setMuted(muted);
+            if (candidate.video) candidate.video.style.visibility = "";
+            candidate.qualityLoading = false;
+            candidate.publishQualities();
+            candidate.emit({ type: "tracks", tracks: candidate.getTracks() });
+            candidate.emit({ type: "playing" });
+          },
+        };
+      } catch {
+        dispose();
+        return null;
+      }
+    });
+    if (started) {
+      this.qualityNeedsHandover = true;
+      this.qualityLoading = true;
+      this.publishQualities(true);
+    }
+    return started;
+  }
+
   selectTrack(kind: "audio" | "subtitle", engineIndex: number | null): boolean {
-    if (!this.trackChangesAllowed) return false;
+    if (!this.trackChangesAllowed || this.avPlayPreparing) return false;
     if (kind === "audio" && engineIndex === null) return false;
     if (
       engineIndex !== null &&
@@ -1659,7 +2395,7 @@ export class Player {
     if (onTizen()) {
       if (this.deferAVPlay(`track:${kind}`, () => this.selectTrack(kind, engineIndex)))
         return true;
-      const av = window.webapis?.avplay;
+      const av = this.avplay();
       try {
         const state = av?.getState();
         if (!av || (state !== "READY" && state !== "PLAYING" && state !== "PAUSED"))
@@ -1737,7 +2473,7 @@ export class Player {
     if (!onTizen()) return false;
     if (this.deferAVPlay("transport", () => this.warmRecover(kind))) return true;
     try {
-      const av = window.webapis?.avplay;
+      const av = this.avplay();
       const state = av?.getState();
       if (!av || (state !== "READY" && state !== "PAUSED")) return false;
       this.failed = false;
@@ -1779,27 +2515,26 @@ export class Player {
     return reported;
   }
 
-  private probeManifestDynamicRange(): void {
-    if (
-      this.manifestProbed ||
-      !onTizen() ||
-      extensionOf(this.sourceUrl) !== "m3u8" ||
-      typeof fetch !== "function"
-    ) {
-      return;
+  private probeManifestDynamicRange(): Promise<void> {
+    if (this.manifestProbed) return this.manifestMetadata ?? Promise.resolve();
+    if (extensionOf(this.sourceUrl) !== "m3u8" || typeof fetch !== "function") {
+      return Promise.resolve();
     }
     this.manifestProbed = true;
     const controller = new AbortController();
     const generation = this.generation;
     this.manifestProbe = controller;
     const timeout = window.setTimeout(() => controller.abort(), 5000);
-    void fetch(this.sourceUrl, { cache: "no-store", signal: controller.signal })
-      .then((response) => (response.ok ? response.text() : Promise.reject()))
+    this.manifestMetadata = fetch(this.sourceUrl, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? manifestMetadataText(response) : Promise.reject()))
       .then((text) => {
         if (
           generation === this.generation &&
           !controller.signal.aborted &&
-          text.length <= 512 * 1024
+          text.length <= MANIFEST_METADATA_BYTES
         ) {
           this.manifestVariants = manifestRanges(text);
         }
@@ -1809,6 +2544,7 @@ export class Player {
         window.clearTimeout(timeout);
         if (this.manifestProbe === controller) this.manifestProbe = null;
       });
+    return this.manifestMetadata;
   }
 
   getStats(): PlaybackStats {
@@ -1818,7 +2554,7 @@ export class Player {
         return this.nativeStats ?? { engine: "AVPlay", switches: this.switches };
       const stats: PlaybackStats = { engine: "AVPlay", switches: this.switches };
       this.nativeStats = stats;
-      const av = window.webapis!.avplay!;
+      const av = this.avplay()!;
       let video: Record<string, unknown> = {};
       let audio: Record<string, unknown> = {};
       let currentVideo: AVPlayStreamInfo | undefined;
@@ -1838,8 +2574,14 @@ export class Player {
         }
       } catch {}
 
-      stats.width = finite(video.width);
-      stats.height = finite(video.height);
+      const width = finite(video.width);
+      const height = finite(video.height);
+      if (this.nativeResolution?.width === width && this.nativeResolution?.height === height) {
+        this.nativeResolution = null;
+      }
+      // Some firmware keeps the previous stream dimensions after announcing an adaptive switch.
+      stats.width = this.nativeResolution?.width ?? width;
+      stats.height = this.nativeResolution?.height ?? height;
       stats.videoCodec =
         String(video.fourcc ?? video.codec ?? video.codectype ?? "") || undefined;
       stats.audioCodec =
@@ -2000,7 +2742,7 @@ export class Player {
       }
     }
 
-    const av = window.webapis!.avplay!;
+    const av = this.avplay()!;
     if (!av.seekTo) return finish(false);
     if (this.nativeSeek) {
       const pending = this.nativeSeek;
@@ -2134,6 +2876,11 @@ export class Player {
 
   pause(): boolean {
     if (!this.canPause()) return false;
+    if (this.handover.preparing) {
+      this.handover.cancel();
+      this.qualityLoading = false;
+      this.publishQualities();
+    }
     this.held = true;
     // A viewer who has paused is not waiting for permission to start, so the gesture the
     // browser was holding out for is no longer wanted.
@@ -2145,7 +2892,7 @@ export class Player {
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.pause())) return true;
       try {
-        const av = window.webapis!.avplay!;
+        const av = this.avplay()!;
         const reportedPaused = av.getState() === "PAUSED";
         if (!av.pause) {
           if (reportedPaused) return true;
@@ -2183,6 +2930,11 @@ export class Player {
    */
   resumePlayback(): boolean {
     this.held = false;
+    if (this.qualityNeedsHandover && !this.handover.preparing)
+      requestAnimationFrame(() => {
+        if (!this.held && this.openRequest && !this.handover.preparing)
+          this.prepareQualityHandover();
+      });
     if (this.android) {
       if (!this.android.isActive()) return false;
       this.android.command("resume");
@@ -2191,7 +2943,7 @@ export class Player {
     if (onTizen()) {
       if (this.deferAVPlay("transport", () => this.resumePlayback())) return true;
       try {
-        const av = window.webapis!.avplay!;
+        const av = this.avplay()!;
         const state = av.getState();
         if (state === "PLAYING") return true;
         if (state !== "READY" && state !== "PAUSED") return false;
@@ -2222,12 +2974,15 @@ export class Player {
    * only a real stop asks for it. Zapping stays one stop away from the next channel.
    */
   private teardown(release: boolean) {
+    this.handover.cancel();
+    this.qualityNeedsHandover = false;
     this.generation += 1;
     window.removeEventListener("resize", this.refreshFit);
     this.android?.stop();
     this.androidHidden = false;
     this.nativeClock = null;
     this.nativeStats = null;
+    this.nativeResolution = null;
     this.browserCodecs = {};
     window.clearTimeout(this.nativeTrackTimer);
     this.nativeTrackTimer = undefined;
@@ -2249,8 +3004,21 @@ export class Player {
     this.trackMetadataProbe = null;
     this.trackMetadataProbed = false;
     this.sourceUrl = "";
+    cancelAnimationFrame(this.nativeQualityFrame);
+    this.nativeQualityFrame = 0;
+    this.openRequest = null;
+    this.qualityRenditions = [];
+    this.qualityLoading = false;
+    this.qualityClock = null;
+    this.qualityLiveOffset = null;
+    this.browserQualitySwitchable = false;
+    this.qualityUnavailable = false;
+    this.browserOpening = false;
+    this.avPlayPreparing = false;
+    this.nativeQualityBitrate = 0;
     this.manifestVariants = [];
     this.manifestProbed = false;
+    this.manifestMetadata = null;
     this.tracks = [];
     this.segmentSeconds = null;
     this.engineLiveEdge = null;
@@ -2272,7 +3040,7 @@ export class Player {
     if (this.deferAVPlay("stop", () => this.stopAVPlay(release))) return;
     const close = this.nativeReleasePending;
     this.nativeReleasePending = false;
-    const av = window.webapis!.avplay!;
+    const av = this.avplay()!;
     try {
       if (av.getState() !== "NONE") {
         try {
@@ -2283,6 +3051,10 @@ export class Player {
       }
     } catch {
       // Closing an already closed player throws, which is not worth reporting.
+    }
+    if (close && this.options.nativeLease) {
+      this.options.nativeLease.leased = false;
+      this.options.nativeLease = undefined;
     }
   }
 }

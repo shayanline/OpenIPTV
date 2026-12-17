@@ -8,8 +8,16 @@ import {
 } from "../src/services/player";
 import { SEEK_TIMEOUT_MS } from "../src/services/playbackRange";
 
+interface FakeHlsConfig {
+  pLoader?: unknown;
+  startLevel?: number;
+  testBandwidth?: boolean;
+  abrEwmaDefaultEstimate?: number;
+  autoStartLoad?: boolean;
+}
+
 interface FakeHlsInstance {
-  config: { pLoader?: unknown };
+  config: FakeHlsConfig;
   source: string;
   startPositions: number[];
   mediaRecoveries: number;
@@ -17,11 +25,21 @@ interface FakeHlsInstance {
   audioTracks: Array<{ name: string; lang: string; default: boolean }>;
   subtitleTrack: number;
   currentLevel: number;
+  startLevel: number;
+  nextLevel: number;
+  loadLevel: number;
+  autoLevelEnabled: boolean;
+  bandwidthEstimate: number;
   levels: Array<{
+    width?: number;
+    height?: number;
+    bitrate?: number;
+    videoCodec?: string;
     videoRange?: string;
     attrs?: Record<string, string>;
   }>;
   emit(event: string, data: unknown): void;
+  destroy(): void;
 }
 
 type HlsHandler = (event: string, data: unknown) => void;
@@ -34,7 +52,7 @@ const hlsMock = vi.hoisted(() => ({
 const matroskaMock = vi.hoisted(() => ({ fetch: vi.fn() }));
 
 vi.mock("../src/services/matroskaTracks", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../src/services/matroskaTracks")>(),
+  ...(await importOriginal<typeof import("../src/services/matroskaTracks")>()),
   fetchMatroskaTracks: matroskaMock.fetch,
 }));
 
@@ -45,6 +63,8 @@ vi.mock("hls.js", () => {
     static Events = {
       ERROR: "error",
       LEVEL_SWITCHED: "levelSwitch",
+      LEVELS_UPDATED: "levelsUpdated",
+      FRAG_BUFFERED: "fragBuffered",
       BUFFER_CODECS: "bufferCodecs",
       MANIFEST_PARSED: "manifestParsed",
       LEVEL_LOADED: "levelLoaded",
@@ -55,6 +75,12 @@ vi.mock("hls.js", () => {
     };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError" };
     currentLevel = 2;
+    startLevel = -1;
+    nextLevel = -1;
+    loadLevel = -1;
+    get autoLevelEnabled() {
+      return this.loadLevel < 0;
+    }
     bandwidthEstimate = 6_200_000;
     audioTrack = 0;
     subtitleTrack = -1;
@@ -81,7 +107,7 @@ vi.mock("hls.js", () => {
     source = "";
     startPositions: number[] = [];
     mediaRecoveries = 0;
-    constructor(readonly config: { pLoader?: unknown }) {
+    constructor(readonly config: FakeHlsConfig) {
       hlsMock.instance = this;
     }
     on(event: string, handler: HlsHandler) {
@@ -411,13 +437,13 @@ test("the TV path is taken when AVPlay is present", () => {
 test("starting a channel calls AVPlay in the order its states require", () => {
   player.play(liveRequest());
 
-  // setStreamingProperty is legal in IDLE only, which is after open and before prepare.
+  // setBufferingParam is legal in IDLE only, which is after open and before prepare.
   // Called any later it throws and the channel never starts, so the order is the behaviour.
   const order = av.calls;
   const at = (needle: string) => order.findIndex((c) => c.startsWith(needle));
   assert.ok(at("open:") >= 0, "never opened");
-  assert.ok(at("setStreamingProperty") > at("open:"), "configured before open");
-  assert.ok(at("prepareAsync") > at("setStreamingProperty"), "configured after prepare");
+  assert.ok(at("setBufferingParam") > at("open:"), "configured before open");
+  assert.ok(at("prepareAsync") > at("setBufferingParam"), "configured after prepare");
   assert.equal(order.filter((c) => c === "play").length, 0, "played before it was ready");
 });
 
@@ -892,6 +918,137 @@ test("browser statistics use the media element and tolerate older frame counters
   browser.stop();
 });
 
+test.each(["live", "finite"] as const)(
+  "hls.js starts %s playback automatically without a separate bandwidth probe",
+  async (mode) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const browser = new Player(() => {});
+    browser.attach(document.createElement("video"));
+    browser.play(liveRequest("http://example.invalid/adaptive.m3u8", { mode }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(hlsMock.instance?.config.testBandwidth).toBe(false);
+    expect(hlsMock.instance?.config.startLevel).toBeUndefined();
+    expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(5_000_000);
+    browser.play(liveRequest("http://example.invalid/next.m3u8", { mode }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(5_000_000);
+    browser.stop();
+  },
+);
+
+test.each([900_000, 12_000_000])(
+  "hls.js reuses its latest measured bandwidth of %i bits per second",
+  async (estimate) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const browser = new Player(() => {});
+    browser.attach(document.createElement("video"));
+    browser.play(liveRequest());
+    await vi.advanceTimersByTimeAsync(0);
+    const first = hlsMock.instance;
+    assert.ok(first);
+    first.emit("fragBuffered", {
+      id: "main",
+      frag: { sn: 1 },
+      stats: { loaded: 100_000 },
+    });
+
+    browser.play(liveRequest("http://example.invalid/second.m3u8"));
+    await vi.advanceTimersByTimeAsync(0);
+    const second = hlsMock.instance;
+    assert.ok(second);
+    expect(second.config.abrEwmaDefaultEstimate).toBe(6_200_000);
+    second.bandwidthEstimate = estimate;
+    second.emit("fragBuffered", {
+      id: "main",
+      frag: { sn: 1 },
+      stats: { loaded: 100_000 },
+    });
+
+    browser.play(liveRequest("http://example.invalid/third.m3u8"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(estimate);
+    browser.stop();
+  },
+);
+
+test.each([
+  ["http://another.invalid/next.m3u8", 0],
+  ["http://example.invalid/next.m3u8", 120_000],
+] as const)(
+  "hls.js ignores inapplicable bandwidth history for %s after %i ms",
+  async (url, age) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const browser = new Player(() => {});
+    browser.attach(document.createElement("video"));
+    browser.play(liveRequest());
+    await vi.advanceTimersByTimeAsync(0);
+    hlsMock.instance?.emit("fragBuffered", {
+      id: "main",
+      frag: { sn: 1 },
+      stats: { loaded: 100_000 },
+    });
+
+    vi.setSystemTime(Date.now() + age);
+    browser.play(liveRequest(url));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(5_000_000);
+    browser.stop();
+  },
+);
+
+test.each([
+  ["audio", 1, 100_000, 6_200_000],
+  ["main", "initSegment", 100_000, 6_200_000],
+  ["main", 1, 0, 6_200_000],
+  ["main", 1, 100_000, NaN],
+] as const)(
+  "hls.js ignores unmeasured bandwidth from %s fragment %s with %i bytes and estimate %s",
+  async (id, sn, loaded, estimate) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const browser = new Player(() => {});
+    browser.attach(document.createElement("video"));
+    browser.play(liveRequest());
+    await vi.advanceTimersByTimeAsync(0);
+    const hls = hlsMock.instance;
+    assert.ok(hls);
+    hls.bandwidthEstimate = estimate;
+    hls.emit("fragBuffered", { id, frag: { sn }, stats: { loaded } });
+
+    browser.play(liveRequest("http://example.invalid/next.m3u8"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(5_000_000);
+    browser.stop();
+  },
+);
+
+test("late hls.js fragments cannot seed a later playback attempt", async () => {
+  delete (window as unknown as { webapis?: unknown }).webapis;
+  hlsMock.supported = true;
+  const browser = new Player(() => {});
+  browser.attach(document.createElement("video"));
+  browser.play(liveRequest());
+  await vi.advanceTimersByTimeAsync(0);
+  const previous = hlsMock.instance;
+  assert.ok(previous);
+  browser.play(liveRequest("http://example.invalid/second.m3u8"));
+  await vi.advanceTimersByTimeAsync(0);
+  previous.emit("fragBuffered", {
+    id: "main",
+    frag: { sn: 1 },
+    stats: { loaded: 100_000 },
+  });
+
+  browser.play(liveRequest("http://example.invalid/third.m3u8"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(hlsMock.instance?.config.abrEwmaDefaultEstimate).toBe(5_000_000);
+  browser.stop();
+});
+
 test("hls.js statistics report the rendition in use and count level changes", async () => {
   delete (window as unknown as { webapis?: unknown }).webapis;
   hlsMock.supported = true;
@@ -959,20 +1116,212 @@ test.each([
   },
 );
 
-test("the adaptive request starts low and asks the set to skip nothing", () => {
-  player.play(liveRequest());
-  const asked = av.calls.find((c) => c.startsWith("setStreamingProperty:ADAPTIVE_INFO"));
+test.each(["live", "finite"] as const)(
+  "AVPlay keeps native adaptive quality selection for %s playback",
+  (mode) => {
+    player.play(liveRequest("http://example.invalid/adaptive.m3u8", { mode }));
 
-  // Starting on the lowest rendition is what makes zapping feel immediate, and the adaptive
-  // logic climbs from there.
-  assert.ok(asked?.includes("STARTBITRATE=LOWEST"), `asked for ${asked}`);
-  /*
-   * SKIPBITRATE is not to come back. Samsung documents it as both "the bit rate to ignore
-   * during streaming" and "the bandwidth to use after a skip operation", and under the first
-   * reading `SKIPBITRATE=LOWEST` forbids the very rendition STARTBITRATE has just asked for.
-   * Nothing in this app skips anywhere, so there is no reading of it that we want.
-   */
-  assert.ok(!asked?.includes("SKIPBITRATE"), `asked for ${asked}`);
+    const adaptive = av.calls.find((call) =>
+      call.startsWith("setStreamingProperty:ADAPTIVE_INFO"),
+    );
+    expect(adaptive).toContain("STARTBITRATE=2500000");
+    expect(adaptive).not.toContain("BITRATES=");
+  },
+);
+
+test.each([
+  ["highest", 2],
+  ["lowest", 0],
+] as const)(
+  "hls.js applies %s before the first media download and can return to Adaptive",
+  async (quality, index) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const browser = new Player(() => {});
+    browser.attach(document.createElement("video"));
+    browser.play(liveRequest(undefined, { quality }));
+    await vi.advanceTimersByTimeAsync(0);
+    const hls = hlsMock.instance;
+    assert.ok(hls);
+    expect(hls.config.autoStartLoad).toBe(false);
+    expect(hls.startPositions).toHaveLength(0);
+    hls.emit("manifestParsed", {});
+    expect(hls.startLevel).toBe(index);
+    expect(hls.startPositions).toHaveLength(1);
+    expect(browser.selectQuality("adaptive")).toBe(true);
+    expect(hls.nextLevel).toBe(-1);
+    browser.stop();
+  },
+);
+
+test("a missing saved HLS resolution uses the Settings policy", async () => {
+  delete (window as unknown as { webapis?: unknown }).webapis;
+  hlsMock.supported = true;
+  const browser = new Player(() => {});
+  browser.attach(document.createElement("video"));
+  browser.play(
+    liveRequest(undefined, {
+      quality: { mode: "fixed", width: 3840, height: 2160, bitrate: 12_000_000 },
+      defaultQuality: "lowest",
+    }),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const hls = hlsMock.instance;
+  assert.ok(hls);
+  hls.emit("manifestParsed", {});
+  expect(hls.startLevel).toBe(0);
+  browser.stop();
+});
+
+test.each([
+  { label: "Adaptive settings", choice: "adaptive" as const, level: -1 },
+  {
+    label: "a higher offered resolution",
+    choice: { mode: "fixed", width: 1920, height: 1080, bitrate: 4_500_000 } as const,
+    level: 2,
+  },
+])(
+  "$label prepares independently of the currently buffered low quality",
+  async ({ choice, level }) => {
+    delete (window as unknown as { webapis?: unknown }).webapis;
+    hlsMock.supported = true;
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const original = document.createElement("video");
+    original.id = "quality-source";
+    Object.defineProperty(original, "readyState", { configurable: true, value: 3 });
+    document.body.appendChild(original);
+    const replaced = vi.fn((replacement: Player) => {
+      player = replacement;
+    });
+    player = new Player((event) => events.push(event), { replaced });
+    player.attach(original);
+    try {
+      player.play(
+        liveRequest(undefined, {
+          quality: { mode: "fixed", width: 640, height: 360, bitrate: 800_000 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const current = hlsMock.instance!;
+      current.emit("manifestParsed", {});
+      current.currentLevel = 0;
+      const stopped = vi.spyOn(current, "destroy");
+      expect(player.selectQuality(choice)).toBe(true);
+      await vi.advanceTimersByTimeAsync(50);
+      const next = hlsMock.instance!;
+      expect(next).not.toBe(current);
+      expect(current.loadLevel).toBe(0);
+      expect(stopped).not.toHaveBeenCalled();
+      expect(replaced).not.toHaveBeenCalled();
+      next.emit("manifestParsed", {});
+      expect(next.startLevel).toBe(level);
+      expect(next.startPositions).toHaveLength(1);
+      const prepared = document.querySelector<HTMLVideoElement>("video:not(#quality-source)")!;
+      Object.defineProperty(prepared, "readyState", { configurable: true, value: 3 });
+      prepared.dispatchEvent(new Event("canplay"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(replaced).toHaveBeenCalledOnce();
+      expect(stopped).toHaveBeenCalledOnce();
+      expect(prepared.style.visibility).toBe("");
+    } finally {
+      player.stop();
+      player.detach();
+      original.remove();
+      play.mockRestore();
+      pause.mockRestore();
+      load.mockRestore();
+    }
+  },
+);
+
+test("AVPlay prebuffers a replacement without stopping the current channel before it is ready", async () => {
+  const prepared = fakeAVPlay();
+  const created = vi.fn(() => ({ avplay: prepared }));
+  (window as unknown as { webapis: unknown }).webapis = {
+    avplay: av,
+    avplaystore: { getPlayer: created },
+  };
+  const replaced = vi.fn((replacement: Player) => {
+    player = replacement;
+  });
+  player = new Player((event) => events.push(event), { replaced });
+  player.play(liveRequest());
+  av.prepared!.ok();
+  const stops = av.calls.filter((call) => call === "stop").length;
+  expect(player.selectQuality("highest")).toBe(true);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(created).toHaveBeenCalledOnce();
+  expect(
+    prepared.calls.some((call) => call.startsWith("setStreamingProperty:PREBUFFER_MODE=")),
+  ).toBe(true);
+  expect(av.calls.filter((call) => call === "stop")).toHaveLength(stops);
+  expect(replaced).not.toHaveBeenCalled();
+  prepared.prepared!.ok();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replaced).toHaveBeenCalledOnce();
+  expect(prepared.calls.filter((call) => call === "play")).toHaveLength(1);
+  expect(av.calls.filter((call) => call === "stop")).toHaveLength(stops + 1);
+});
+
+test("native HLS discovers offered resolutions before the quality picker is opened", async () => {
+  delete (window as unknown as { webapis?: unknown }).webapis;
+  selectTVTarget("webos");
+  vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(
+      new Response(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x184\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080\nhigh.m3u8\n",
+        { status: 200, headers: { "Content-Type": "application/vnd.apple.mpegurl" } },
+      ),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const video = document.createElement("video");
+  video.canPlayType = () => "probably";
+  video.play = vi.fn().mockResolvedValue(undefined);
+  video.pause = vi.fn();
+  video.load = vi.fn();
+  player = new Player((event) => events.push(event));
+  player.attach(video);
+  player.play({ ...liveRequest(), url: "https://example.test/channel.m3u8" });
+  video.dispatchEvent(new Event("loadedmetadata"));
+  video.dispatchEvent(new Event("loadedmetadata"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(player.getQualityRenditions().map((rendition) => rendition.height)).toEqual([
+    184, 1080,
+  ]);
+  expect(hlsMock.instance).toBeNull();
+  player.detach();
+});
+
+test("AVPlay locks Highest before its first picture after reading available bitrates", () => {
+  player.play(liveRequest(undefined, { quality: "highest" }));
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call === "prepareAsync")).toHaveLength(2);
+  expect(av.calls).not.toContain("play");
+  expect(av.calls.some((call) => call.includes("BITRATES=4500000~4500000"))).toBe(true);
+  av.prepared?.ok();
+  expect(av.calls).toContain("play");
+});
+
+test("an AVPlay quality change preserves position and rejects the previous decoder's callbacks", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  av.setTime(42_000);
+  const previous = av.listener;
+  expect(player.selectQuality("highest")).toBe(true);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(player.getClock().position).toBe(42);
+  const before = events.length;
+  previous?.onstreamcompleted?.();
+  previous?.onerror?.("late decoder failure");
+  expect(events).toHaveLength(before);
+  av.prepared?.ok();
+  expect(av.calls.some((call) => call.startsWith("seekTo:42000"))).toBe(true);
+  expect(av.calls.some((call) => call.includes("BITRATES=4500000~4500000"))).toBe(true);
 });
 
 test("the picture is only reported once the engine says it is ready", () => {
@@ -1033,17 +1382,56 @@ test("the aspect setting reaches the engine and survives a channel change", () =
 });
 
 test("Auto uses uncropped fullscreen for narrower AVPlay Live video and letterbox for finite video", () => {
-  av.getCurrentStreamInfo = () => [{
-    index: 0, type: "VIDEO", extra_info: JSON.stringify({ Width: 720, Height: 576 }),
-  }];
+  av.getCurrentStreamInfo = () => [
+    {
+      index: 0,
+      type: "VIDEO",
+      extra_info: JSON.stringify({ Width: 720, Height: 576 }),
+    },
+  ];
   player.play(liveRequest());
   av.prepared?.ok();
-  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
-    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN");
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN",
+  );
   player.play({ ...liveRequest(), mode: "finite" });
   av.prepared?.ok();
-  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
-    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX");
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX",
+  );
+});
+
+test("Auto fills an initial 4:3 Live picture whose dimensions arrive only after Play", () => {
+  av.getCurrentStreamInfo = () =>
+    av.getState() === "PLAYING" ? [videoTrack({ Width: 640, Height: 480 })] : [];
+  player.play(liveRequest());
+  av.prepared?.ok();
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN",
+  );
+
+  av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "1920x1080");
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX",
+  );
+});
+
+test("Auto frames the first buffered 4:3 picture without waiting for audio discovery", () => {
+  let ready = false;
+  av.getCurrentStreamInfo = () => (ready ? [videoTrack({ Width: 640, Height: 480 })] : []);
+  player.play(liveRequest());
+  av.prepared?.ok();
+  ready = true;
+  av.listener?.onbufferingcomplete?.();
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_FULL_SCREEN",
+  );
+
+  player.setFit("fit");
+  av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "640x480");
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX",
+  );
 });
 
 test("Auto refreshes browser framing when intrinsic video dimensions change", () => {
@@ -1076,7 +1464,9 @@ test("AVPlay quality events refresh framing, tracks and active formats without r
   let wide = false;
   av.getCurrentStreamInfo = () => [
     {
-      index: 0, type: "VIDEO", extra_info: JSON.stringify({
+      index: 0,
+      type: "VIDEO",
+      extra_info: JSON.stringify({
         Width: wide ? 1920 : 720,
         Height: wide ? 1080 : 576,
         FourCC: wide ? "HEVC" : "H264",
@@ -1088,8 +1478,12 @@ test("AVPlay quality events refresh framing, tracks and active formats without r
   av.getTotalTrackInfo = () => [
     { index: 1, type: "AUDIO", extra_info: '{"language":"en","label":"English"}' },
     {
-      index: 3, type: "TEXT",
-      extra_info: JSON.stringify({ language: wide ? "fr" : "en", label: wide ? "French" : "English SDH" }),
+      index: 3,
+      type: "TEXT",
+      extra_info: JSON.stringify({
+        language: wide ? "fr" : "en",
+        label: wide ? "French" : "English SDH",
+      }),
     },
   ];
   player.play(liveRequest());
@@ -1102,45 +1496,112 @@ test("AVPlay quality events refresh framing, tracks and active formats without r
   av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "1920x1080");
   vi.advanceTimersByTime(1000);
   expect(player.getStats()).toMatchObject({
-    width: 1920, height: 1080, videoCodec: "HEVC", audioCodec: "EAC3", dynamicRange: "PQ",
+    width: 1920,
+    height: 1080,
+    videoCodec: "HEVC",
+    audioCodec: "EAC3",
+    dynamicRange: "PQ",
   });
-  expect(player.getTracks().find((track) => track.kind === "subtitle"))
-    .toMatchObject({ label: "French", selected: true });
-  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop())
-    .toBe("setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX");
+  expect(player.getTracks().find((track) => track.kind === "subtitle")).toMatchObject({
+    label: "French",
+    selected: true,
+  });
+  expect(av.calls.filter((call) => call.startsWith("setDisplayMethod:")).pop()).toBe(
+    "setDisplayMethod:PLAYER_DISPLAY_MODE_LETTER_BOX",
+  );
   expect(av.calls.filter((call) => /^(open:|stop|close)/.test(call))).toEqual(before);
   expect(player.selectTrack("subtitle", null)).toBe(true);
   av.listener?.onevent?.("PLAYER_SPARSE_TRACK_DETECT", "");
   vi.advanceTimersByTime(1000);
-  expect(player.getTracks().some((track) => track.kind === "subtitle" && track.selected)).toBe(false);
+  expect(player.getTracks().some((track) => track.kind === "subtitle" && track.selected)).toBe(
+    false,
+  );
+});
+
+test.each(["1920x1080", '{"Width":1920,"Height":1080}'])(
+  "AVPlay resolution events update stale stream dimensions from %s",
+  (payload) => {
+    let width = 640;
+    let height = 360;
+    av.getCurrentStreamInfo = () => [videoTrack({ Width: width, Height: height })];
+    player.play(liveRequest());
+    av.prepared?.ok();
+    expect(player.getStats()).toMatchObject({ width: 640, height: 360 });
+
+    const previous = av.listener;
+    av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", payload);
+    expect(player.getStats()).toMatchObject({ width: 1920, height: 1080 });
+    vi.advanceTimersByTime(1000);
+    expect(player.getStats()).toMatchObject({ width: 1920, height: 1080 });
+
+    width = 1920;
+    height = 1080;
+    expect(player.getStats()).toMatchObject({ width, height });
+    width = 1280;
+    height = 720;
+    expect(player.getStats()).toMatchObject({ width, height });
+
+    av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "3840x2160");
+    player.play(liveRequest("http://example.invalid/another.m3u8"));
+    av.prepared?.ok();
+    previous?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", "3840x2160");
+    expect(player.getStats()).toMatchObject({ width, height });
+  },
+);
+
+test.each([
+  "",
+  "unknown",
+  "0x1080",
+  "-1920x1080",
+  '{"width":1920}',
+  '{"width":1.5,"height":1080}',
+])("an unsupported resolution event payload %s falls back to stream information", (payload) => {
+  av.getCurrentStreamInfo = () => [videoTrack({ Width: 1280, Height: 720 })];
+  player.play(liveRequest());
+  av.prepared?.ok();
+  av.listener?.onevent?.("PLAYER_MSG_RESOLUTION_CHANGED", payload);
+  expect(player.getStats()).toMatchObject({ width: 1280, height: 720 });
 });
 
 test("AVPlay keeps discovering late subtitle names after audio is already available", () => {
   let named = false;
   av.getTotalTrackInfo = () => [
     { index: 1, type: "AUDIO", extra_info: '{"language":"en","label":"English"}' },
-    { index: 3, type: "TEXT", extra_info: named ? '{"track_lang":"fr","track_name":"French"}' : "{}" },
+    {
+      index: 3,
+      type: "TEXT",
+      extra_info: named ? '{"track_lang":"fr","track_name":"French"}' : "{}",
+    },
   ];
   player.play(liveRequest());
   av.prepared?.ok();
   vi.advanceTimersByTime(1000);
-  expect(player.getTracks().find((track) => track.kind === "subtitle")?.label).toBe("Subtitle 1");
+  expect(player.getTracks().find((track) => track.kind === "subtitle")?.label).toBe(
+    "Subtitle 1",
+  );
   named = true;
   vi.advanceTimersByTime(1000);
   expect(player.getTracks().find((track) => track.kind === "subtitle")?.label).toBe("French");
 });
 
-const forcedMetadata = () => [{
-  number: 4,
-  type: "TEXT" as const,
-  name: "Forced",
-  language: "fre",
-  forced: true,
-}];
+const forcedMetadata = () => [
+  {
+    number: 4,
+    type: "TEXT" as const,
+    name: "Forced",
+    language: "fre",
+    forced: true,
+  },
+];
 
 test("late Matroska names preserve saved track identities without restarting paused playback", async () => {
   let finish!: (value: ReturnType<typeof forcedMetadata>) => void;
-  matroskaMock.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  matroskaMock.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
   av.getTotalTrackInfo = () => [{ index: 3, type: "TEXT", extra_info: "{}" }];
   player.play(finiteRequest("http://example.invalid/movie.mkv"));
   av.prepared?.ok();
@@ -1150,17 +1611,24 @@ test("late Matroska names preserve saved track identities without restarting pau
   finish(forcedMetadata());
   await Promise.resolve();
   expect(player.getTracks()[0]).toMatchObject({
-    label: "Forced", language: "fre", identity, engineIndex: 3,
+    label: "Forced",
+    language: "fre",
+    identity,
+    engineIndex: 3,
   });
   expect(av.calls).toEqual(calls);
 });
 
 test("replacing a Movie aborts its metadata request and ignores a late header", async () => {
   let finish!: (value: ReturnType<typeof forcedMetadata>) => void;
-  matroskaMock.fetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-  const total = vi.spyOn(av, "getTotalTrackInfo").mockReturnValue([
-    { index: 3, type: "TEXT", extra_info: "{}" },
-  ]);
+  matroskaMock.fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const total = vi
+    .spyOn(av, "getTotalTrackInfo")
+    .mockReturnValue([{ index: 3, type: "TEXT", extra_info: "{}" }]);
   player.play(finiteRequest("http://example.invalid/old.mkv"));
   av.prepared?.ok();
   const signal = matroskaMock.fetch.mock.calls[0][1] as AbortSignal;
@@ -1222,8 +1690,12 @@ test("one unsupported AVPlay metric does not suppress the remaining current meas
   player.play(liveRequest());
   av.prepared?.ok();
   expect(player.getStats()).toMatchObject({
-    width: 1920, height: 1080, bufferSeconds: 5.5,
-    frameRate: 49.9, totalFrames: 100, droppedFrames: 2,
+    width: 1920,
+    height: 1080,
+    bufferSeconds: 5.5,
+    frameRate: 49.9,
+    totalFrames: 100,
+    droppedFrames: 2,
   });
 });
 
@@ -1244,7 +1716,10 @@ test("browser metadata follows adaptive video and audio codecs while rejecting o
   hls.currentLevel = 0;
   hls.emit("bufferCodecs", { video: { codec: "avc1.42e01e" }, audio: { codec: "mp4a.40.2" } });
   expect(player.getStats()).toMatchObject({
-    width: 640, height: 360, videoCodec: "avc1.42e01e", audioCodec: "mp4a.40.2",
+    width: 640,
+    height: 360,
+    videoCodec: "avc1.42e01e",
+    audioCodec: "mp4a.40.2",
   });
   width = 1920;
   height = 1080;
@@ -1258,11 +1733,15 @@ test("browser metadata follows adaptive video and audio codecs while rejecting o
   hls.audioTrack = 1;
   hls.emit("audioTrackSwitched", {});
   expect(player.getStats()).toMatchObject({
-    width: 1920, height: 1080, videoCodec: "hvc1.2.4.L150.B0",
-    audioCodec: "ec-3", dynamicRange: "HDR10+",
+    width: 1920,
+    height: 1080,
+    videoCodec: "hvc1.2.4.L150.B0",
+    audioCodec: "ec-3",
+    dynamicRange: "HDR10+",
   });
-  expect(player.getTracks().find((track) => track.kind === "audio" && track.selected)?.language)
-    .toBe("fr");
+  expect(
+    player.getTracks().find((track) => track.kind === "audio" && track.selected)?.language,
+  ).toBe("fr");
   player.play(liveRequest("http://example.invalid/another.m3u8"));
   await vi.advanceTimersByTimeAsync(0);
   expect(player.getStats().audioCodec).toBe("mp4a.40.2");

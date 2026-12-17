@@ -5,6 +5,20 @@ const paths: Record<string, React.ReactNode> = {
       <circle cx="12" cy="12" r="3" />
     </>
   ),
+  quality: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="3" />
+      <path d="M6 9v6m0-3h4m0-3v6m4-6v6h1a3 3 0 0 0 0-6z" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11" />
+      <circle cx="10" cy="6" r="2" />
+      <circle cx="16" cy="12" r="2" />
+      <circle cx="8" cy="18" r="2" />
+    </>
+  ),
   pause: (
     <>
       <rect x="14" y="3" width="5" height="18" rx="1" />
