@@ -5,8 +5,10 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { devRemoteBridge } from "./scripts/dev-remote-bridge.mjs";
 import { handleHttpRelay } from "./scripts/http-relay.mjs";
+import { changelogHistory } from "./scripts/update-manifest.mjs";
 
 const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
+const releaseHistory = changelogHistory(readFileSync("./CHANGELOG.md", "utf8"), pkg.version);
 
 export default defineConfig({
   plugins: [
@@ -57,7 +59,10 @@ export default defineConfig({
       },
     },
   ],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_CHANGELOG_HISTORY__: JSON.stringify(releaseHistory),
+  },
   // The TV loads the app from the filesystem inside the widget, so every asset
   // reference has to be relative. An absolute /assets/... path resolves to the
   // device root and 404s.

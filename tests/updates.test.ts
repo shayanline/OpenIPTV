@@ -51,6 +51,7 @@ beforeEach(() => {
     notes: [],
     checkedAt: undefined,
     prompt: false,
+    ignoredVersion: null,
   });
 });
 
@@ -100,11 +101,68 @@ test("a startup check that finds an update asks to show the message", async () =
   onSamsung();
   respond(manifest());
   await useUpdates.getState().check("startup");
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    "https://shayanline.github.io/OpenIPTV/update.json",
+    expect.objectContaining({ cache: "no-store", credentials: "omit" }),
+  );
   const state = useUpdates.getState();
   expect(state.status).toBe("available");
   expect(state.latest).toBe(NEWER);
   expect(state.prompt).toBe(true);
   expect(JSON.parse(localStorage.getItem("openiptv.updates") ?? "{}").version).toBe(NEWER);
+});
+
+test("ignoring an update persists only its version while preserving the Settings dot", async () => {
+  onSamsung();
+  respond(manifest());
+  await useUpdates.getState().check("startup");
+  useUpdates.getState().ignoreUpdate();
+  expect(useUpdates.getState()).toMatchObject({
+    latest: NEWER,
+    ignoredVersion: NEWER,
+    prompt: false,
+    status: "available",
+  });
+  expect(JSON.parse(localStorage.getItem("openiptv.updates") ?? "{}")).toMatchObject({
+    version: NEWER,
+    ignoredVersion: NEWER,
+  });
+  const { result } = renderHook(() => useUpdateBadge());
+  expect(result.current).toBe(true);
+  useUpdates.getState().showPrompt();
+  expect(useUpdates.getState().prompt).toBe(false);
+  await useUpdates.getState().check("startup");
+  expect(useUpdates.getState().prompt).toBe(false);
+  await useUpdates.getState().check("manual");
+  expect(useUpdates.getState().latest).toBe(NEWER);
+  expect(useUpdates.getState().prompt).toBe(false);
+});
+
+test("a release newer than the ignored update shows the notification again", async () => {
+  onSamsung();
+  respond(manifest());
+  await useUpdates.getState().check("startup");
+  useUpdates.getState().ignoreUpdate();
+
+  const next = `${major}.${minor}.${patch + 2}`;
+  respond(manifest({ version: next }));
+  await useUpdates.getState().check("startup");
+  expect(useUpdates.getState()).toMatchObject({
+    latest: next,
+    ignoredVersion: NEWER,
+    prompt: true,
+  });
+});
+
+test("Later dismisses the prompt without permanently ignoring the release", async () => {
+  onSamsung();
+  respond(manifest());
+  await useUpdates.getState().check("startup");
+  useUpdates.getState().dismissPrompt();
+  expect(useUpdates.getState().prompt).toBe(false);
+  useUpdates.getState().showPrompt();
+  expect(useUpdates.getState().prompt).toBe(true);
+  expect(useUpdates.getState().ignoredVersion).toBeNull();
 });
 
 test("the dot only option and manual checks never open the message", async () => {
@@ -221,4 +279,16 @@ test("direct Android installations still check the GitHub release feed", async (
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(bridge.postMessage).not.toHaveBeenCalled();
   expect(useUpdates.getState()).toMatchObject({ status: "available", latest: NEWER });
+});
+
+test("an ignored update stays ignored after the update store is reloaded", async () => {
+  onSamsung();
+  respond(manifest());
+  await useUpdates.getState().check("startup");
+  useUpdates.getState().ignoreUpdate();
+  vi.resetModules();
+  const { useUpdates: reloaded } = await import("../src/stores/updates");
+  expect(reloaded.getState()).toMatchObject({ latest: NEWER, ignoredVersion: NEWER });
+  reloaded.getState().showPrompt();
+  expect(reloaded.getState().prompt).toBe(false);
 });

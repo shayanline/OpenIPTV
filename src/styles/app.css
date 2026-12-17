@@ -98,8 +98,8 @@ button {
   background: transparent;
   box-shadow: none;
 }
-html[data-input-mode="pointer"] .text-input:not(.embedded):hover,
-.text-input:not(.embedded):focus {
+html[data-input-mode="pointer"] .text-input:not(.embedded):not(.contained):hover,
+.text-input:not(.embedded):not(.contained):focus {
   outline: none;
   border-color: var(--accent);
   background: var(--surface-3);
@@ -109,6 +109,77 @@ html[data-input-mode="pointer"] .text-input:not(.embedded):hover,
 }
 .text-input[aria-invalid="true"] {
   border-color: var(--danger);
+}
+.text-input-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  min-height: 72px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+html[data-input-mode="pointer"] .text-input-control:not(.embedded):not(.invalid):hover,
+.text-input-control:focus-within {
+  border-color: var(--accent);
+  background: var(--surface-3);
+}
+.text-input-control.invalid {
+  border-color: var(--danger);
+}
+.text-input-control > .text-input,
+.text-input-control > .text-input:focus {
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+}
+.text-input-control.compact {
+  min-height: 52px;
+}
+.text-input-control.embedded,
+.text-input-control.embedded:focus-within {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+/* Form button spacing must not enlarge inline field actions. */
+.text-input-control .btn.text-input-action {
+  align-self: center;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0;
+  margin: 8px;
+  border-radius: 50%;
+  color: var(--text-2);
+}
+.text-input-control .text-input-action .icon {
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+}
+.text-input-control.compact .text-input-action,
+.text-input-control.embedded .text-input-action {
+  width: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  margin: 0;
+}
+.text-input-control .text-input-action:focus {
+  color: var(--accent);
+}
+.text-input-control input::-ms-reveal {
+  display: none;
+}
+.text-input-control input::-webkit-search-cancel-button {
+  display: none;
 }
 
 .visually-hidden {
@@ -1305,6 +1376,10 @@ html[dir="rtl"] .window {
 }
 .guide-row.current {
   background: var(--accent-dim);
+  color: var(--text);
+}
+.guide-row.current .guide-description {
+  color: var(--text-2);
 }
 .guide-row.current::before {
   content: "";
@@ -3792,17 +3867,38 @@ html[data-input-mode="remote"] .management-row-single.hidden:focus {
   overflow-y: auto;
   scroll-padding: var(--s2) 0;
 }
+.settings-dialog-header-content {
+  flex: 0 0 auto;
+  min-width: 0;
+  margin-bottom: var(--s3);
+}
 .settings-dialog .form {
   margin-top: 0;
   gap: calc(var(--s3) + 4px);
 }
-.settings-dialog .text-input:not(.embedded) {
+.settings-dialog .text-input:not(.embedded):not(.contained) {
   border: 1px solid var(--line);
   background: var(--tonal);
 }
-.settings-dialog .text-input:not(.embedded):focus {
+.settings-dialog .text-input:not(.embedded):not(.contained):focus {
   border-color: var(--accent);
   background: var(--surface-3);
+}
+.settings-dialog .text-input-control {
+  border-color: var(--line);
+  background: var(--tonal);
+}
+.settings-dialog .text-input-control:focus-within {
+  border-color: var(--accent);
+  background: var(--surface-3);
+}
+.settings-dialog .text-input-control > .text-input:not(.embedded),
+.settings-dialog .text-input-control > .text-input:not(.embedded):focus {
+  border-color: transparent;
+  background: transparent;
+}
+.settings-dialog .text-input-control.invalid {
+  border-color: var(--danger);
 }
 .settings-dialog .text-input:not(.embedded)[aria-invalid="true"],
 .settings-dialog .text-input:not(.embedded).wrong,
@@ -4096,31 +4192,98 @@ html[data-input-mode="remote"] .about-repository:focus {
 }
 
 /* --------------------------------------------------------------------- updates ---- */
-/* Grid rather than flex, because grid gap exists on the Chromium 69 sets and flex gap does not. */
+.updates-page-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+.updates-page-heading .settings-page-header {
+  margin: 0;
+}
+.updates-page-actions {
+  text-align: end;
+}
+.updates-last-checked {
+  margin: var(--s1) 0 0;
+  color: var(--text-2);
+  font-size: var(--t-caption);
+}
 .updates-summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--s2);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--s3);
   align-items: center;
-  padding-bottom: var(--s2);
-  border-bottom: 1px solid var(--line);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
 }
-.updates-versions {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: max-content;
-  column-gap: var(--s5);
-  margin: 0;
+.updates-summary.available {
+  border-color: rgba(57, 140, 255, 0.3);
+  background:
+    linear-gradient(120deg, rgba(57, 140, 255, 0.14), rgba(57, 140, 255, 0.02)),
+    var(--surface-2);
 }
-.updates-versions dt {
+.updates-release-label {
+  margin: 0 0 var(--s1);
   color: var(--text-2);
+  font-size: var(--t-caption);
+}
+.updates-summary.available .updates-release-label {
+  color: var(--accent);
+}
+.updates-release-version {
+  margin: 0 0 var(--s1);
+  font-size: calc(var(--t-section) * 1.4);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.updates-release-detail {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--t-caption);
+}
+.updates-release-detail span {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.updates-preferences {
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+.updates-preferences .field {
+  padding: 0;
+  border: 0;
+}
+.updates-preferences .field-hint {
+  font-size: var(--t-caption);
+}
+.updates-feedback {
+  color: var(--danger);
   font-size: var(--t-label);
 }
-.updates-versions dd {
-  margin: 0;
-  font-size: var(--t-section);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.dialog.settings-dialog.updates-changelog-dialog {
+  display: flex;
+  flex-direction: column;
+}
+.updates-changelog-dialog .settings-dialog-body {
+  max-height: 50vh;
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.updates-changelog-dialog .settings-dialog-body:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.updates-changelog-dialog .settings-dialog-header-content .option-picker {
+  width: 100%;
+  min-width: 0;
 }
 .updates-notes {
   margin: 0;
@@ -4131,16 +4294,15 @@ html[data-input-mode="remote"] .about-repository:focus {
 .updates-notes li + li {
   margin-top: var(--s1);
 }
-/* The row above already draws the divider, so a section that follows it does not add its own. */
-.field + .updates-section {
-  margin-top: 0;
-  border-top: 0;
-}
 .updates-guide {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--s5);
+  column-gap: var(--s4);
   align-items: start;
+  margin-top: var(--s3);
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
 }
 .updates-guide-copy h4 {
   margin: 0 0 var(--s1);
@@ -4151,18 +4313,11 @@ html[data-input-mode="remote"] .about-repository:focus {
   max-width: 980px;
   margin: 0 0 var(--s1);
   color: var(--text-2);
-  font-size: var(--t-label);
-}
-.updates-guide-url {
-  display: block;
-  margin-top: var(--s2);
-  color: var(--accent);
   font-size: var(--t-caption);
-  overflow-wrap: break-word;
-  word-break: break-all;
+  line-height: 1.5;
 }
 .updates-qr {
-  width: 220px;
+  width: 200px;
   padding: var(--s2);
   border-radius: var(--r-lg);
   background: #fff;
@@ -4171,6 +4326,131 @@ html[data-input-mode="remote"] .about-repository:focus {
   display: block;
   width: 100%;
   height: auto;
+}
+.update-notification .dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: var(--s1);
+  row-gap: var(--s3);
+  width: 800px;
+}
+.update-notification .dialog h2 {
+  display: flex;
+  align-items: center;
+  grid-row: 1;
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.update-notification .dialog h2::before {
+  content: "";
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  margin-inline-end: var(--s2);
+  background: url("/icon.svg") center / contain no-repeat;
+}
+.update-notification .confirm-dialog > p {
+  grid-row: 2;
+  grid-column: 1;
+  align-self: center;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--t-label);
+}
+/* Keep the shared modal markup while placing its primary action beside the message. */
+.update-notification .dialog-actions {
+  display: contents;
+}
+.update-notification .dialog-actions::before {
+  content: "";
+  grid-row: 3;
+  grid-column: 1 / -1;
+  height: 1px;
+  background: var(--line);
+}
+.update-notification .dialog-actions > .btn {
+  grid-row: 4;
+}
+.update-notification .dialog-actions > .btn:nth-of-type(2) {
+  grid-column: 3;
+  justify-self: end;
+}
+.update-notification .dialog-actions > .dialog-key-guide {
+  grid-row: 4;
+  grid-column: 1;
+  align-self: center;
+}
+.update-notification .dialog-actions > .btn:first-of-type {
+  grid-column: 2;
+  justify-self: end;
+  padding-inline-start: var(--s3);
+  padding-inline-end: var(--s3);
+  border: 1px solid transparent;
+}
+.update-notification .dialog-actions > .btn:first-of-type:not(:focus) {
+  border-color: rgba(255, 107, 107, 0.45);
+  background: rgba(255, 107, 107, 0.13);
+  color: var(--danger);
+}
+.update-notification .confirm-dialog .confirm-emphasis {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  align-self: center;
+  justify-self: end;
+  border-color: transparent;
+  background: var(--tonal);
+  color: var(--text);
+}
+@media (max-width: 900px) {
+  .updates-summary {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .updates-changelog-action {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-top: var(--s2);
+  }
+  .updates-guide {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--s3);
+  }
+}
+@media (max-width: 600px) {
+  .updates-page-heading {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--s2);
+  }
+  .updates-page-actions {
+    text-align: start;
+  }
+  .update-notification .confirm-dialog > p {
+    grid-column: 1 / -1;
+  }
+  .update-notification .dialog-actions::before {
+    grid-row: 4;
+  }
+  .update-notification .dialog-actions > .btn:first-of-type {
+    padding-inline-start: var(--s1);
+    padding-inline-end: var(--s1);
+  }
+  .update-notification .dialog-actions > .dialog-key-guide {
+    grid-row: 5;
+    grid-column: 1 / -1;
+  }
+  .update-notification .dialog-actions > .btn {
+    grid-row: 6;
+    padding-inline-start: var(--s1);
+    padding-inline-end: var(--s1);
+    font-size: var(--t-caption);
+    white-space: normal;
+  }
+  .update-notification .confirm-dialog .confirm-emphasis {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
 }
 /* The same dot marks Settings in the navigation and Updates in the settings rail. */
 .update-dot {
@@ -7426,6 +7706,12 @@ html[dir="rtl"] .seekbar-target.visible {
   align-items: center;
   margin-top: var(--s1);
 }
+.playback-deck[data-kind="live"] {
+  --deck-programme-height: calc(var(--t-body) * 2.7 + 4px + var(--s2) * 2 + 2px);
+}
+.playback-deck[data-kind="live"] .deck-tail {
+  min-height: var(--deck-programme-height);
+}
 .deck-lead {
   display: flex;
   align-items: center;
@@ -7453,6 +7739,7 @@ html[dir="rtl"] .seekbar-target.visible {
   color: var(--text-2);
 }
 .deck-programme-panel.has-programmes {
+  height: var(--deck-programme-height);
   width: 560px;
   padding: var(--s2);
   border: 1px solid var(--line);
@@ -7470,14 +7757,20 @@ html[dir="rtl"] .seekbar-target.visible {
   flex: 1;
   flex-direction: column;
   gap: 4px;
+  font-size: var(--t-body);
+  line-height: 1.35;
 }
 /* The Now row holds the mapped title and its unmapped window: the title takes whatever
    room is left for its marquee, and the time keeps to its own width on one line. */
-.deck-programme-current {
+.deck-programme-current,
+.deck-programme-next {
   display: flex;
   min-width: 0;
   align-items: baseline;
   gap: var(--s1);
+}
+.deck-programme-current {
+  color: var(--text);
 }
 .deck-programme-title {
   min-width: 0;
@@ -7701,6 +7994,38 @@ html[data-input-mode="remote"] .playback-drawer.guide-drawer .media-state .btn.c
   padding: var(--s3) var(--scroll-gutter) var(--s3) 0;
   list-style: none;
   overflow-y: auto;
+}
+.quality-picker {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.quality-note {
+  flex: 0 0 auto;
+  margin: 0 var(--s3) var(--s1);
+  color: var(--text-2);
+  font-size: var(--t-caption);
+  line-height: 1.5;
+}
+.quality-choice-divider {
+  flex: 0 0 1px;
+  height: 1px;
+  margin: var(--s1) var(--s3);
+  background: var(--line);
+}
+.quality-option-detail {
+  flex: 0 0 auto;
+  margin: 0 var(--s1);
+  font-size: var(--t-caption);
+  opacity: 0.7;
+}
+.playback-options .track-option:disabled {
+  opacity: 0.35;
+}
+html[data-input-mode="pointer"] .playback-options .track-option:disabled:hover {
+  background: transparent;
+  color: var(--text-2);
 }
 html[dir="rtl"] .track-picker {
   padding-right: 0;
@@ -8124,14 +8449,16 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
 .no-flex-gap .deck-programme-panel > * + * {
   margin-left: var(--s2);
 }
-.no-flex-gap .deck-programme-current > * + * {
+.no-flex-gap .deck-programme-current > * + *,
+.no-flex-gap .deck-programme-next > * + * {
   margin-left: var(--s1);
 }
 html[dir="rtl"].no-flex-gap .deck-programme-panel > * + * {
   margin-left: 0;
   margin-right: var(--s2);
 }
-html[dir="rtl"].no-flex-gap .deck-programme-current > * + * {
+html[dir="rtl"].no-flex-gap .deck-programme-current > * + *,
+html[dir="rtl"].no-flex-gap .deck-programme-next > * + * {
   margin-left: 0;
   margin-right: var(--s1);
 }

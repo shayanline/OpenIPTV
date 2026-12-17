@@ -3,6 +3,7 @@ import {
   clearPlaybackTrackChoices,
   flushPlaybackTrackChoices,
   playbackTrackChoices,
+  rememberPlaybackQuality,
   rememberPlaybackTrackChoice,
 } from "../src/services/playbackTrackChoices";
 import type { PlaybackTarget } from "../src/types";
@@ -103,4 +104,62 @@ test("remembered choices remain bounded while recent items stay available", () =
   );
   expect(playbackTrackChoices(target("0")).audio).toBeNull();
   expect(playbackTrackChoices(target("200")).audio?.identity).toBe("main");
+});
+
+test("quality choices remain independent for each playlist and content kind", () => {
+  const movie = target("shared-id");
+  const quality = { mode: "fixed" as const, width: 1920, height: 1080, bitrate: 3_000_000 };
+  rememberPlaybackQuality(movie, quality);
+  quality.bitrate = 1;
+  expect(playbackTrackChoices(movie).quality).toEqual({
+    mode: "fixed",
+    width: 1920,
+    height: 1080,
+    bitrate: 3_000_000,
+  });
+  for (const other of [
+    target("another"),
+    target("shared-id", "two"),
+    { ...movie, kind: "live" as const, mode: "live" as const },
+    { ...movie, kind: "episode" as const },
+  ])
+    expect(playbackTrackChoices(other).quality).toBeUndefined();
+});
+
+test("using Settings clears only quality while retaining audio and subtitle choices", () => {
+  const movie = target("film");
+  rememberPlaybackTrackChoice(movie, "audio", { identity: "audio|fa|main|" });
+  rememberPlaybackTrackChoice(movie, "subtitle", { identity: null });
+  rememberPlaybackQuality(movie, "highest");
+  rememberPlaybackQuality(movie, null);
+  expect(playbackTrackChoices(movie)).toEqual({
+    audio: { identity: "audio|fa|main|" },
+    subtitle: { identity: null },
+  });
+  rememberPlaybackQuality(target("quality-only"), "lowest");
+  rememberPlaybackQuality(target("quality-only"), null);
+  flushPlaybackTrackChoices();
+  expect(JSON.parse(localStorage.getItem("openiptv.playback-tracks") ?? "[]")).toHaveLength(1);
+});
+
+test("saved quality survives a reload without retaining a media address", async () => {
+  const movie = target("film");
+  rememberPlaybackQuality(movie, {
+    mode: "fixed",
+    width: 1920,
+    height: 1080,
+    bitrate: 3_000_000,
+  });
+  flushPlaybackTrackChoices();
+  const stored = localStorage.getItem("openiptv.playback-tracks") ?? "";
+  expect(stored).not.toContain("example.invalid");
+  expect(stored).not.toContain("test-password");
+  vi.resetModules();
+  const reloaded = await import("../src/services/playbackTrackChoices");
+  expect(reloaded.playbackTrackChoices(movie).quality).toEqual({
+    mode: "fixed",
+    width: 1920,
+    height: 1080,
+    bitrate: 3_000_000,
+  });
 });

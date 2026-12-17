@@ -22,13 +22,19 @@ const bridge = {
 };
 const players: Player[] = [];
 const commands = () =>
-  bridge.postMessage.mock.calls.map(([message]) => JSON.parse(message) as Record<string, unknown>);
-const latestPlay = () => commands().filter((command) => command.action === "play").pop()!;
+  bridge.postMessage.mock.calls.map(
+    ([message]) => JSON.parse(message) as Record<string, unknown>,
+  );
+const latestPlay = () =>
+  commands()
+    .filter((command) => command.action === "play")
+    .pop()!;
 const receive = (message: Record<string, unknown>) =>
   bridge.onmessage?.({ data: JSON.stringify(message) });
 const makePlayer = (events: PlayerEvent[] = []) => {
   const player = new Player((event) => {
-    if (event.type !== "tracks" && event.type !== "subtitle") events.push(event);
+    if (event.type !== "tracks" && event.type !== "subtitle" && event.type !== "qualities")
+      events.push(event);
   });
   players.push(player);
   return player;
@@ -83,6 +89,36 @@ test("native resource URLs preserve HTTP, query credentials and private network 
   expect(resource.searchParams.get("url")).toBe(address);
   expect(networkUrl("./icon.svg")).toBe("./icon.svg");
   expect(networkUrl("blob:artwork")).toBe("blob:artwork");
+});
+
+test("Android exchanges quality choices and ignores rendition data from a previous session", () => {
+  const player = makePlayer();
+  player.play({
+    ...request("http://provider.invalid/live.m3u8"),
+    quality: "lowest",
+    defaultQuality: "adaptive",
+  });
+  const first = latestPlay();
+  expect(first).toMatchObject({ quality: "lowest", defaultQuality: "adaptive" });
+  const renditions = [
+    { engineIndex: 0, width: 640, height: 360, bitrate: 800_000 },
+    { engineIndex: 1, width: 1920, height: 1080, bitrate: 3_000_000 },
+  ];
+  receive({ type: "qualities", session: first.session, renditions });
+  expect(player.getQualityRenditions()).toHaveLength(2);
+  expect(player.selectQuality("highest")).toBe(true);
+  expect(
+    commands()
+      .filter((command) => command.action === "quality")
+      .pop(),
+  ).toMatchObject({
+    session: first.session,
+    quality: "highest",
+    defaultQuality: "adaptive",
+  });
+  player.play(request("http://provider.invalid/next.m3u8"));
+  receive({ type: "qualities", session: first.session, renditions });
+  expect(player.getQualityRenditions()).toHaveLength(0);
 });
 
 test("Android plays without an HTML video element and ignores events from the previous tune", () => {
@@ -200,17 +236,32 @@ test("native tracks enable shared selection and keep choices bound to their snap
   player.play(request("https://provider.invalid/live.m3u8"));
   const session = latestPlay().session;
   receive({
-    type: "tracks", session, revision: 3,
+    type: "tracks",
+    session,
+    revision: 3,
     tracks: [
       { kind: "audio", engineIndex: 0, language: "en", label: "English", selected: true },
       { kind: "audio", engineIndex: 1, language: "fr", label: "French", selected: false },
-      { kind: "subtitle", engineIndex: 2, language: "en", label: "Captions", selected: false, accessibility: "sdh" },
+      {
+        kind: "subtitle",
+        engineIndex: 2,
+        language: "en",
+        label: "Captions",
+        selected: false,
+        accessibility: "sdh",
+      },
     ],
   });
   expect(player.getTracks()).toHaveLength(3);
   expect(player.getTracks()[2].accessibility).toBe("sdh");
   expect(player.selectTrack("audio", 1)).toBe(true);
-  expect(commands().at(-1)).toMatchObject({ action: "track", session, revision: 3, kind: "audio", index: 1 });
+  expect(commands().at(-1)).toMatchObject({
+    action: "track",
+    session,
+    revision: 3,
+    kind: "audio",
+    index: 1,
+  });
   expect(player.selectTrack("subtitle", 2)).toBe(true);
   expect(player.selectTrack("subtitle", null)).toBe(true);
   expect(commands().at(-1)).toMatchObject({ action: "track", kind: "subtitle", index: null });
@@ -218,9 +269,14 @@ test("native tracks enable shared selection and keep choices bound to their snap
   receive({ type: "tracks", session, revision: 2, tracks: [] });
   expect(player.getTracks()).toHaveLength(3);
   player.play(request("https://provider.invalid/another.m3u8"));
-  receive({ type: "tracks", session, revision: 4, tracks: [
-    { kind: "audio", engineIndex: 0, language: "en", label: "Old stream", selected: true },
-  ] });
+  receive({
+    type: "tracks",
+    session,
+    revision: 4,
+    tracks: [
+      { kind: "audio", engineIndex: 0, language: "en", label: "Old stream", selected: true },
+    ],
+  });
   expect(player.getTracks()).toHaveLength(0);
 });
 
@@ -245,12 +301,24 @@ test("Auto updates Media3 framing from dimensions and preserves finite video", (
   vi.stubGlobal("innerHeight", 1080);
   const player = makePlayer();
   player.play(request("https://provider.invalid/live.m3u8"));
-  receive({ type: "state", session: latestPlay().session, stats: { width: 720, height: 576, pixelAspectRatio: 16 / 15, switches: 0 } });
+  receive({
+    type: "state",
+    session: latestPlay().session,
+    stats: { width: 720, height: 576, pixelAspectRatio: 16 / 15, switches: 0 },
+  });
   expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "stretch" });
-  receive({ type: "state", session: latestPlay().session, stats: { width: 1920, height: 1080, switches: 0 } });
+  receive({
+    type: "state",
+    session: latestPlay().session,
+    stats: { width: 1920, height: 1080, switches: 0 },
+  });
   expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fit" });
   player.play(request("https://provider.invalid/movie.mp4", "finite"));
-  receive({ type: "state", session: latestPlay().session, stats: { width: 720, height: 576, switches: 0 } });
+  receive({
+    type: "state",
+    session: latestPlay().session,
+    stats: { width: 720, height: 576, switches: 0 },
+  });
   expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fit" });
   player.setFit("fill");
   expect(commands().at(-1)).toMatchObject({ action: "fit", fit: "fill" });
@@ -260,17 +328,43 @@ test("Media3 state replaces resolution, HDR and audio metadata without retaining
   const player = makePlayer();
   player.play(request("https://provider.invalid/live.m3u8"));
   const session = latestPlay().session;
-  receive({ type: "state", session, stats: {
-    width: 640, height: 360, videoCodec: "avc1", audioCodec: "mp4a",
-    dynamicRange: "SDR", dynamicRangeSource: "engine", switches: 0,
-  } });
-  expect(player.getStats()).toMatchObject({ width: 640, dynamicRange: "SDR", audioCodec: "mp4a" });
-  receive({ type: "state", session, stats: {
-    width: 3840, height: 2160, videoCodec: "hvc1", audioCodec: "ec-3",
-    dynamicRange: "HDR10", dynamicRangeSource: "engine", switches: 1,
-  } });
+  receive({
+    type: "state",
+    session,
+    stats: {
+      width: 640,
+      height: 360,
+      videoCodec: "avc1",
+      audioCodec: "mp4a",
+      dynamicRange: "SDR",
+      dynamicRangeSource: "engine",
+      switches: 0,
+    },
+  });
   expect(player.getStats()).toMatchObject({
-    width: 3840, height: 2160, videoCodec: "hvc1", audioCodec: "ec-3", dynamicRange: "HDR10",
+    width: 640,
+    dynamicRange: "SDR",
+    audioCodec: "mp4a",
+  });
+  receive({
+    type: "state",
+    session,
+    stats: {
+      width: 3840,
+      height: 2160,
+      videoCodec: "hvc1",
+      audioCodec: "ec-3",
+      dynamicRange: "HDR10",
+      dynamicRangeSource: "engine",
+      switches: 1,
+    },
+  });
+  expect(player.getStats()).toMatchObject({
+    width: 3840,
+    height: 2160,
+    videoCodec: "hvc1",
+    audioCodec: "ec-3",
+    dynamicRange: "HDR10",
   });
   receive({ type: "state", session, stats: { width: 1920, height: 1080, switches: 2 } });
   expect(player.getStats()).toMatchObject({ width: 1920, height: 1080 });
@@ -285,14 +379,29 @@ test("Media3 reports a Live window and accepts replacement seeks without losing 
   const player = makePlayer();
   player.play(request("https://provider.invalid/live.m3u8"));
   const session = latestPlay().session;
-  receive({ type: "state", session, position: 540, duration: 600,
-    seekableStart: 0, seekableEnd: 600, engineLiveEdge: 600, segmentSeconds: 6 });
-  expect(player.getClock()).toMatchObject({ seekableStart: 0, seekableEnd: 600, segmentSeconds: 6 });
+  receive({
+    type: "state",
+    session,
+    position: 540,
+    duration: 600,
+    seekableStart: 0,
+    seekableEnd: 600,
+    engineLiveEdge: 600,
+    segmentSeconds: 6,
+  });
+  expect(player.getClock()).toMatchObject({
+    seekableStart: 0,
+    seekableEnd: 600,
+    segmentSeconds: 6,
+  });
   expect(await player.seekTo(300)).toBe(true);
   receive({ type: "player", session, event: "buffering" });
   expect(await player.seekTo(360)).toBe(true);
-  expect(commands().filter((command) => command.action === "seek").map((command) => command.seconds))
-    .toEqual([300, 360]);
+  expect(
+    commands()
+      .filter((command) => command.action === "seek")
+      .map((command) => command.seconds),
+  ).toEqual([300, 360]);
   player.play(request("https://provider.invalid/another.m3u8"));
   expect(player.getClock().seekableEnd).toBeNull();
 });
@@ -302,7 +411,10 @@ test("Android retains remote navigation on input focus and owns text only while 
   const onEditingComplete = vi.fn();
   render(createElement(TextInput, { defaultValue: "Draft", onEditingComplete }));
   const input = screen.getByRole("textbox") as HTMLInputElement;
-  const editing = () => commands().filter((command) => command.action === "editing").pop()?.value;
+  const editing = () =>
+    commands()
+      .filter((command) => command.action === "editing")
+      .pop()?.value;
   act(() => input.focus());
   expect(input.readOnly).toBe(true);
   expect(editing()).toBe(false);
@@ -367,10 +479,12 @@ test("Xtream requests and playback keep a provider's HTTP origin on Android", as
     },
   });
   const fetcher = vi.fn().mockResolvedValue(
-    new Response(JSON.stringify({
-      user_info: { auth: 1, status: "Active" },
-      server_info: { server_protocol: "http", url: "provider.invalid", port: "8080" },
-    })),
+    new Response(
+      JSON.stringify({
+        user_info: { auth: 1, status: "Active" },
+        server_info: { server_protocol: "http", url: "provider.invalid", port: "8080" },
+      }),
+    ),
   );
   vi.stubGlobal("fetch", fetcher);
   const session = await authenticateXtream({
@@ -399,9 +513,11 @@ test("M3U validation uses Android networking without upgrading an HTTP provider"
       href: "https://appassets.androidplatform.net/assets/web/index.html",
     },
   });
-  const fetcher = vi.fn().mockResolvedValue(
-    new Response("#EXTM3U\n#EXTINF:-1,Example\nhttp://provider.invalid/live.ts"),
-  );
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(
+      new Response("#EXTM3U\n#EXTINF:-1,Example\nhttp://provider.invalid/live.ts"),
+    );
   vi.stubGlobal("fetch", fetcher);
   const result = await useChannels.getState().validatePlaylist("Android", {
     kind: "m3u",

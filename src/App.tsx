@@ -225,6 +225,7 @@ function Application({
   const [vodPhase, setVodPhase] = useState<"browsing" | "resolving" | "starting" | "playing">(
     "browsing",
   );
+  const vodPlaybackActive = vodPhase === "starting" || vodPhase === "playing";
   const vodRef = useRef<VodScreenHandle>(null);
   const rememberedLive = useRef(initialLiveChannel);
   const [pendingLivePlaylistId, setPendingLivePlaylistId] = useState<string | null>(null);
@@ -269,6 +270,7 @@ function Application({
   const updatePrompt = useUpdates((state) => state.prompt);
   const updateVersion = useUpdates((state) => state.latest);
   const dismissUpdatePrompt = useUpdates((state) => state.dismissPrompt);
+  const ignoreUpdate = useUpdates((state) => state.ignoreUpdate);
   useEffect(() => scheduleStartupUpdateCheck(), []);
   const chrome = useChrome(
     `playback:${activePlaylist?.id ?? "setup"}:${activePlaylist?.sourceVersion ?? 0}`,
@@ -394,9 +396,11 @@ function Application({
     [],
   );
 
+  const streamQuality = useSettings((state) => state.streamQuality);
   const playback = usePlaybackController({
     playlistId: activePlaylist?.id,
     fit: aspectId,
+    streamQuality,
     video: videoRef,
     compatibility,
     continuousReconnect,
@@ -1071,7 +1075,7 @@ function Application({
         ? "playlists"
         : playlistRecovery
           ? null
-          : appMode !== "live" && vodPhase !== "playing"
+          : appMode !== "live" && !vodPlaybackActive
             ? "vod"
             : deckOpen && !playback.snapshot.fault
               ? "playback-deck"
@@ -1093,7 +1097,7 @@ function Application({
       playlistRecovery,
       playlistShortcutOpen,
       settingsPopupOpen,
-      vodPhase,
+      vodPlaybackActive,
       vodInfoOpen,
     ],
   );
@@ -1278,7 +1282,7 @@ function Application({
     !fullScreenPage &&
     (playlistRecovery ||
       appNavigationFocused ||
-      (appMode !== "live" ? vodPhase !== "playing" : liveSurface === "panel"));
+      (appMode !== "live" ? !vodPlaybackActive : liveSurface === "panel"));
   const activeNavigationAction =
     (playlistShortcutOpen ? "playlists" : pageTransition.requestedTarget?.id) ??
     (showSettings
@@ -1383,12 +1387,12 @@ function Application({
     }
   }, [cancelPageTransition, pageTransitionPhase, settingsPopupOpen, showExit]);
   const liveVisible =
-    playlistRecovery || appMode === "live" || vodPhase === "starting" || vodPhase === "playing";
+    playlistRecovery || appMode === "live" || vodPlaybackActive;
   const vodVisible =
     !playlistRecovery &&
     activePlaylist?.source.kind === "xtream" &&
     appMode !== "live" &&
-    vodPhase !== "playing";
+    !vodPlaybackActive;
   const vodPageVisible = vodVisible && !showSettings && !playlistShortcutOpen;
   const catalogueReady = !loading && lineupPlaylistId === activePlaylist?.id;
   const vodCategoriesPrepared = useLibrary(
@@ -1481,7 +1485,7 @@ function Application({
               }
               onRequestExit={requestExit}
               onFiniteReturn={
-                vodPhase === "playing"
+                vodPlaybackActive
                   ? () => {
                       vodToken.current += 1;
                       playback.stop();
@@ -1493,9 +1497,9 @@ function Application({
                     }
                   : undefined
               }
-              onFiniteStep={vodPhase === "playing" ? (delta) => void stepVod(delta) : undefined}
+              onFiniteStep={vodPlaybackActive ? (delta) => void stepVod(delta) : undefined}
               finiteStepAvailable={
-                vodPhase === "playing"
+                vodPlaybackActive
                   ? (delta) => {
                       const request = vodRequest.current;
                       if (!request) return false;
@@ -1519,7 +1523,7 @@ function Application({
                 !showSettings &&
                 !dialogOpen &&
                 !playlistShortcutOpen &&
-                (playlistRecovery || appMode === "live" || vodPhase === "playing")
+                (playlistRecovery || appMode === "live" || vodPlaybackActive)
               }
             />
           </div>
@@ -1671,6 +1675,7 @@ function Application({
             requestSettings({ section: "updates" });
           }}
           onLater={dismissUpdatePrompt}
+          onIgnore={ignoreUpdate}
         />
       )}
       {!configured && (
@@ -1747,7 +1752,7 @@ function Application({
       {chrome.digits && <div className="digits">{chrome.digits}</div>}
       <ToastHost
         avoidPlayback={
-          configured && !modalSurface && (appMode === "live" || vodPhase === "playing")
+          configured && !modalSurface && (appMode === "live" || vodPlaybackActive)
         }
         layoutKey={`${deckOpen}:${playbackDrawer}:${!!guideChannel}`}
       />

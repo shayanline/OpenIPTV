@@ -1,6 +1,11 @@
 import { androidCommand, subscribeAndroid } from "./android";
 import type { Fit, PlaybackClock, PlaybackStats, PlayerEvent } from "./player";
 import { normalizeBrowserTracks, type BrowserTrackSource } from "./playbackTracks";
+import type {
+  StreamQualityChoice,
+  StreamQualityMode,
+  StreamRendition,
+} from "./playbackQuality";
 
 let nextSession = 0;
 
@@ -11,7 +16,10 @@ export class AndroidPlayer {
   private position: number | null = null;
   private duration: number | null = null;
   private finite = false;
-  private range: Pick<PlaybackClock, "seekableStart" | "seekableEnd" | "engineLiveEdge" | "segmentSeconds"> | null = null;
+  private range: Pick<
+    PlaybackClock,
+    "seekableStart" | "seekableEnd" | "engineLiveEdge" | "segmentSeconds"
+  > | null = null;
   private stats: PlaybackStats = { engine: "Media3", switches: 0 };
   private trackRevision = 0;
 
@@ -20,7 +28,14 @@ export class AndroidPlayer {
     private onVideoSize: () => void = () => {},
   ) {}
 
-  play(url: string, fit: Fit, mode: "live" | "finite", startSeconds: number): void {
+  play(
+    url: string,
+    fit: Fit,
+    mode: "live" | "finite",
+    startSeconds: number,
+    quality: StreamQualityChoice = "adaptive",
+    defaultQuality: StreamQualityMode = "adaptive",
+  ): void {
     this.session = ++nextSession;
     this.position = null;
     this.duration = null;
@@ -35,12 +50,15 @@ export class AndroidPlayer {
         this.duration = numeric(message.duration);
         const start = numeric(message.seekableStart);
         const end = numeric(message.seekableEnd);
-        this.range = start !== null && end !== null && end > start ? {
-          seekableStart: start,
-          seekableEnd: end,
-          engineLiveEdge: numeric(message.engineLiveEdge),
-          segmentSeconds: numeric(message.segmentSeconds),
-        } : null;
+        this.range =
+          start !== null && end !== null && end > start
+            ? {
+                seekableStart: start,
+                seekableEnd: end,
+                engineLiveEdge: numeric(message.engineLiveEdge),
+                segmentSeconds: numeric(message.segmentSeconds),
+              }
+            : null;
         const stats = message.stats;
         if (stats && typeof stats === "object") {
           const previous = this.stats;
@@ -49,8 +67,33 @@ export class AndroidPlayer {
             previous.width !== this.stats.width ||
             previous.height !== this.stats.height ||
             previous.pixelAspectRatio !== this.stats.pixelAspectRatio
-          ) this.onVideoSize();
+          )
+            this.onVideoSize();
         }
+      } else if (message.type === "qualities" && Array.isArray(message.renditions)) {
+        const renditions: StreamRendition[] = [];
+        for (const value of message.renditions.slice(0, 512)) {
+          if (!value || typeof value !== "object") continue;
+          const rendition = value as Record<string, unknown>;
+          const width = numeric(rendition.width);
+          const height = numeric(rendition.height);
+          const bitrate = numeric(rendition.bitrate);
+          if (width === null || height === null || bitrate === null) continue;
+          renditions.push({
+            id: `android-${renditions.length}`,
+            engineIndex: renditions.length,
+            width,
+            height,
+            bitrate,
+          });
+        }
+        this.emit({
+          type: "qualities",
+          renditions,
+          loading: message.loading === true,
+          reopening: message.loading === true,
+          unavailable: message.unavailable === true,
+        });
       } else if (
         message.type === "tracks" &&
         Number.isSafeInteger(message.revision) &&
@@ -66,15 +109,18 @@ export class AndroidPlayer {
             (track.kind !== "audio" && track.kind !== "subtitle") ||
             !Number.isSafeInteger(track.engineIndex) ||
             Number(track.engineIndex) < 0
-          ) continue;
+          )
+            continue;
           tracks.push({
             kind: track.kind,
             engineIndex: Number(track.engineIndex),
             label: typeof track.label === "string" ? track.label : "",
             language: typeof track.language === "string" ? track.language : "",
             selected: track.selected === true,
-            accessibility: track.accessibility === "sdh" || track.accessibility === "descriptions"
-              ? track.accessibility : undefined,
+            accessibility:
+              track.accessibility === "sdh" || track.accessibility === "descriptions"
+                ? track.accessibility
+                : undefined,
           });
         }
         this.emit({ type: "tracks", tracks: normalizeBrowserTracks(tracks) });
@@ -85,15 +131,21 @@ export class AndroidPlayer {
           this.emit({ type: "error", code: message.code, warmKind: null });
         } else if (message.event === "buffering") {
           this.emit({ type: "buffering-start" });
-        } else if (
-          message.event === "playing" ||
-          message.event === "ended"
-        ) {
+        } else if (message.event === "playing" || message.event === "ended") {
           this.emit({ type: message.event });
         }
       }
     });
-    androidCommand({ action: "play", session: this.session, url, fit, mode, startSeconds });
+    androidCommand({
+      action: "play",
+      session: this.session,
+      url,
+      fit,
+      mode,
+      startSeconds,
+      quality,
+      defaultQuality,
+    });
   }
 
   command(action: string, values: Record<string, unknown> = {}): void {
@@ -134,7 +186,8 @@ export class AndroidPlayer {
     return {
       position: this.position,
       duration: this.duration,
-      seekableStart: this.range?.seekableStart ?? (this.finite && this.duration !== null ? 0 : null),
+      seekableStart:
+        this.range?.seekableStart ?? (this.finite && this.duration !== null ? 0 : null),
       seekableEnd: this.range?.seekableEnd ?? (this.finite ? this.duration : null),
       engineLiveEdge: this.range?.engineLiveEdge ?? null,
       segmentSeconds: this.range?.segmentSeconds ?? null,

@@ -13,6 +13,7 @@ import {
   useSettings,
 } from "../stores/settings";
 import { useStartup } from "../stores/startup";
+import { isStreamQualityMode, type StreamQualityMode } from "./playbackQuality";
 import {
   directionFor,
   isLocalePreference,
@@ -56,12 +57,13 @@ type BooleanSetting =
   | "showLive"
   | "showMovies"
   | "showSeries";
-type ChoiceSetting = "locale" | "fontSizeId" | "aspectId";
+type ChoiceSetting = "locale" | "fontSizeId" | "aspectId" | "streamQuality";
 type SettingCommand =
   | { type: "setting"; key: BooleanSetting; value: boolean }
   | { type: "setting"; key: "locale"; value: LocalePreference }
   | { type: "setting"; key: "fontSizeId"; value: string }
   | { type: "setting"; key: "aspectId"; value: AspectId }
+  | { type: "setting"; key: "streamQuality"; value: StreamQualityMode }
   | { type: "setting"; key: "startupPlaylist"; value: StartupPlaylist };
 
 type RemoteXtreamSource = Omit<XtreamSource, "password"> & { hasPassword: boolean };
@@ -83,6 +85,7 @@ export type RemoteCommand =
       id: string;
       name: string;
       source: PlaylistSource | SavedM3uSource;
+      sourceVersion?: number;
     }
   | { type: "playlist.remove"; id: string }
   | { type: "playlist.activate"; id: string }
@@ -107,6 +110,7 @@ export interface RemoteSnapshot {
     showNumbers: boolean;
     showLogos: boolean;
     aspectId: AspectId;
+    streamQuality: StreamQualityMode;
     showClock: boolean;
     showPlaybackStats: boolean;
     resumeLast: boolean;
@@ -158,7 +162,12 @@ const BOOLEAN_SETTINGS = new Set<BooleanSetting>([
   "showMovies",
   "showSeries",
 ]);
-const CHOICE_SETTINGS = new Set<ChoiceSetting>(["locale", "fontSizeId", "aspectId"]);
+const CHOICE_SETTINGS = new Set<ChoiceSetting>([
+  "locale",
+  "fontSizeId",
+  "aspectId",
+  "streamQuality",
+]);
 const REMOTE_KEYS = new Set([
   13, 37, 38, 39, 40, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 403, 404, 405, 406, 412, 413, 415,
   417, 427, 428, 448, 449, 10009, 10232, 10233, 10252,
@@ -265,6 +274,40 @@ function remoteSource(source: PlaylistSource): RemotePlaylistSource {
   };
 }
 
+export function queryRemotePlaylistSource(
+  value: unknown,
+):
+  | {
+      ok: true;
+      playlistId: string;
+      sourceVersion: number;
+      source: { kind: "m3u"; url: string };
+    }
+  | { ok: false; reason: "invalid" | "notFound" | "conflict" } {
+  const input = record(value);
+  if (
+    !input ||
+    !exact(input, ["playlistId", "sourceVersion"]) ||
+    !text(input.playlistId) ||
+    typeof input.sourceVersion !== "number" ||
+    !Number.isSafeInteger(input.sourceVersion) ||
+    input.sourceVersion < 1
+  )
+    return { ok: false, reason: "invalid" };
+  const playlist = useSettings
+    .getState()
+    .playlists.find((item) => item.id === input.playlistId);
+  if (!playlist) return { ok: false, reason: "notFound" };
+  if (playlist.sourceVersion !== input.sourceVersion) return { ok: false, reason: "conflict" };
+  if (playlist.source.kind !== "m3u") return { ok: false, reason: "invalid" };
+  return {
+    ok: true,
+    playlistId: playlist.id,
+    sourceVersion: input.sourceVersion,
+    source: { kind: "m3u", url: playlist.source.url },
+  };
+}
+
 function validSetting(key: unknown, value: unknown): SettingCommand | null {
   if (!text(key)) return null;
   if (key === "startupPlaylist" && isStartupPlaylist(value)) {
@@ -280,6 +323,9 @@ function validSetting(key: unknown, value: unknown): SettingCommand | null {
   }
   if (key === "aspectId" && ASPECTS.some((option) => option.id === value)) {
     return { type: "setting", key, value: value as AspectId };
+  }
+  if (key === "streamQuality" && isStreamQualityMode(value)) {
+    return { type: "setting", key, value };
   }
   return null;
 }
@@ -313,7 +359,13 @@ export function parseRemoteCommand(value: unknown): RemoteCommand | null {
       input,
       input.type === "playlist.add"
         ? ["type", "name", "source"]
-        : ["type", "id", "name", "source"],
+        : [
+            "type",
+            "id",
+            "name",
+            "source",
+            ...("sourceVersion" in input ? ["sourceVersion"] : []),
+          ],
     ) &&
     (input.type === "playlist.add" || text(input.id)) &&
     text(input.name)
@@ -322,9 +374,24 @@ export function parseRemoteCommand(value: unknown): RemoteCommand | null {
       const source = playlistSource(input.source);
       return source ? { type: input.type, name: input.name, source } : null;
     }
+    if (
+      "sourceVersion" in input &&
+      (typeof input.sourceVersion !== "number" ||
+        !Number.isSafeInteger(input.sourceVersion) ||
+        input.sourceVersion < 1)
+    )
+      return null;
     const source = playlistSource(input.source) ?? savedM3uSource(input.source);
     return source
-      ? { type: input.type, id: input.id as string, name: input.name, source }
+      ? {
+          type: input.type,
+          id: input.id as string,
+          name: input.name,
+          source,
+          ...(typeof input.sourceVersion === "number"
+            ? { sourceVersion: input.sourceVersion }
+            : {}),
+        }
       : null;
   }
   if (
@@ -586,6 +653,12 @@ export function remoteSnapshot(): RemoteSnapshot {
       orderRating: t("vod.sortRating"),
       orderReleaseDate: t("vod.sortReleaseDate"),
       screenFit: t("settings.screenFit"),
+      streamQuality: t("quality.title"),
+      readAddress: t("playlist.readAddress"),
+      readAddressFailed: t("playlist.readAddressFailed"),
+      adaptiveQuality: t("quality.adaptive"),
+      highestQuality: t("quality.highest"),
+      lowestQuality: t("quality.lowest"),
       auto: t("settings.auto"),
       fill: t("settings.fill"),
       fit: t("settings.fit"),
@@ -673,6 +746,7 @@ export function remoteSnapshot(): RemoteSnapshot {
       showNumbers: settings.showNumbers,
       showLogos: settings.showLogos,
       aspectId: settings.aspectId,
+      streamQuality: settings.streamQuality,
       showClock: settings.showClock,
       showPlaybackStats: settings.showPlaybackStats,
       resumeLast: settings.resumeLast,
@@ -743,6 +817,7 @@ async function applySetting(
     rematerialise(resolveLocale(command.value));
   } else if (command.key === "fontSizeId") settings.set("fontSizeId", command.value);
   else if (command.key === "aspectId") settings.set("aspectId", command.value);
+  else if (command.key === "streamQuality") settings.set("streamQuality", command.value);
   else if (command.key === "startupPlaylist") {
     const preference = command.value;
     if (
@@ -838,6 +913,12 @@ async function perform(
   if (command.type === "playlist.update") {
     const playlist = settings.playlists.find((item) => item.id === command.id);
     if (!playlist) return "notFound";
+    if (
+      command.sourceVersion !== undefined &&
+      command.sourceVersion !== playlist.sourceVersion
+    ) {
+      return "conflict";
+    }
     let source: PlaylistSource | null;
     if ("preserve" in command.source) {
       if (

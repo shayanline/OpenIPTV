@@ -2,6 +2,18 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.3.1
+
+- Playback controls remember quality choices for each channel, movie or episode, while supported players keep playback running during quality changes. Settings adds Adaptive, Highest and Lowest defaults.
+- Adaptive playback uses a less conservative starting estimate while continuing to adjust to connection speed.
+- Editing a saved playlist through remote management preserves credential query parameters.
+- Playback information follows adaptive resolution changes, while Auto screen fit handles an initial 4:3 Live picture and later format changes.
+- Play, Pause and Return remain available while a confirmed seek is loading.
+- Update messages can be ignored for a specific release without hiding the Settings indicator. The redesigned Updates page combines the bundled release history with newer release notes in one changelog viewer.
+- Search fields and password visibility controls support the TV remote.
+- Show All and Hide All in category management apply to the current search results.
+- Release downloads retain separate experimental packages and existing checksums, while internal packaging metadata is removed from the public asset list.
+
 ## 2.3.0
 
 - Movie and Series sorting is saved per category and shared between the TV and paired devices, including rating and release date order. Continue watching remains ordered by most recent viewing.

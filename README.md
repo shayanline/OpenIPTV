@@ -11,25 +11,21 @@ OpenIPTV is a free, open source IPTV player for Samsung Tizen and Android TV (wi
 > [!IMPORTANT]
 > OpenIPTV includes no channels or subscriptions. You must supply your own playlist or provider account and have the right to access its content. The project is not affiliated with any broadcaster or provider.
 
-[<img src="docs/screenshots/11-movies.png" alt="OpenIPTV Movies library with categories, illustrated posters and title ratings" width="960">](docs/screenshots/11-movies.png)
-
-<details>
-<summary>More screenshots</summary>
-
-| Live TV | Movie details |
+| Movie and Series Playback | Movies |
 |:--|:--|
-| [![Live channel browser](docs/screenshots/02-channels.png)](docs/screenshots/02-channels.png) | [![Movie details with synopsis, cast and resume controls](docs/screenshots/12-movie-details.png)](docs/screenshots/12-movie-details.png) |
-| Phone management | Smart Remote |
-| [<img src="docs/screenshots/09-remote-access.png" alt="Paired phone showing saved playlists and management controls" width="215">](docs/screenshots/09-remote-access.png) | [<img src="docs/screenshots/10-smart-remote.png" alt="Smart Remote main page with navigation, channel, volume and playback controls" width="215">](docs/screenshots/10-smart-remote.png) |
+| [![OpenIPTV Demo episode playing Big Buck Bunny with its timeline and playback controls](docs/screenshots/episode-playback.png)](docs/screenshots/episode-playback.png) | [![OpenIPTV Movies library with provider posters, release years and ratings](docs/screenshots/movies.png)](docs/screenshots/movies.png) |
+| Welcome Page | Live Channels |
+| [![Welcome screen with playlist setup and a remote QR code](docs/screenshots/welcome.png)](docs/screenshots/welcome.png) | [![Live channel browser with channel logos and eleven categories](docs/screenshots/live-channels.png)](docs/screenshots/live-channels.png) |
+| Live TV | Series Details |
+| [![OpenIPTV Demo channel playing Big Buck Bunny with the channel banner](docs/screenshots/live-playback.png)](docs/screenshots/live-playback.png) | [![Blue Lights series details with cover, backdrop, synopsis and cast](docs/screenshots/series-details.png)](docs/screenshots/series-details.png) |
 
-</details>
-
-Screenshots show the browser interface using fictional content and original demo artwork.
+Screenshots use a user supplied catalogue. The labelled OpenIPTV Demo channel and episode play [Big Buck Bunny](https://peach.blender.org/), copyright 2008 [Blender Foundation](https://www.blender.org/), under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Neither the catalogue nor the demo stream is bundled with the app.
 
 ## Features
 
 - Search channels, save favourites and organise your lineup by renaming, numbering, hiding or reordering items.
 - Resume movies and episodes from Continue watching, or return to your last channel.
+- Choose Adaptive, Highest or Lowest in Settings > Playback, or remember a quality choice for an individual channel, movie or episode when the stream and player support it.
 - Use programme guides, catchup, audio tracks and subtitles when your provider and device support them.
 - Manage playlists and control playback from a paired phone on Samsung and Android TV.
 - Choose an interface language, with right to left layouts for Arabic and Persian.

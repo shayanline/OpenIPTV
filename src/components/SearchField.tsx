@@ -24,6 +24,7 @@ export function SearchField({
   placeholder,
   ariaLabel,
   onChange,
+  onClear,
   onFocus,
   onSubmit,
   onExitUp,
@@ -45,6 +46,7 @@ export function SearchField({
   placeholder?: string;
   ariaLabel?: string;
   onChange: (value: string) => void;
+  onClear?: () => void;
   onFocus?: () => void;
   onSubmit?: (value: string) => void;
   onExitUp?: () => void;
@@ -83,6 +85,13 @@ export function SearchField({
         className="search-field"
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onClear={() => {
+          if (onClear) onClear();
+          else {
+            onChange("");
+            onSubmit?.("");
+          }
+        }}
         onFocus={onFocus}
         onEditingChange={onKeyboardChange}
         editingRequested={focused && keyboardOpen}

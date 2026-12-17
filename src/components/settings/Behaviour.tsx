@@ -3,6 +3,7 @@ import { useLocale } from "../../hooks/useLocale";
 import { Choice, PageHeader, Row, Toggle } from "./Field";
 import { stopRepair } from "../../services/repair";
 import { onAndroid } from "../../services/android";
+import { STREAM_QUALITY_MODES } from "../../services/playbackQuality";
 
 export function Playback() {
   const s = useSettings();
@@ -13,19 +14,19 @@ export function Playback() {
       aspect.id === "auto"
         ? "settings.auto"
         : aspect.id === "fill"
-        ? "settings.fill"
-        : aspect.id === "fit"
-          ? "settings.fit"
-          : "settings.stretch",
+          ? "settings.fill"
+          : aspect.id === "fit"
+            ? "settings.fit"
+            : "settings.stretch",
     ),
     note: t(
       aspect.id === "auto"
         ? "settings.autoHint"
         : aspect.id === "fill"
-        ? "settings.fillHint"
-        : aspect.id === "fit"
-          ? "settings.fitHint"
-          : "settings.stretchHint",
+          ? "settings.fillHint"
+          : aspect.id === "fit"
+            ? "settings.fitHint"
+            : "settings.stretchHint",
     ),
   }));
 
@@ -41,6 +42,14 @@ export function Playback() {
           options={aspects}
           value={s.aspectId}
           onChange={(id) => s.set("aspectId", id)}
+        />
+      </Row>
+      <Row label={t("quality.title")} hint={t("quality.defaultHint")}>
+        <Choice
+          label={t("quality.title")}
+          options={STREAM_QUALITY_MODES.map((id) => ({ id, label: t(`quality.${id}`) }))}
+          value={s.streamQuality}
+          onChange={(id) => s.set("streamQuality", id)}
         />
       </Row>
       <Row label={t("settings.resumeLast")} hint={t("settings.resumeLastHint")}>

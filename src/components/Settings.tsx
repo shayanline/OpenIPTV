@@ -992,7 +992,9 @@ export function Settings({
           {section === "devices" && (
             <Devices remoteAccess={remoteAccess} onAsking={ask} navigation={detailNavigation} />
           )}
-          {section === "updates" && <Updates />}
+          {section === "updates" && (
+            <Updates onAsking={ask} inputEnabled={detailNavigation.surfaceInputEnabled} />
+          )}
           {section === "about" && <About onAsking={ask} navigation={detailNavigation} />}
         </div>
         {showEdgeBack && <NavigationGuide className="page-key-guide" />}

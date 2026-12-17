@@ -2,7 +2,7 @@
 
 GitHub releases and TV store submissions are separate processes.
 
-- A version tag runs `.github/workflows/release.yml`, which builds the unsigned Samsung widget, signed Android APK, Play upload bundle and experimental TV packages. It attaches direct downloads and checksums, then deploys the browser demo. Android needs permanent signing secrets, while Samsung packaging needs no Tizen SDK.
+- A version tag runs `.github/workflows/release.yml`, which builds the unsigned Samsung widget, signed Android APK, Play upload bundle and experimental TV packages. It attaches the public downloads described below, then deploys the browser demo. Android needs permanent signing secrets, while Samsung packaging needs no Tizen SDK.
 - Samsung store submission is manual through TV Seller Office. Build and sign the submission locally, then use `npm run store:assets` to prepare its images.
 
 This guide is for release maintainers. App installation belongs in the [README](../README.md), [Android guide](android.md) and [experimental TV guide](tv-platforms.md).
@@ -23,6 +23,20 @@ Create certificates through Tizen Studio with Samsung Certificate Extension. Cho
 ## Workflow setup
 
 Keep the `release` environment for release approval rules. Enable GitHub Pages with GitHub Actions as its source and use the `github-pages` environment for deployments. GitHub publishing uses the built in token. Configure the [Android signing secrets](#android-releases) before a release run.
+
+Releases publish the widget, APK and each experimental TV candidate as individual downloads. Existing filenames and their matching `.sha256` checksum files are preserved. GitHub also supplies its own repository source archives.
+
+| Download | Purpose |
+|:--|:--|
+| `OpenIPTV.wgt` | The unsigned Samsung widget for Apps2Samsung and TizenBrew Installer. |
+| `OpenIPTV-android.apk` | The signed direct Android installer. |
+| Each experimental ZIP or IPK | The individual candidate listed in the [platform download guide](tv-platforms.md). |
+| `OpenIPTV-android-ffmpeg-source.tar.xz` | The Android decoder's exact corresponding source and build instructions. |
+| Each download's `.sha256` file | A checksum that detects a changed or corrupted download. |
+
+The release workflow explicitly selects the existing packages and their checksums without repackaging them. The build indexes `OpenIPTV-ports.json` and `OpenIPTV-android.json` stay out of the attached file list, while the Actions artifacts and Play submission metadata remain available to their existing consumers. The widget remains a direct release asset because TizenBrew Installer discovers `.wgt` downloads there. Apps2Samsung can continue to install that same file.
+
+The decoder archive contains the matching FFmpeg tree, publisher changes, JNI wrapper and rebuild scripts described in its [upstream notice](../public/licenses/ffmpeg/NOTICE). OpenIPTV's repository source archives do not include those downloaded dependency sources. Keeping the corresponding source beside the APK implements the existing source distribution approach under [LGPL 2.1](../public/licenses/ffmpeg/COPYING.LGPLv2.1). The licence does not prescribe a GitHub asset name or require this particular archive layout.
 
 Manual runs produce the following Actions artifacts after their builds and checks succeed. Extract the outer archive before choosing a platform file.
 
@@ -131,7 +145,7 @@ Submit the resulting `build/OpenIPTV.wgt` to Samsung. Keep this signed copy loca
 
 Rehearse the release workflow with its default `dry-run` setting. Complete the [platform acceptance checks](testing.md#platform-acceptance-evidence) against the exact files or hosted bundle from that run. Builds and archive smoke checks do not establish hardware decoding, Vega SDK compatibility or store acceptance.
 
-The hosted ZIP files are release artifacts. The workflow does not redeploy their production URLs. GitHub Pages is the browser demo and includes its own demo playlist, so do not submit that URL as a TV app.
+The hosted ZIP files are individual release downloads. The workflow does not redeploy their production URLs. GitHub Pages is the browser demo and includes its own demo playlist, so do not submit that URL as a TV app.
 
 Use a dedicated origin for each hosted target. Different paths on one origin share storage and can mix playlists, credentials and preferences. Upload each release to an immutable version directory and test that exact URL before changing the partner launch URL or hosting route. Keep the previous directory for recovery and confirm whether vendor recertification is required.
 
@@ -153,6 +167,8 @@ The tag must match `package.json` and pass the [release workflow's version valid
 ## Update notifications
 
 The Pages deployment publishes `update.json`, which Samsung installations and direct Android installations read once a day to tell viewers about a newer version. [scripts/update-manifest.mjs](../scripts/update-manifest.mjs) writes it from the latest published GitHub release and that release's CHANGELOG entry, so a release without a changelog entry fails the Pages job. The Samsung widget and the direct APK are told about every GitHub release.
+
+This hosted manifest is independent of the release attachments. Keep its existing address and schema when changing the public download list.
 
 Google Play editions open their own Play Store listing when the viewer checks for updates. The store decides availability for the viewer's account, device and testing track. [Google's in app update API](https://developer.android.com/guide/playcore/in-app-updates) does not support Android TV, so these editions do not use the GitHub feed or show the app's automatic check settings. Google Play manages background updates.
 

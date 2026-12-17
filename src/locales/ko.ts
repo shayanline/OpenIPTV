@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "시작 시 재생목록",
@@ -158,6 +158,8 @@ export default {
   "common.backToPicture": "화면으로 돌아가기",
   "common.channelNumber": "채널 번호",
   "common.clear": "지우기",
+  "input.showPassword": "비밀번호 표시",
+  "input.hidePassword": "비밀번호 숨기기",
   "common.save": "저장",
   "common.cancel": "취소",
   "common.addPlaylist": "재생목록 추가",
@@ -259,13 +261,13 @@ export default {
   "settings.fillHint": "화면 가장자리를 잘라 화면을 채웁니다",
   "settings.fit": "맞추기",
   "settings.auto": "자동",
-  "settings.autoHint": "자동 모드는 좁은 라이브 영상을 자르지 않고 넓히며 영화와 시리즈의 비율을 유지합니다.",
+  "settings.autoHint":
+    "자동 모드는 좁은 라이브 영상을 자르지 않고 넓히며 영화와 시리즈의 비율을 유지합니다.",
   "settings.fitHint": "화면을 채우지 못하면 막대를 표시하며 전체 화면을 보여 줍니다",
   "settings.stretch": "늘이기",
   "settings.stretchHint": "화면을 왜곡하여 화면을 채웁니다",
   "settings.continuousReconnect": "연속 재연결",
-  "settings.continuousReconnectHint":
-    "재생에 실패하면 자동으로 계속 다시 시도합니다.",
+  "settings.continuousReconnectHint": "재생에 실패하면 자동으로 계속 다시 시도합니다.",
   "settings.playbackInfo": "재생 정보",
   "settings.playbackInfoHint": "재생 정보를 기본으로 표시합니다.",
   "playbackInfo.title": "재생 정보",
@@ -305,6 +307,25 @@ export default {
   "deck.seek": "탐색",
   "deck.goLive": "라이브로 이동",
   "deck.audio": "오디오",
+  "quality.title": "스트림 화질",
+  "playlist.readAddress": "저장된 재생목록 주소를 읽는 중...",
+  "playlist.readAddressFailed": "저장된 재생목록 주소를 읽지 못했습니다. 다시 시도하세요.",
+  "quality.adaptive": "자동 조정",
+  "quality.highest": "최고",
+  "quality.lowest": "최저",
+  "quality.useSettings": "설정 사용",
+  "quality.defaultHint":
+    "저장된 선택이 이 설정보다 우선합니다. 최고와 최저는 화질을 고정합니다.",
+  "quality.unavailable": "이 스트림에서는 해상도를 선택할 수 없습니다.",
+  "quality.savedUnavailable": "선택한 화질을 적용하지 못했습니다.",
+  "quality.loading": "사용 가능한 해상도를 읽는 중...",
+  "quality.rememberLive": "이 선택은 이 채널에 대해 저장됩니다.",
+  "quality.rememberMovie": "이 선택은 이 영화에 대해 저장됩니다.",
+  "quality.rememberEpisode": "이 선택은 이 에피소드에 대해 저장됩니다.",
+  "quality.rememberCatchup": "이 선택은 이 프로그램에 대해 저장됩니다.",
+  "quality.queued": "재생을 다시 시작하면 이 변경이 적용됩니다.",
+  "quality.original": "원본",
+  "quality.single": "이 스트림은 하나의 해상도를 제공합니다.",
   "deck.subtitles": "자막",
   "deck.automatic": "자동",
   "deck.off": "끄기",
@@ -382,7 +403,6 @@ export default {
   "search.channelName": "채널 이름",
   "search.ariaLabel": "이름으로 채널 검색",
   "picture.connecting": "연결 중",
-  "picture.retry": "다시 시도하려면 OK를 누르세요.",
   "picture.connectingPercent": ({ percent }) => `연결 중 ${percent}%`,
   "picture.slow": "이 채널은 느립니다. 계속 시도하고 있습니다…",
   "picture.failedAfterRetries":
@@ -592,7 +612,7 @@ export default {
   "remote.tvUnavailable": "TV를 사용할 수 없습니다. OpenIPTV를 열어 둔 채 다시 시도하세요.",
   "remote.revoked": "이 기기는 더 이상 접근할 수 없습니다.",
   "remote.trustedNetwork":
-    "이 로컬 HTTP 연결은 신뢰할 수 있는 개인 네트워크에서만 사용해야 합니다. 계정 정보와 스트림 주소는 표시되지 않습니다.",
+    "이 로컬 HTTP 연결은 신뢰할 수 있는 개인 네트워크에서만 사용해야 합니다. 페어링된 기기는 편집할 때 저장된 재생목록 주소를 읽을 수 있습니다.",
   "playlist.accountActive": "활성",
   "playlist.accountInactive": "비활성",
   "playlist.accountExpired": "만료됨",
@@ -645,14 +665,18 @@ export default {
   "updates.lastChecked": ({ time }) => `마지막 확인 ${time}`,
   "updates.check": "업데이트 확인",
   "updates.checkNow": "지금 확인",
-  "updates.automatic": "자동 업데이트",
+  "updates.automatic": "자동 업데이트 확인",
   "updates.modeNotify": "확인 및 알림",
-  "updates.modeNotifyHint": "OpenIPTV를 시작할 때 하루에 한 번 확인하고 업데이트가 있으면 메시지를 표시합니다.",
+  "updates.modeNotifyHint":
+    "OpenIPTV를 시작할 때 하루에 한 번 확인하고 업데이트가 있으면 메시지를 표시합니다.",
   "updates.modeBadge": "확인만",
   "updates.modeBadgeHint": "OpenIPTV를 시작할 때 하루에 한 번 확인하고 설정에 점을 표시합니다.",
   "updates.modeOff": "끄기",
   "updates.modeOffHint": "지금 확인을 선택할 때만 OpenIPTV가 확인합니다.",
   "updates.notes": "새로운 기능",
+  "updates.viewChangelog": "변경 사항 보기",
+  "updates.changelogVersion": ({ version }) => `OpenIPTV ${version} 변경 사항`,
+  "updates.ignore": "업데이트 무시",
   "updates.howTo": "업데이트 방법",
   "updates.samsungSteps":
     "휴대폰이나 컴퓨터로 코드를 스캔하세요. 이전과 같은 인증서로 Apps2Samsung 또는 TizenBrew를 사용해 최신 OpenIPTV.wgt를 설치하세요.",
@@ -666,5 +690,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version}을(를) 사용할 수 있습니다. 업데이트 정보를 보려면 설정을 엽니다.`,
   "updates.info": "업데이트 정보",
-  "updates.later": "나중에",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

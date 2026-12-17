@@ -37,6 +37,32 @@ const root = () => {
   return reduceVodNavigation(state, { type: "category-focus", index: 0 }, context());
 };
 
+test("clearing a submitted VOD search resets its results while preserving the search origin", () => {
+  let state = reduceVodNavigation(root(), { type: "search-open" }, context());
+  state = reduceVodNavigation(state, { type: "query", value: "News" }, context());
+  state = reduceVodNavigation(state, { type: "query-apply", value: "News" }, context());
+  const origin = state.search!.origin;
+  state = {
+    ...state,
+    zone: "search-grid",
+    search: { ...state.search!, itemKey: "movie:9", itemIndex: 1, firstRow: 3 },
+  };
+  const cleared = reduceVodNavigation(state, { type: "query-clear" }, context());
+  expect(cleared.zone).toBe("search-field");
+  expect(cleared.search).toMatchObject({
+    query: "",
+    applied: "",
+    control: "search-field",
+    keyboardOpen: false,
+    itemKey: "",
+    itemIndex: 0,
+    categoryIndex: 0,
+    firstRow: 0,
+  });
+  expect(cleared.search!.origin).toBe(origin);
+  expect(cleared.memories).toBe(state.memories);
+});
+
 test.each(["ltr", "rtl"] as const)(
   "search arrows move between category and content columns in %s",
   (direction) => {

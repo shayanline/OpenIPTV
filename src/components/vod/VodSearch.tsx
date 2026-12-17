@@ -34,6 +34,7 @@ export interface VodSearchProps {
   onRetry: () => void;
   grid: Omit<PosterGridProps, "items" | "resourceState">;
   onQuery: (value: string) => void;
+  onClear: () => void;
   onSubmit: () => void;
   onExitUp: () => void;
   onExitDown: () => void;
@@ -69,6 +70,7 @@ export function VodSearch({
   onRetry,
   grid,
   onQuery,
+  onClear,
   onSubmit,
   onExitUp,
   onExitDown,
@@ -126,6 +128,7 @@ export function VodSearch({
           placeholder={t("common.search")}
           ariaLabel={`${t("common.search")} ${scope}`}
           onChange={onQuery}
+          onClear={onClear}
           onFocus={onFieldFocus}
           onSubmit={onSubmit}
           onExitUp={onExitUp}

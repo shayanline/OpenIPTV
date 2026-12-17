@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "শুরুর প্লেলিস্ট",
@@ -154,6 +154,8 @@ export default {
   "common.backToPicture": "ছবিতে ফিরে যান",
   "common.channelNumber": "চ্যানেল নম্বর",
   "common.clear": "মুছুন",
+  "input.showPassword": "পাসওয়ার্ড দেখান",
+  "input.hidePassword": "পাসওয়ার্ড লুকান",
   "common.save": "সংরক্ষণ করুন",
   "common.cancel": "বাতিল করুন",
   "common.addPlaylist": "একটি প্লেলিস্ট যোগ করুন",
@@ -253,13 +255,13 @@ export default {
   "settings.fillHint": "ছবির প্রান্ত কেটে স্ক্রিন ভরাট করে",
   "settings.fit": "মানানসই",
   "settings.auto": "স্বয়ংক্রিয়",
-  "settings.autoHint": "স্বয়ংক্রিয় মোড সরু লাইভ ভিডিও না কেটে প্রসারিত করে এবং চলচ্চিত্র ও সিরিজের অনুপাত বজায় রাখে।",
+  "settings.autoHint":
+    "স্বয়ংক্রিয় মোড সরু লাইভ ভিডিও না কেটে প্রসারিত করে এবং চলচ্চিত্র ও সিরিজের অনুপাত বজায় রাখে।",
   "settings.fitHint": "পুরো ছবি দেখায়, স্ক্রিন না ভরলে পাশে বার থাকে",
   "settings.stretch": "প্রসারিত",
   "settings.stretchHint": "ছবির আকার বিকৃত করে স্ক্রিন ভরাট করে",
   "settings.continuousReconnect": "ক্রমাগত পুনঃসংযোগ",
-  "settings.continuousReconnectHint":
-    "প্লেব্যাক ব্যর্থ হলে স্বয়ংক্রিয়ভাবে আবার চেষ্টা করতে থাকে।",
+  "settings.continuousReconnectHint": "প্লেব্যাক ব্যর্থ হলে স্বয়ংক্রিয়ভাবে আবার চেষ্টা করতে থাকে।",
   "settings.playbackInfo": "প্লেব্যাক তথ্য",
   "settings.playbackInfoHint": "ডিফল্টভাবে প্লেব্যাকের বিবরণ দেখান।",
   "playbackInfo.title": "প্লেব্যাক তথ্য",
@@ -299,6 +301,25 @@ export default {
   "deck.seek": "সন্ধান",
   "deck.goLive": "লাইভে যান",
   "deck.audio": "অডিও",
+  "quality.title": "স্ট্রিমের মান",
+  "playlist.readAddress": "সংরক্ষিত প্লেলিস্টের ঠিকানা পড়া হচ্ছে...",
+  "playlist.readAddressFailed": "সংরক্ষিত প্লেলিস্টের ঠিকানা পড়া যায়নি। আবার চেষ্টা করুন।",
+  "quality.adaptive": "অভিযোজিত",
+  "quality.highest": "সর্বোচ্চ",
+  "quality.lowest": "সর্বনিম্ন",
+  "quality.useSettings": "সেটিংস ব্যবহার করুন",
+  "quality.defaultHint":
+    "সংরক্ষিত পছন্দ এই সেটিংসের উপর অগ্রাধিকার পায়। সর্বোচ্চ ও সর্বনিম্ন মান স্থির রাখে।",
+  "quality.unavailable": "এই স্ট্রিমের রেজোলিউশন নির্বাচন করা যায় না।",
+  "quality.savedUnavailable": "নির্বাচিত গুণমান প্রয়োগ করা যায়নি।",
+  "quality.loading": "উপলব্ধ রেজোলিউশন পড়া হচ্ছে...",
+  "quality.rememberLive": "এই চ্যানেলের জন্য এই পছন্দ মনে রাখা হয়।",
+  "quality.rememberMovie": "এই চলচ্চিত্রের জন্য এই পছন্দ মনে রাখা হয়।",
+  "quality.rememberEpisode": "এই পর্বের জন্য এই পছন্দ মনে রাখা হয়।",
+  "quality.rememberCatchup": "এই অনুষ্ঠানের জন্য এই পছন্দ মনে রাখা হয়।",
+  "quality.queued": "প্লেব্যাক আবার শুরু হলে এই পরিবর্তন প্রয়োগ হবে।",
+  "quality.original": "মূল",
+  "quality.single": "এই স্ট্রিমে একটি রেজোলিউশন আছে।",
   "deck.subtitles": "সাবটাইটেল",
   "deck.automatic": "স্বয়ংক্রিয়",
   "deck.off": "বন্ধ",
@@ -376,7 +397,6 @@ export default {
   "search.channelName": "চ্যানেলের নাম",
   "search.ariaLabel": "নাম দিয়ে চ্যানেল খুঁজুন",
   "picture.connecting": "সংযোগ করা হচ্ছে",
-  "picture.retry": "আবার চেষ্টা করতে OK চাপুন।",
   "picture.connectingPercent": ({ percent }) => `${percent}% সংযোগ করা হচ্ছে`,
   "picture.slow": "এই চ্যানেলটি ধীর। এখনও চেষ্টা করা হচ্ছে…",
   "picture.failedAfterRetries": "তিনবার চেষ্টা করেও সফল হয়নি। অন্য চ্যানেল চেষ্টা করে পরে ফিরে আসুন।",
@@ -584,7 +604,7 @@ export default {
   "remote.tvUnavailable": "টিভি পাওয়া যাচ্ছে না। OpenIPTV খোলা রেখে আবার চেষ্টা করুন।",
   "remote.revoked": "এই ডিভাইসের আর অ্যাক্সেস নেই।",
   "remote.trustedNetwork":
-    "এই স্থানীয় HTTP সংযোগটি শুধু বিশ্বস্ত ব্যক্তিগত নেটওয়ার্কের জন্য। অ্যাকাউন্টের তথ্য ও স্ট্রিম ঠিকানা দেখানো হয় না।",
+    "এই স্থানীয় HTTP সংযোগটি শুধু বিশ্বস্ত ব্যক্তিগত নেটওয়ার্কের জন্য। সংযুক্ত ডিভাইসগুলি সম্পাদনার সময় সংরক্ষিত প্লেলিস্টের ঠিকানা পড়তে পারে।",
   "playlist.accountActive": "সক্রিয়",
   "playlist.accountInactive": "নিষ্ক্রিয়",
   "playlist.accountExpired": "মেয়াদ শেষ",
@@ -637,15 +657,17 @@ export default {
   "updates.lastChecked": ({ time }) => `শেষ খোঁজা হয়েছে ${time}`,
   "updates.check": "আপডেট খুঁজুন",
   "updates.checkNow": "এখনই খুঁজুন",
-  "updates.automatic": "স্বয়ংক্রিয় আপডেট",
+  "updates.automatic": "স্বয়ংক্রিয় আপডেট পরীক্ষা",
   "updates.modeNotify": "খুঁজুন ও জানান",
-  "updates.modeNotifyHint":
-    "OpenIPTV চালু হলে দিনে একবার খোঁজে এবং আপডেট উপলব্ধ হলে একটি বার্তা দেখায়।",
+  "updates.modeNotifyHint": "OpenIPTV চালু হলে দিনে একবার খোঁজে এবং আপডেট উপলব্ধ হলে একটি বার্তা দেখায়।",
   "updates.modeBadge": "শুধু খুঁজুন",
   "updates.modeBadgeHint": "OpenIPTV চালু হলে দিনে একবার খোঁজে এবং সেটিংসে একটি বিন্দু দেখায়।",
   "updates.modeOff": "বন্ধ",
   "updates.modeOffHint": "আপনি এখনই খুঁজুন বেছে নিলেই কেবল OpenIPTV খোঁজে।",
   "updates.notes": "নতুন কী",
+  "updates.viewChangelog": "পরিবর্তনের তালিকা দেখুন",
+  "updates.changelogVersion": ({ version }) => `OpenIPTV ${version} এর পরিবর্তনের তালিকা`,
+  "updates.ignore": "আপডেট উপেক্ষা করুন",
   "updates.howTo": "কীভাবে আপডেট করবেন",
   "updates.samsungSteps":
     "ফোন বা কম্পিউটারে কোডটি স্ক্যান করুন। আগের মতো একই সার্টিফিকেট দিয়ে Apps2Samsung বা TizenBrew ব্যবহার করে সর্বশেষ OpenIPTV.wgt ইনস্টল করুন।",
@@ -660,5 +682,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} উপলব্ধ। আপডেটের তথ্যের জন্য সেটিংস খোলে।`,
   "updates.info": "আপডেটের তথ্য",
-  "updates.later": "পরে",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

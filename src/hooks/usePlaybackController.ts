@@ -32,10 +32,19 @@ import { platform } from "../services/tvPlatform";
 import {
   flushPlaybackTrackChoices,
   playbackTrackChoices,
+  rememberPlaybackQuality,
   rememberPlaybackTrackChoice,
   type PlaybackTrackChoices,
   type TrackSelection,
 } from "../services/playbackTrackChoices";
+import {
+  renditionForQuality,
+  sameStreamQuality,
+  streamQualityChoiceFrom,
+  type PlaybackQualityState,
+  type StreamQualityChoice,
+  type StreamQualityMode,
+} from "../services/playbackQuality";
 import {
   idleRepair,
   pauseRepair,
@@ -69,6 +78,7 @@ export interface PlaybackController {
   readonly capabilities: PlaybackCapabilities;
   readonly trackChoices?: Readonly<PlaybackTrackChoices>;
   readonly queuedTrackChoices?: Readonly<PlaybackTrackChoices>;
+  readonly quality?: Readonly<PlaybackQualityState>;
   readonly quickSeek: QuickSeekState | null;
   readonly subtitleCue: string;
   readonly recovery: RecoveryState;
@@ -98,6 +108,8 @@ export interface PlaybackController {
     engineIndex: number | null,
     selection?: TrackSelection,
   ): boolean;
+  selectQuality?(choice: StreamQualityChoice | null): boolean;
+  requestQualities?(): void;
   setMuted(mute: boolean): void;
   adjustVolume(dir: 1 | -1): void;
   getStats(): PlaybackStats | null;
@@ -109,6 +121,7 @@ export interface PlaybackControllerOptions {
   video: React.RefObject<HTMLVideoElement | null>;
   compatibility: boolean;
   continuousReconnect: boolean;
+  streamQuality?: StreamQualityMode;
   onNamed(target: PlaybackTarget): void;
   onPicture?(target: PlaybackTarget): void;
   onMessage(message: MessageKey): void;
@@ -247,6 +260,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const [capabilities, setCapabilities] = useState<PlaybackCapabilities>(IDLE_CAPABILITIES);
   const [quickSeek, setQuickSeek] = useState<QuickSeekState | null>(null);
   const [subtitleCue, setSubtitleCue] = useState("");
+  const [qualityMetadata, setQualityMetadata] = useState<
+    Pick<PlaybackQualityState, "renditions" | "loading" | "unavailable">
+  >({ renditions: [], loading: false });
   const [recovery, setRecovery] = useState<RecoveryState>({
     stage: "idle",
     cause: null,
@@ -289,11 +305,11 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const openingStartSeconds = useRef(0);
   const preparingCompatibility = useRef(false);
   /** Choices belong to the current item and match tracks by normalized identity. */
-  const chosenTracks = useRef<{
-    audio: TrackSelection | null;
-    subtitle: TrackSelection | null;
-  }>({ audio: null, subtitle: null });
+  const chosenTracks = useRef<PlaybackTrackChoices>({ audio: null, subtitle: null });
   const queuedTracks = useRef<PlaybackTrackChoices>({ audio: null, subtitle: null });
+  const queuedQuality = useRef(false);
+  const appliedQuality = useRef<StreamQualityChoice | null>(null);
+  const appliedQualityDefault = useRef<StreamQualityMode>("adaptive");
   const cueTimer = useRef(0);
   const tuneToken = useRef(0);
   /** The token of the session the engine events belong to, so a late event from a torn
@@ -344,10 +360,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         ? null
         : owned
           ? openingStartSeconds.current
-          : target.resumeAt ?? 0,
+          : (target.resumeAt ?? 0),
       duration: owned ? parts.current.duration : null,
-      seekableStart: owned ? parts.current.seekRange?.startSeconds ?? null : null,
-      seekableEnd: owned ? parts.current.seekRange?.endSeconds ?? null : null,
+      seekableStart: owned ? (parts.current.seekRange?.startSeconds ?? null) : null,
+      seekableEnd: owned ? (parts.current.seekRange?.endSeconds ?? null) : null,
     };
   }, []);
 
@@ -396,8 +412,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   /*
-   * Restore choices after playback starts, since AVPlay may reset READY selections on Play.
-   * Later track reports also restore choices when stream metadata arrives late. An exact
+   * Apply choices as metadata arrives, then restore them on Play because AVPlay may reset
+   * READY selections. An exact
    * normalized identity match wins, an automatic subtitle choice takes the one track in the
    * device language, and an explicit Off stays off. Anything absent falls back to the
    * provider's default rather than guessing.
@@ -405,14 +421,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   const applyingTracks = useRef(false);
   const trackPlaybackReady = useRef(false);
   const reapplyTrackChoices = useCallback((force = false) => {
-    if (!trackPlaybackReady.current || applyingTracks.current) return;
+    if (applyingTracks.current) return;
     if (
       !playingIntent.current ||
       offscreen.current ||
       holdingPreparation.current ||
+      preparingCompatibility.current ||
       seekSession.current ||
       seekInFlight.current ||
-      isLoading(parts.current.phase)
+      player.current?.canChangeTracks?.() === false
     ) {
       if (force) queuedTracks.current = { ...chosenTracks.current };
       return;
@@ -459,8 +476,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     parts.current.phase = playingIntent.current ? "playing" : "paused";
     const pause = !playingIntent.current && !seekSession.current && !seekInFlight.current;
     // Some firmware announces readiness before Pause becomes a legal command.
-    readyPausePending.current = pause &&
-      (decoderSuspended.current || !player.current.canPause());
+    readyPausePending.current =
+      pause && (decoderSuspended.current || !player.current.canPause());
     if (
       playingIntent.current &&
       readyResumePending.current &&
@@ -491,7 +508,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       !offscreen.current &&
       !holdingPreparation.current &&
       player.current.canPause()
-    ) applyReadyIntent();
+    )
+      applyReadyIntent();
     if (
       parts.current.fault &&
       seenPicture.current &&
@@ -563,7 +581,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     deferredRecovery.current = false;
     trackPlaybackReady.current = false;
     openingStartSeconds.current = request.startSeconds;
-    player.current?.play(request);
+    const fallback = hooks.current.streamQuality ?? "adaptive";
+    const quality = chosenTracks.current.quality ?? fallback;
+    appliedQuality.current = quality;
+    appliedQualityDefault.current = fallback;
+    queuedQuality.current = false;
+    player.current?.play({ ...request, quality, defaultQuality: fallback });
   }, []);
 
   const diagnose = useCallback(async (session: RecoverySession) => {
@@ -770,6 +793,14 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           refreshCapabilities();
           reapplyTrackChoices();
           break;
+        case "qualities":
+          if (e.reopening) trackPlaybackReady.current = false;
+          setQualityMetadata({
+            renditions: e.renditions,
+            loading: e.loading,
+            unavailable: e.unavailable,
+          });
+          break;
         case "subtitle": {
           window.clearTimeout(cueTimer.current);
           setSubtitleCue(e.text);
@@ -781,12 +812,23 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       publish();
     },
-    [publish, refreshCapabilities, refreshClock, reapplyTrackChoices, applyReadyIntent, setPlayingIntent],
+    [
+      publish,
+      refreshCapabilities,
+      refreshClock,
+      reapplyTrackChoices,
+      applyReadyIntent,
+      setPlayingIntent,
+    ],
   );
   resumedProgress.current = () => handleEvent({ type: "playing" });
 
   if (!player.current) {
-    player.current = new Player(handleEvent);
+    player.current = new Player(handleEvent, {
+      replaced: (replacement) => {
+        player.current = replacement;
+      },
+    });
   }
 
   hooks.current = options;
@@ -832,7 +874,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       parts.current.bufferedPercent = null;
       parts.current.fault = null;
       parts.current.phase = "connecting";
-      parts.current.position = preserveClock ? target.resumeAt ?? parts.current.position : null;
+      parts.current.position = preserveClock
+        ? (target.resumeAt ?? parts.current.position)
+        : null;
       if (!preserveClock) {
         parts.current.duration = null;
         parts.current.seekRange = null;
@@ -1096,9 +1140,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       if (play && deferredRecovery.current) {
         const position = parts.current.position;
-        const next = target.mode === "finite" && position !== null
-          ? { ...target, resumeAt: position }
-          : target;
+        const next =
+          target.mode === "finite" && position !== null
+            ? { ...target, resumeAt: position }
+            : target;
         setPlayingIntent(true);
         currentRef.current = next;
         tuneTo(next);
@@ -1144,9 +1189,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           if (!resumeDecoder()) {
             if (restoring) {
               const position = parts.current.position;
-              const next = target.mode === "finite" && position !== null
-                ? { ...target, resumeAt: position }
-                : target;
+              const next =
+                target.mode === "finite" && position !== null
+                  ? { ...target, resumeAt: position }
+                  : target;
               currentRef.current = next;
               tuneTo(next);
               publish();
@@ -1177,7 +1223,14 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       publish();
       return true;
     },
-    [publish, tuneTo, reapplyTrackChoices, refreshCapabilities, setPlayingIntent, resumeDecoder],
+    [
+      publish,
+      tuneTo,
+      reapplyTrackChoices,
+      refreshCapabilities,
+      setPlayingIntent,
+      resumeDecoder,
+    ],
   );
 
   const previewSeek = useCallback(
@@ -1338,7 +1391,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       };
       void engine.seekTo(clamped).then(complete);
     },
-    [publish, refreshClock, tuneTo, reapplyTrackChoices, refreshCapabilities, resumeDecoder, restoreDecoder],
+    [
+      publish,
+      refreshClock,
+      tuneTo,
+      reapplyTrackChoices,
+      refreshCapabilities,
+      resumeDecoder,
+      restoreDecoder,
+    ],
   );
 
   /*
@@ -1473,8 +1534,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       if (!currentRef.current) return false;
       const previous = chosenTracks.current[kind];
       const tracks = player.current?.getTracks() ?? [];
-      const selected = tracks.find((track) =>
-        track.kind === kind && track.engineIndex === engineIndex);
+      const selected = tracks.find(
+        (track) => track.kind === kind && track.engineIndex === engineIndex,
+      );
       let choice: TrackSelection = selection ?? {
         identity: selected?.identity ?? null,
       };
@@ -1484,15 +1546,16 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         selected.identity === choice.identity &&
         tracks.filter((track) => track.kind === kind && track.identity === choice.identity)
           .length > 1
-      ) choice = { ...choice, trackId: selected.id };
+      )
+        choice = { ...choice, trackId: selected.id };
       if (!selected && !(kind === "subtitle" && engineIndex === null)) return false;
-      // A decoder switch can restart AVPlay without changing its reported PAUSED state.
+      // Metadata can be ready while the decoder is still preparing or seeking.
       const queued =
         !playingIntent.current ||
-        !trackPlaybackReady.current ||
         offscreen.current ||
         holdingPreparation.current ||
-        isLoading(parts.current.phase) ||
+        preparingCompatibility.current ||
+        player.current?.canChangeTracks?.() === false ||
         !!seekSession.current ||
         !!seekInFlight.current;
       chosenTracks.current[kind] = choice;
@@ -1524,6 +1587,84 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     [refreshCapabilities],
   );
 
+  const selectQuality = useCallback((value: StreamQualityChoice | null) => {
+    const target = currentRef.current;
+    if (!target) return false;
+    const choice = streamQualityChoiceFrom(value);
+    if (value !== null && !choice) return false;
+    const fallback = hooks.current.streamQuality ?? "adaptive";
+    const effective = choice ?? fallback;
+    const renditions = player.current?.getQualityRenditions?.() ?? [];
+    if (
+      typeof effective === "object" &&
+      renditions.length > 0 &&
+      !renditionForQuality(renditions, effective)
+    )
+      return false;
+    const queued =
+      !playingIntent.current ||
+      offscreen.current ||
+      holdingPreparation.current ||
+      preparingCompatibility.current ||
+      parts.current.phase === "failed" ||
+      !!seekSession.current ||
+      !!seekInFlight.current;
+    const changed = !queued && (player.current?.selectQuality?.(effective, fallback) ?? false);
+    if (!queued && !changed && value !== null) return false;
+    if (choice === null) delete chosenTracks.current.quality;
+    else chosenTracks.current.quality = choice;
+    queuedQuality.current = queued;
+    if (changed) {
+      appliedQuality.current = effective;
+      appliedQualityDefault.current = fallback;
+    }
+    rememberPlaybackQuality(target, choice);
+    setQualityMetadata((state) => ({ ...state }));
+    return true;
+  }, []);
+
+  const applyQuality = useCallback(() => {
+    if (!currentRef.current) return;
+    const fallback = hooks.current.streamQuality ?? "adaptive";
+    const choice = chosenTracks.current.quality ?? fallback;
+    if (
+      sameStreamQuality(appliedQuality.current, choice) &&
+      appliedQualityDefault.current === fallback
+    ) {
+      if (queuedQuality.current) {
+        queuedQuality.current = false;
+        setQualityMetadata((state) => ({ ...state }));
+      }
+      return;
+    }
+    if (
+      !playingIntent.current ||
+      offscreen.current ||
+      holdingPreparation.current ||
+      preparingCompatibility.current ||
+      parts.current.phase === "failed" ||
+      seekSession.current ||
+      seekInFlight.current
+    ) {
+      if (!queuedQuality.current) {
+        queuedQuality.current = true;
+        setQualityMetadata((state) => ({ ...state }));
+      }
+      return;
+    }
+    if (player.current?.selectQuality?.(choice, fallback)) {
+      appliedQuality.current = choice;
+      appliedQualityDefault.current = fallback;
+      queuedQuality.current = false;
+      setQualityMetadata((state) => ({ ...state }));
+    } else if (queuedQuality.current) {
+      queuedQuality.current = false;
+      setQualityMetadata((state) => ({ ...state, unavailable: true }));
+    }
+  }, []);
+
+  const requestQualities = useCallback(() => player.current?.requestQualities?.(), []);
+
   const setMuted = useCallback((mute: boolean) => player.current?.setMuted(mute), []);
   const adjustVolume = useCallback((dir: 1 | -1) => player.current?.adjustVolume(dir), []);
   const getStats = useCallback(() => player.current?.getStats() ?? null, []);
@@ -1549,6 +1690,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     player.current.setFit(fit);
   }, [fit]);
 
+  useEffect(() => {
+    applyQuality();
+  }, [options.streamQuality, snapshot.phase, snapshot.paused, seeking, applyQuality]);
+
   /*
    * The clock: finite positions are sampled once a second, live ranges every two seconds so
    * the drift between the seekable window and the live edge stays honest, and nothing is
@@ -1573,10 +1718,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     coordinator.current?.setContinuousReconnect(continuousReconnect);
   }, [continuousReconnect]);
 
-  useEffect(
-    () => subscribeNetworkRestored(() => coordinator.current?.networkRestored()),
-    [],
-  );
+  useEffect(() => subscribeNetworkRestored(() => coordinator.current?.networkRestored()), []);
 
   /* Hiding the page suspends whatever is playing; returning coordinates one restore. */
   useEffect(() => {
@@ -1676,6 +1818,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     capabilities,
     trackChoices: chosenTracks.current,
     queuedTrackChoices: queuedTracks.current,
+    quality: {
+      ...qualityMetadata,
+      choice: chosenTracks.current.quality ?? options.streamQuality ?? "adaptive",
+      remembered: chosenTracks.current.quality !== undefined,
+      queued: queuedQuality.current,
+    },
     quickSeek,
     subtitleCue,
     recovery,
@@ -1696,6 +1844,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     seeking,
     goLive,
     selectTrack,
+    selectQuality,
+    requestQualities,
     setMuted,
     adjustVolume,
     getStats,

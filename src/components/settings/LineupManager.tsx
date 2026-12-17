@@ -1091,6 +1091,8 @@ function OwnedLineupManager({
   const channelBulkKey = scope === "channels" && kind === "live" ? categoryKey : "";
   const bulkSupported =
     visibilitySupported &&
+    rows.length > 0 &&
+    query === appliedQuery &&
     (scope === "categories" ? categories.length > 0 : channelBulkKey !== "");
   const showAllItems = () => {
     if (!bulkSupported) return;
@@ -1098,7 +1100,7 @@ function OwnedLineupManager({
       scope === "categories"
         ? {
             type: "categories.visibility",
-            categoryKeys: categories.map((category) => category.key),
+            categoryKeys: rows.map(rowId),
             hidden: false,
           }
         : { type: "channels.visibility", categoryKey: channelBulkKey, hidden: false },
@@ -1110,7 +1112,7 @@ function OwnedLineupManager({
       scope === "categories"
         ? {
             type: "categories.visibility",
-            categoryKeys: categories.map((category) => category.key),
+            categoryKeys: rows.map(rowId),
             hidden: true,
           }
         : { type: "channels.visibility", categoryKey: channelBulkKey, hidden: true },
@@ -2238,6 +2240,7 @@ function OwnedLineupManager({
                         type="button"
                         className="btn tonal"
                         data-lineup-bulk="show"
+                        disabled={!bulkSupported}
                         aria-label={t("lineup.showAllItems")}
                         title={t("lineup.showAllItems")}
                         onClick={showAllItems}
@@ -2249,6 +2252,7 @@ function OwnedLineupManager({
                         type="button"
                         className="btn tonal"
                         data-lineup-bulk="hide"
+                        disabled={!bulkSupported}
                         aria-label={t("lineup.hideAllItems")}
                         title={t("lineup.hideAllItems")}
                         onClick={hideAllItems}
@@ -2285,6 +2289,11 @@ function OwnedLineupManager({
                   placeholder={t(searchLabelKey)}
                   autoFocus
                   value={query}
+                  onClear={() => {
+                    setQuery("");
+                    setAppliedQuery("");
+                    setPage(0);
+                  }}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     setPage(0);

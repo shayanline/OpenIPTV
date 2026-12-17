@@ -96,6 +96,7 @@ const renderDeckProps = (
   canPause: true,
   hasGuide: false,
   hasAudio: true,
+  hasQuality: false,
   hasSubtitles: true,
   previousEnabled: true,
   nextEnabled: true,
@@ -357,8 +358,13 @@ test("buffering Live TV accepts seeks only while its window remains available", 
   press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenLastCalledWith(70, true);
   vi.mocked(props.onSeek).mockClear();
-  view.rerender(<Harness {...props} initialFocus="seek"
-    snapshot={finiteSnapshot({ phase: "rebuffering", seekRange: null })} />);
+  view.rerender(
+    <Harness
+      {...props}
+      initialFocus="seek"
+      snapshot={finiteSnapshot({ phase: "rebuffering", seekRange: null })}
+    />,
+  );
   press(KEY.RIGHT);
   expect(props.onSeek).not.toHaveBeenCalled();
 });
@@ -591,6 +597,8 @@ test("Live programme rows and their clock belong only to the trailing Guide card
       currentStart,
       currentEnd,
       nextProgramme: "Weather",
+      nextStart: currentEnd,
+      nextEnd: currentEnd + 900,
     },
     hasGuide: true,
   });
@@ -617,9 +625,12 @@ test("Live programme rows and their clock belong only to the trailing Guide card
   expect(programmeTime?.textContent).toBe(`${time(currentStart)} - ${time(currentEnd)}`);
   expect(programmeTime?.hasAttribute("data-playback-part")).toBe(false);
   expect(panel?.querySelectorAll("[data-playback-part='now']")).toHaveLength(1);
-  expect(next?.textContent).toBe("Weather");
+  expect(next?.querySelector(".deck-programme-title")?.textContent).toBe("Weather");
+  expect(next?.querySelector(".deck-programme-time")?.textContent).toBe(
+    `${time(currentEnd)} - ${time(currentEnd + 900)}`,
+  );
   expect(now?.classList.contains("active")).toBe(true);
-  expect(next?.classList.contains("active")).toBe(true);
+  expect(next?.querySelector(".deck-programme-title")?.classList.contains("active")).toBe(true);
   expect(copy?.nextElementSibling?.getAttribute("data-control")).toBe("guide");
   const header = document.querySelector(".deck-meta");
   expect(header?.textContent).toContain("World news");
@@ -628,6 +639,50 @@ test("Live programme rows and their clock belong only to the trailing Guide card
   expect(header?.textContent).not.toContain("Weather");
   expect(header?.textContent).not.toContain(time(currentStart));
   expect(document.querySelector(".playback-deck")?.getAttribute("data-kind")).toBe("live");
+});
+
+test("Live track actions group only when EPG is visible and keep focus in the same control area", () => {
+  const props = renderDeckProps({
+    metadata: { kind: "live", title: "Channel" },
+    hasQuality: true,
+    hasGuide: true,
+  });
+  const view = render(<Harness {...props} initialFocus="quality" />);
+  expect(document.querySelector('[data-control="quality"]')).toBeTruthy();
+  expect(document.querySelector('[data-control="options"]')).toBeNull();
+  view.rerender(
+    <Harness
+      {...props}
+      metadata={{ ...props.metadata, currentProgramme: "Now playing" }}
+      initialFocus="quality"
+    />,
+  );
+  expect(document.querySelector('[data-control="quality"]')).toBeNull();
+  expect(document.querySelector('[data-control="audio"]')).toBeNull();
+  expect(document.querySelector('[data-control="subtitles"]')).toBeNull();
+  expect(selectedControl()).toBe("options");
+  press(KEY.ENTER);
+  expect(props.onAction).toHaveBeenCalledWith("options");
+  view.rerender(<Harness {...props} initialFocus="quality" />);
+  expect(document.querySelector('[data-control="options"]')).toBeNull();
+  expect(selectedControl()).toBe("quality");
+});
+
+test("quality becomes available while loading without requiring a playback attempt", () => {
+  const props = renderDeckProps({
+    snapshot: finiteSnapshot({ phase: "connecting" }),
+    hasQuality: false,
+  });
+  const view = render(<Harness {...props} />);
+  const button = view.container.querySelector<HTMLButtonElement>('[data-control="quality"]')!;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(props.onAction).not.toHaveBeenCalled();
+  view.rerender(<Harness {...props} hasQuality />);
+  expect(view.container.querySelector('[data-control="quality"]')).toBe(button);
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(props.onAction).toHaveBeenCalledExactlyOnceWith("quality");
 });
 
 test.each([
@@ -651,7 +706,10 @@ test.each([
       metadata: { kind: "live", title: "Channel", currentProgramme, nextProgramme },
     });
     const panel = document.querySelector(".deck-programme-panel");
-    expect(panel?.querySelector(".deck-programme-title")?.textContent ?? null).toBe(current);
+    expect(
+      panel?.querySelector(".deck-programme-current .deck-programme-title")?.textContent ??
+        null,
+    ).toBe(current);
     expect(panel?.querySelector(".deck-programme-next")?.textContent ?? null).toBe(next);
     expect(panel?.classList.contains("has-programmes")).toBe(!!(current || next));
     expect(!!panel?.querySelector(".deck-programme-copy")).toBe(!!(current || next));
@@ -725,12 +783,13 @@ test("the programme card shares the banner secondary palette and retains Guide s
   const rules = Array.from(style.sheet!.cssRules);
   style.remove();
   const rule = (selector: string) => {
-    const found = rules.find(
+    const found = rules.filter(
       (candidate): candidate is CSSStyleRule =>
-        "selectorText" in candidate && candidate.selectorText === selector,
+        "selectorText" in candidate &&
+        candidate.selectorText.split(",").some((value) => value.trim() === selector),
     );
-    expect(found, `expected a root rule for ${selector}`).toBeDefined();
-    return found!.cssText;
+    expect(found.length, `expected a root rule for ${selector}`).toBeGreaterThan(0);
+    return found.map((candidate) => candidate.cssText).join(" ");
   };
   expect(rule(".pb-meta")).toContain("color: var(--text-2);");
   expect(rule(".deck-context")).toContain("color: var(--text-2);");
@@ -751,6 +810,9 @@ test("the programme card shares the banner secondary palette and retains Guide s
   expect(rule(".deck-programme-copy")).toContain("flex-direction: column;");
   expect(rule(".deck-programme-copy")).toContain("gap: 4px;");
   expect(rule(".deck-programme-current")).toContain("display: flex;");
+  expect(rule(".deck-programme-current")).toContain("color: var(--text);");
+  expect(rule(".deck-programme-next")).toContain("display: flex;");
+  expect(rule(".guide-row.current")).toContain("color: var(--text);");
   expect(rule(".deck-programme-title")).toMatch(/flex:\s*1(?: 1 0%)?;/);
   expect(rule(".deck-programme-title")).toMatch(/min-width:\s*0(?:px)?;/);
   expect(rule(".deck-programme-time")).toContain("flex: 0 0 auto;");
@@ -826,7 +888,7 @@ test.each([
         Array.from(document.querySelectorAll(".deck-controls [data-control]"), (control) =>
           control.getAttribute("data-control"),
         ),
-      ).toEqual(["previous", "play-pause", "next", "audio", "subtitles", "guide"]);
+      ).toEqual(["previous", "play-pause", "next", "quality", "audio", "subtitles", "guide"]);
       press(forward);
       expect(selectedControl()).toBe("audio");
       press(forward);
@@ -1206,9 +1268,9 @@ test("Left and Right preview until OK confirms the latest target exactly once", 
   press(KEY.RIGHT);
   expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
   assert.equal(document.querySelector(".seekbar-target")?.textContent, "1:20");
-  expect(parseFloat(
-    document.querySelector<HTMLElement>(".seekbar-preview-fill")?.style.width ?? "",
-  )).toBeCloseTo(80 / 300 * 100);
+  expect(
+    parseFloat(document.querySelector<HTMLElement>(".seekbar-preview-fill")?.style.width ?? ""),
+  ).toBeCloseTo((80 / 300) * 100);
   advance(400);
   expect(props.onSeek).not.toHaveBeenCalled();
   press(KEY.ENTER);
@@ -1246,7 +1308,9 @@ test("returning a draft to its initial position stays paused until it is dismiss
   press(KEY.RIGHT);
   press(KEY.LEFT);
   expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("60");
-  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(true);
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+    true,
+  );
   expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
   press(KEY.BACK);
   expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
@@ -1262,13 +1326,19 @@ test("a boundary preview does not pause until the pointer actually moves", () =>
   expect(props.onSeekPreview).toHaveBeenCalledExactlyOnceWith("start", props.snapshot.target);
 });
 
-test("OK does not toggle playback while a confirmed seek is still in progress", () => {
-  const props = renderDeckProps({ seeking: true });
-  render(<Harness {...props} initialFocus="seek" />);
-  press(KEY.ENTER);
-  expect(props.onAction).not.toHaveBeenCalled();
-  expect(props.onSeek).not.toHaveBeenCalled();
-});
+test.each(["playing", "connecting", "rebuffering", "recovering"] as const)(
+  "OK toggles playback while a confirmed seek is still %s",
+  (phase) => {
+    const props = renderDeckProps({ seeking: true, snapshot: finiteSnapshot({ phase }) });
+    render(<Harness {...props} initialFocus="seek" />);
+    press(KEY.ENTER);
+    expect(props.onAction).toHaveBeenCalledExactlyOnceWith("play-pause");
+    expect(props.onSeek).not.toHaveBeenCalled();
+    const hints = document.querySelector(".deck-hints")!;
+    expect(hints.textContent).not.toContain("Cancel");
+    expect(hints.textContent).toContain("Return");
+  },
+);
 
 test("a replacement playback target cancels the previous preview without pausing the new item", () => {
   const props = renderDeckProps();
@@ -1284,7 +1354,9 @@ test("a replacement playback target cancels the previous preview without pausing
   );
   expect(props.onSeekPreview).toHaveBeenNthCalledWith(2, "cancel", props.snapshot.target);
   expect(props.onSeekPreview).toHaveBeenCalledTimes(2);
-  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+    false,
+  );
   expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("0");
 });
 
@@ -1309,7 +1381,9 @@ test.each(["movie", "episode", "live"] as const)(
     expect(deckVisible()).toBe(true);
     expect(selectedControl()).toBe("seek");
     expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe("60");
-    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+      false,
+    );
     expect(props.onSeekPreview).toHaveBeenLastCalledWith("cancel", props.snapshot.target);
     expect(props.onClose).not.toHaveBeenCalled();
     expect(props.onSeek).not.toHaveBeenCalled();
@@ -1326,12 +1400,9 @@ test("Return dismisses a confirmed seek without undoing it or trapping the contr
   press(KEY.ENTER);
   view.rerender(<Harness {...props} seeking />);
   press(KEY.BACK);
-  expect(deckVisible()).toBe(true);
-  expect(selectedControl()).toBe("seek");
-  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
-  press(KEY.BACK);
   expect(deckVisible()).toBe(false);
-  expect(props.onSeek).toHaveBeenCalledOnce();
+  expect(props.onClose).toHaveBeenCalledOnce();
+  expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
 });
 
 test.each([KEY.DOWN, KEY.UP])(
@@ -1340,7 +1411,9 @@ test.each([KEY.DOWN, KEY.UP])(
     const props = renderDeckProps();
     render(<Harness {...props} initialFocus="seek" />);
     press(KEY.RIGHT);
-    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(true);
+    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+      true,
+    );
     expect(document.querySelector<HTMLElement>(".seekbar-current")?.style.left).toBe("20%");
 
     press(code);
@@ -1349,7 +1422,9 @@ test.each([KEY.DOWN, KEY.UP])(
     expect(props.onSeek).not.toHaveBeenCalled();
     if (code === KEY.DOWN) {
       expect(selectedControl()).toBe("play-pause");
-      expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+      expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+        false,
+      );
       expect(document.querySelector(".seekbar.previewing")).toBeNull();
       press(KEY.UP);
       expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:00");
@@ -1368,7 +1443,7 @@ test("an inherited preview is consumed once while the current position marker fo
   expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:20");
   expect(
     Number.parseFloat(document.querySelector<HTMLElement>(".seekbar-current")!.style.left),
-  ).toBeCloseTo(65 / 300 * 100, 4);
+  ).toBeCloseTo((65 / 300) * 100, 4);
   press(KEY.DOWN);
   press(KEY.UP);
   expect(document.querySelector(".seekbar-target")?.textContent).toBe("1:05");
@@ -1405,9 +1480,15 @@ test("a confirmed seek stops dimming controls and restores the actual position a
   press(KEY.RIGHT);
   press(KEY.ENTER);
   expect(props.onSeek).toHaveBeenCalledExactlyOnceWith(70, true);
-  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
+    false,
+  );
   view.rerender(
-    <Harness {...props} seeking snapshot={finiteSnapshot({ phase: "rebuffering", position: null })} />,
+    <Harness
+      {...props}
+      seeking
+      snapshot={finiteSnapshot({ phase: "rebuffering", position: null })}
+    />,
   );
   expect(document.querySelector<HTMLElement>(".seekbar-current")?.style.left).toBe("20%");
 

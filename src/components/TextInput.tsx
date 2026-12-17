@@ -8,9 +8,12 @@ import {
   useState,
   type InputHTMLAttributes,
 } from "react";
-import { KEY, remoteKeyCode } from "../hooks/useRemote";
+import { useLocale } from "../hooks/useLocale";
+import { pointerOnly } from "../hooks/usePointerAwake";
+import { KEY, remoteKeyCode, useRemote } from "../hooks/useRemote";
 import { handleTextInputRemote, registerTextInput } from "../services/inputEditing";
 import { isTV } from "../services/tvPlatform";
+import { Icon } from "./Icon";
 
 export type TextInputExit = "start" | "end" | "up" | "down";
 
@@ -49,6 +52,8 @@ export interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   onEditingChange?: (editing: boolean) => void;
   editingRequested?: boolean;
   onEditingComplete?: (value: string) => void;
+  /** Clear both the draft and any applied filter owned by the caller. */
+  onClear?: () => void;
 }
 
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
@@ -64,6 +69,8 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     onEditingChange,
     editingRequested = false,
     onEditingComplete,
+    onClear,
+    type = "text",
     onKeyDown,
     onFocus,
     onBlur,
@@ -74,9 +81,12 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   },
   ref,
 ) {
+  const { t } = useLocale();
   const field = useRef<HTMLInputElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
   const nativeKeyboard = isTV();
   const [editing, setEditing] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const editingRef = useRef(false);
   const switchingFocus = useRef(false);
   const latest = useRef({ disabled, readOnly, onEditingChange, onEditingComplete });
@@ -113,8 +123,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
     return registerTextInput(input, (event) => {
       const code = remoteKeyCode(event);
       const confirm = code === KEY.ENTER || code === KEY.IME_DONE;
-      const cancel =
-        code === KEY.BACK || code === KEY.ESC || code === KEY.IME_CANCEL;
+      const cancel = code === KEY.BACK || code === KEY.ESC || code === KEY.IME_CANCEL;
       if (
         event.isComposing ||
         latest.current.disabled ||
@@ -144,71 +153,156 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   }, [changeEditing, disabled, nativeKeyboard, readOnly]);
 
   const generatedId = useId();
-  const problemId = `${props.id ?? `input-${generatedId}`}-problem`;
+  const inputId = props.id ?? `input-${generatedId}`;
+  const problemId = `${inputId}-problem`;
   const description =
     [props["aria-describedby"], problem ? problemId : undefined].filter(Boolean).join(" ") ||
     undefined;
+  const password = type === "password";
+  const hasAction = password || (!!onClear && String(props.value ?? "").length > 0);
+  const actionLabel = t(
+    password ? (revealed ? "input.hidePassword" : "input.showPassword") : "common.clear",
+  );
+  const activateAction = () => {
+    if (disabled) return;
+    if (password) setRevealed((previous) => !previous);
+    else {
+      field.current?.focus({ preventScroll: true });
+      onClear?.();
+    }
+  };
+
+  useRemote((code, event) => {
+    const input = field.current;
+    const button = action.current;
+    if (!input || !button || disabled) return;
+    const inlineEnd = document.documentElement.dir === "rtl" ? KEY.LEFT : KEY.RIGHT;
+    const inlineStart = inlineEnd === KEY.RIGHT ? KEY.LEFT : KEY.RIGHT;
+    if (document.activeElement === button) {
+      if (code === KEY.ENTER) {
+        event.preventDefault();
+        if (!event.repeat) activateAction();
+      } else if (code === inlineStart) {
+        event.preventDefault();
+        input.focus({ preventScroll: true });
+      } else if (code === inlineEnd && onExitEnd) {
+        event.preventDefault();
+        onExitEnd();
+      }
+    } else if (
+      document.activeElement === input &&
+      code === inlineEnd &&
+      !editingRef.current &&
+      textInputExit(input, code) === "end"
+    ) {
+      event.preventDefault();
+      button.focus({ preventScroll: true });
+    }
+  }, true);
+
+  const input = (
+    <input
+      {...props}
+      id={inputId}
+      type={password && revealed ? "text" : type}
+      ref={field}
+      disabled={disabled}
+      readOnly={readOnly || (nativeKeyboard && !editing)}
+      enterKeyHint={props.enterKeyHint ?? (nativeKeyboard ? "done" : undefined)}
+      data-tv-text-input={nativeKeyboard || undefined}
+      aria-invalid={invalid || !!problem || undefined}
+      aria-describedby={description}
+      className={`text-input ${variant === "default" ? "" : variant}${password || onClear ? " contained" : ""} ${className}`.trim()}
+      onKeyDown={(event) => {
+        if (handleTextInputRemote(event.nativeEvent)) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        onKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        const code = remoteKeyCode(event);
+        const exit = textInputExit(event.currentTarget, code);
+        const leave =
+          exit === "start"
+            ? onExitStart
+            : exit === "end"
+              ? onExitEnd
+              : exit === "up"
+                ? onExitUp
+                : exit === "down"
+                  ? onExitDown
+                  : undefined;
+        if (leave) {
+          event.preventDefault();
+          event.stopPropagation();
+          leave();
+        } else if (!exit && (code === KEY.LEFT || code === KEY.RIGHT)) {
+          event.stopPropagation();
+        }
+      }}
+      onFocus={(event) => {
+        if (switchingFocus.current) {
+          event.stopPropagation();
+          return;
+        }
+        onFocus?.(event);
+      }}
+      onBlur={(event) => {
+        if (switchingFocus.current) {
+          event.stopPropagation();
+          return;
+        }
+        if (nativeKeyboard) changeEditing(false, false);
+        onBlur?.(event);
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        if (nativeKeyboard && !event.defaultPrevented) changeEditing(true);
+      }}
+    />
+  );
+
   return (
     <>
-      <input
-        {...props}
-        ref={field}
-        disabled={disabled}
-        readOnly={readOnly || (nativeKeyboard && !editing)}
-        enterKeyHint={props.enterKeyHint ?? (nativeKeyboard ? "done" : undefined)}
-        data-tv-text-input={nativeKeyboard || undefined}
-        aria-invalid={invalid || !!problem || undefined}
-        aria-describedby={description}
-        className={`text-input ${variant === "default" ? "" : variant} ${className}`.trim()}
-        onKeyDown={(event) => {
-          if (handleTextInputRemote(event.nativeEvent)) {
-            event.preventDefault();
-            event.stopPropagation();
-            return;
-          }
-          onKeyDown?.(event);
-          if (event.defaultPrevented) return;
-          const code = remoteKeyCode(event);
-          const exit = textInputExit(event.currentTarget, code);
-          const leave =
-            exit === "start"
-              ? onExitStart
-              : exit === "end"
-                ? onExitEnd
-                : exit === "up"
-                  ? onExitUp
-                  : exit === "down"
-                    ? onExitDown
-                    : undefined;
-          if (leave) {
-            event.preventDefault();
-            event.stopPropagation();
-            leave();
-          } else if (!exit && (code === KEY.LEFT || code === KEY.RIGHT)) {
-            event.stopPropagation();
-          }
-        }}
-        onFocus={(event) => {
-          if (switchingFocus.current) {
-            event.stopPropagation();
-            return;
-          }
-          onFocus?.(event);
-          if (nativeKeyboard) latest.current.onEditingChange?.(editingRef.current);
-        }}
-        onBlur={(event) => {
-          if (switchingFocus.current) {
-            event.stopPropagation();
-            return;
-          }
-          if (nativeKeyboard) changeEditing(false, false);
-          onBlur?.(event);
-        }}
-        onClick={(event) => {
-          onClick?.(event);
-          if (nativeKeyboard && !event.defaultPrevented) changeEditing(true);
-        }}
-      />
+      {password || onClear ? (
+        <div
+          className={`text-input-control ${variant}${hasAction ? " has-action" : ""}${invalid || problem ? " invalid" : ""}`}
+          data-text-input-control
+          onBlur={(event) => {
+            if (
+              !switchingFocus.current &&
+              !(
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              )
+            )
+              setRevealed(false);
+          }}
+        >
+          {input}
+          {hasAction && (
+            <button
+              ref={action}
+              type="button"
+              className="btn flat text-input-action"
+              data-text-input-action
+              aria-label={actionLabel}
+              aria-controls={inputId}
+              title={actionLabel}
+              disabled={disabled}
+              onPointerEnter={(event) =>
+                pointerOnly(() => event.currentTarget.focus({ preventScroll: true }))
+              }
+              onClick={activateAction}
+            >
+              <Icon name={password ? (revealed ? "hidden" : "visible") : "close"} />
+            </button>
+          )}
+        </div>
+      ) : (
+        input
+      )}
       {problem && (
         <p className="field-problem" id={problemId} role="alert">
           {problem}

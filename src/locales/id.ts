@@ -1,4 +1,4 @@
-import type { MessageKey, MessageValues } from "../services/locale";
+import type { MessageKey, MessageValues } from "./types";
 
 export default {
   "settings.startupPlaylist": "Daftar putar saat mulai",
@@ -158,6 +158,8 @@ export default {
   "common.backToPicture": "Kembali ke gambar",
   "common.channelNumber": "Nomor kanal",
   "common.clear": "Hapus",
+  "input.showPassword": "Tampilkan kata sandi",
+  "input.hidePassword": "Sembunyikan kata sandi",
   "common.save": "Simpan",
   "common.cancel": "Batal",
   "common.addPlaylist": "Tambahkan daftar putar",
@@ -258,7 +260,8 @@ export default {
   "settings.fillHint": "Memenuhi layar dengan memotong tepi gambar",
   "settings.fit": "Sesuaikan",
   "settings.auto": "Otomatis",
-  "settings.autoHint": "Mode otomatis melebarkan video siaran langsung yang sempit tanpa memotong dan mempertahankan proporsi film serta serial.",
+  "settings.autoHint":
+    "Mode otomatis melebarkan video siaran langsung yang sempit tanpa memotong dan mempertahankan proporsi film serta serial.",
   "settings.fitHint": "Menampilkan seluruh gambar, dengan bilah jika tidak memenuhi layar",
   "settings.stretch": "Regangkan",
   "settings.stretchHint": "Memenuhi layar dengan mengubah bentuk gambar",
@@ -304,6 +307,25 @@ export default {
   "deck.seek": "Cari",
   "deck.goLive": "Ke siaran langsung",
   "deck.audio": "Audio",
+  "quality.title": "Kualitas streaming",
+  "playlist.readAddress": "Membaca alamat daftar putar tersimpan...",
+  "playlist.readAddressFailed": "Alamat daftar putar tersimpan tidak dapat dibaca. Coba lagi.",
+  "quality.adaptive": "Adaptif",
+  "quality.highest": "Tertinggi",
+  "quality.lowest": "Terendah",
+  "quality.useSettings": "Gunakan Pengaturan",
+  "quality.defaultHint":
+    "Pilihan tersimpan mengesampingkan pengaturan ini. Tertinggi dan Terendah mempertahankan kualitas tetap.",
+  "quality.unavailable": "Pemilihan resolusi tidak tersedia untuk streaming ini.",
+  "quality.savedUnavailable": "Kualitas yang dipilih tidak dapat diterapkan.",
+  "quality.loading": "Membaca resolusi yang tersedia...",
+  "quality.rememberLive": "Pilihan ini diingat untuk saluran ini.",
+  "quality.rememberMovie": "Pilihan ini diingat untuk film ini.",
+  "quality.rememberEpisode": "Pilihan ini diingat untuk episode ini.",
+  "quality.rememberCatchup": "Pilihan ini diingat untuk acara ini.",
+  "quality.queued": "Perubahan ini berlaku saat pemutaran dilanjutkan.",
+  "quality.original": "Asli",
+  "quality.single": "Streaming ini menawarkan satu resolusi.",
   "deck.subtitles": "Subtitel",
   "deck.automatic": "Otomatis",
   "deck.off": "Mati",
@@ -384,7 +406,6 @@ export default {
   "search.channelName": "Nama kanal",
   "search.ariaLabel": "Cari kanal berdasarkan nama",
   "picture.connecting": "Menghubungkan",
-  "picture.retry": "Tekan OK untuk mencoba lagi.",
   "picture.connectingPercent": ({ percent }) => `Menghubungkan ${percent}%`,
   "picture.slow": "Kanal ini lambat. Masih mencoba…",
   "picture.failedAfterRetries":
@@ -602,7 +623,7 @@ export default {
   "remote.tvUnavailable": "TV tidak tersedia. Biarkan OpenIPTV terbuka lalu coba lagi.",
   "remote.revoked": "Perangkat ini tidak lagi memiliki akses.",
   "remote.trustedNetwork":
-    "Koneksi HTTP lokal ini hanya untuk jaringan pribadi tepercaya. Kredensial akun dan alamat stream tidak pernah ditampilkan.",
+    "Koneksi HTTP lokal ini hanya untuk jaringan pribadi tepercaya. Perangkat yang dipasangkan dapat membaca alamat daftar putar tersimpan saat mengeditnya.",
   "playlist.accountActive": "Aktif",
   "playlist.accountInactive": "Tidak aktif",
   "playlist.accountExpired": "Kedaluwarsa",
@@ -657,7 +678,7 @@ export default {
   "updates.lastChecked": ({ time }) => `Terakhir diperiksa ${time}`,
   "updates.check": "Periksa pembaruan",
   "updates.checkNow": "Periksa sekarang",
-  "updates.automatic": "Pembaruan otomatis",
+  "updates.automatic": "Pemeriksaan pembaruan otomatis",
   "updates.modeNotify": "Periksa dan beri tahu",
   "updates.modeNotifyHint":
     "Memeriksa sekali sehari saat OpenIPTV dibuka dan menampilkan pesan saat pembaruan tersedia.",
@@ -667,6 +688,9 @@ export default {
   "updates.modeOff": "Mati",
   "updates.modeOffHint": "OpenIPTV hanya memeriksa saat Anda memilih Periksa sekarang.",
   "updates.notes": "Yang baru",
+  "updates.viewChangelog": "Lihat perubahan",
+  "updates.changelogVersion": ({ version }) => `Catatan perubahan OpenIPTV ${version}`,
+  "updates.ignore": "Abaikan pembaruan",
   "updates.howTo": "Cara memperbarui",
   "updates.samsungSteps":
     "Pindai kode dengan ponsel atau komputer. Pasang OpenIPTV.wgt terbaru dengan Apps2Samsung atau TizenBrew, menggunakan sertifikat yang sama seperti sebelumnya.",
@@ -681,5 +705,4 @@ export default {
   "updates.dialogBody": ({ version }) =>
     `OpenIPTV ${version} tersedia. Membuka Setelan untuk info pembaruan.`,
   "updates.info": "Info pembaruan",
-  "updates.later": "Nanti",
 } satisfies Partial<Record<MessageKey, string | ((values: MessageValues) => string)>>;

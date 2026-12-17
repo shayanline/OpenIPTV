@@ -28,6 +28,7 @@ export function Confirm({
   busy = false,
   focusConfirm = false,
   captureInput = false,
+  extraAction,
   onConfirm,
   onCancel,
 }: {
@@ -49,6 +50,7 @@ export function Confirm({
    * rather than only over the one that asked the question.
    */
   captureInput?: boolean;
+  extraAction?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -171,6 +173,17 @@ export function Confirm({
         {body && <p>{body}</p>}
         <div className="dialog-actions">
           <DialogGuide />
+          {extraAction && (
+            <button
+              type="button"
+              className="btn tonal"
+              disabled={busy}
+              onPointerEnter={(event) => pointerOnly(() => event.currentTarget.focus())}
+              onClick={extraAction.onClick}
+            >
+              <span>{extraAction.label}</span>
+            </button>
+          )}
           <button
             type="button"
             ref={cancelRef}

@@ -10,8 +10,10 @@ import { ANDROID_VISIBILITY_EVENT } from "../src/services/android";
 import {
   clearPlaybackTrackChoices,
   playbackTrackChoices,
+  rememberPlaybackQuality,
   rememberPlaybackTrackChoice,
 } from "../src/services/playbackTrackChoices";
+import type { StreamQualityMode } from "../src/services/playbackQuality";
 import type { MediaTrack, PlaybackTarget } from "../src/types";
 
 const playerMock = vi.hoisted(() => ({
@@ -23,6 +25,7 @@ const playerMock = vi.hoisted(() => ({
     detach: ReturnType<typeof vi.fn>;
     pause: ReturnType<typeof vi.fn>;
     canPause: ReturnType<typeof vi.fn>;
+    canChangeTracks: ReturnType<typeof vi.fn>;
     holdPreparation: ReturnType<typeof vi.fn>;
     confirmPlayback: ReturnType<typeof vi.fn>;
     setTrackChangesAllowed: ReturnType<typeof vi.fn>;
@@ -34,6 +37,9 @@ const playerMock = vi.hoisted(() => ({
     show: ReturnType<typeof vi.fn>;
     getTracks: ReturnType<typeof vi.fn>;
     selectTrack: ReturnType<typeof vi.fn>;
+    getQualityRenditions: ReturnType<typeof vi.fn>;
+    requestQualities: ReturnType<typeof vi.fn>;
+    selectQuality: ReturnType<typeof vi.fn>;
     clock: PlaybackClock;
   }>,
 }));
@@ -76,8 +82,12 @@ vi.mock("../src/services/player", () => ({
     setMuted() {}
     adjustVolume() {}
     canPause = vi.fn(() => true);
+    canChangeTracks = vi.fn(() => true);
     getTracks = vi.fn(() => [] as MediaTrack[]);
     selectTrack = vi.fn(() => false);
+    getQualityRenditions = vi.fn(() => []);
+    requestQualities = vi.fn();
+    selectQuality = vi.fn(() => true);
     getStats() {
       return { engine: "AVPlay", switches: 0 };
     }
@@ -180,13 +190,18 @@ const cachedPreparation = {
   cached: true,
 };
 
-function mount(compatibility = false, continuousReconnect = false) {
+function mount(
+  compatibility = false,
+  continuousReconnect = false,
+  streamQuality: StreamQualityMode = "adaptive",
+) {
   const video = { current: document.createElement("video") };
   const options = {
     fit: "fit" as const,
     video,
     compatibility,
     continuousReconnect,
+    streamQuality,
     onNamed: vi.fn(),
     onPicture: vi.fn(),
     onMessage: vi.fn(),
@@ -651,7 +666,7 @@ test("track choices return with their item after stop without changing a differe
   });
   instance.selectTrack.mockClear();
   act(() => instance.emit({ type: "tracks", tracks }));
-  expect(instance.selectTrack).not.toHaveBeenCalled();
+  expect(instance.selectTrack).toHaveBeenCalledWith("audio", 2);
   act(() => instance.emit({ type: "playing" }));
   expect(instance.selectTrack).toHaveBeenCalledWith("audio", 2);
   expect(instance.selectTrack).toHaveBeenCalledWith("subtitle", null);
@@ -693,6 +708,7 @@ test.each([live, movie, episode])(
     );
     const engine = playerMock.instances[1];
     // Metadata can still claim the desired tracks are selected while Play resets output.
+    engine.canChangeTracks.mockReturnValue(false);
     engine.getTracks.mockReturnValue(
       tracks.map((track) => ({ ...track, selected: track.language === "fa" })),
     );
@@ -712,6 +728,7 @@ test.each([live, movie, episode])(
     expect(engine.selectTrack).not.toHaveBeenCalled();
 
     playing = true;
+    engine.canChangeTracks.mockReturnValue(true);
     act(() => engine.emit({ type: "playing" }));
     expect(output).toEqual({ audio: 1, subtitle: 3 });
     engine.selectTrack.mockClear();
@@ -807,15 +824,17 @@ test.each(["audio", "subtitle"] as const)(
 test("subtitle Off queues without touching the decoder until Play", () => {
   const { result } = mount();
   const engine = playerMock.instances[0];
-  const tracks: MediaTrack[] = [{
-    id: "english",
-    identity: "english",
-    engineIndex: 3,
-    kind: "subtitle",
-    language: "en",
-    label: "English",
-    selected: true,
-  }];
+  const tracks: MediaTrack[] = [
+    {
+      id: "english",
+      identity: "english",
+      engineIndex: 3,
+      kind: "subtitle",
+      language: "en",
+      label: "English",
+      selected: true,
+    },
+  ];
   engine.getTracks.mockReturnValue(tracks);
   engine.selectTrack.mockReturnValue(true);
   act(() => result.current.start(movie));
@@ -827,6 +846,124 @@ test("subtitle Off queues without touching the decoder until Play", () => {
   expect(result.current.queuedTrackChoices?.subtitle).toEqual({ identity: null });
   act(() => result.current.setPlaying(true));
   expect(engine.selectTrack.mock.calls).toEqual([["subtitle", null]]);
+});
+
+test("quality changes while paused are remembered without reopening the decoder before Play", () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  engine.selectQuality.mockClear();
+  act(() => expect(result.current.selectQuality("highest")).toBe(true));
+  expect(engine.selectQuality).not.toHaveBeenCalled();
+  expect(playbackTrackChoices(movie).quality).toBe("highest");
+  expect(result.current.quality.queued).toBe(true);
+  act(() => result.current.setPlaying(true));
+  act(() => engine.emit({ type: "playing" }));
+  expect(engine.selectQuality).toHaveBeenCalledWith("highest", "adaptive");
+  expect(result.current.quality.queued).toBe(false);
+});
+
+test.each([movie, episode])(
+  "$kind accepts ready audio and quality choices while its first picture is loading",
+  (target) => {
+    const { result } = mount();
+    act(() => result.current.start(target));
+    const engine = playerMock.instances[0];
+    const tracks: MediaTrack[] = [
+      {
+        id: "en",
+        identity: "en",
+        engineIndex: 0,
+        kind: "audio",
+        language: "en",
+        label: "English",
+        selected: true,
+      },
+      {
+        id: "fa",
+        identity: "fa",
+        engineIndex: 1,
+        kind: "audio",
+        language: "fa",
+        label: "Persian",
+        selected: false,
+      },
+    ];
+    engine.getTracks.mockReturnValue(tracks);
+    engine.selectTrack.mockReturnValue(true);
+    engine.selectQuality.mockReturnValue(true);
+    act(() => engine.emit({ type: "tracks", tracks }));
+    const attempts = engine.play.mock.calls.length;
+    const stops = engine.stop.mock.calls.length;
+    const choice = { mode: "fixed", width: 1280, height: 720, bitrate: 2_500_000 } as const;
+    act(() => {
+      result.current.selectTrack("audio", 1, { identity: "fa", trackId: "fa" });
+      result.current.selectQuality(choice);
+    });
+    expect(engine.selectTrack).toHaveBeenCalledWith("audio", 1);
+    expect(engine.selectQuality).toHaveBeenLastCalledWith(choice, "adaptive");
+    expect(result.current.quality.queued).toBe(false);
+    expect(engine.play).toHaveBeenCalledTimes(attempts);
+    expect(engine.stop).toHaveBeenCalledTimes(stops);
+  },
+);
+
+test("clearing a queued override returns to the already applied policy without reopening", () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  engine.selectQuality.mockClear();
+  act(() => result.current.selectQuality("highest"));
+  act(() => result.current.selectQuality(null));
+  act(() => result.current.setPlaying(true));
+  act(() => engine.emit({ type: "playing" }));
+  expect(engine.selectQuality).not.toHaveBeenCalled();
+  expect(result.current.quality.queued).toBe(false);
+  expect(playbackTrackChoices(movie).quality).toBeUndefined();
+});
+
+test("an unsupported queued quality stops waiting once playback is ready", () => {
+  const { result } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  engine.selectQuality.mockReturnValue(false);
+  act(() => result.current.selectQuality("highest"));
+  act(() => result.current.setPlaying(true));
+  act(() => engine.emit({ type: "playing" }));
+  expect(result.current.quality).toMatchObject({
+    choice: "highest",
+    queued: false,
+    unavailable: true,
+  });
+});
+
+test("a remembered item policy reaches the initial decoder request", () => {
+  rememberPlaybackQuality(movie, "lowest");
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  expect(playerMock.instances[0].play.mock.calls[0][0]).toMatchObject({
+    quality: "lowest",
+    defaultQuality: "adaptive",
+  });
+});
+
+test("global quality changes apply during playback without replacing an item override", () => {
+  const { result, rerender, options } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  rerender({ ...options, streamQuality: "highest" });
+  expect(engine.selectQuality).toHaveBeenCalledWith("highest", "highest");
+  act(() => result.current.selectQuality("lowest"));
+  rerender({ ...options, streamQuality: "adaptive" });
+  expect(engine.selectQuality).toHaveBeenLastCalledWith("lowest", "adaptive");
+  expect(playbackTrackChoices(movie).quality).toBe("lowest");
 });
 
 test("a paused return waits for Play before restoring the decoder or queued tracks", () => {
@@ -932,7 +1069,10 @@ test("duplicate audio and subtitle choices restore independently after native in
   engine.getTracks.mockReturnValue(renumbered);
   engine.selectTrack.mockReturnValue(true);
   act(() => engine.emit({ type: "playing" }));
-  expect(engine.selectTrack.mock.calls).toEqual([["audio", 27], ["subtitle", 28]]);
+  expect(engine.selectTrack.mock.calls).toEqual([
+    ["audio", 27],
+    ["subtitle", 28],
+  ]);
 
   engine.selectTrack.mockClear();
   const partial = renumbered.filter((track) => track.selected);
@@ -946,15 +1086,17 @@ test("an ambiguous legacy saved identity does not select a different duplicate b
   const { result } = mount();
   act(() => result.current.start(movie));
   const engine = playerMock.instances[0];
-  engine.getTracks.mockReturnValue([0, 1].map((index) => ({
-    id: `duplicate-${index}`,
-    identity: "audio|en|english|",
-    engineIndex: index + 1,
-    kind: "audio",
-    label: "English",
-    language: "en",
-    selected: index === 0,
-  })));
+  engine.getTracks.mockReturnValue(
+    [0, 1].map((index) => ({
+      id: `duplicate-${index}`,
+      identity: "audio|en|english|",
+      engineIndex: index + 1,
+      kind: "audio",
+      label: "English",
+      language: "en",
+      selected: index === 0,
+    })),
+  );
   engine.selectTrack.mockReturnValue(true);
   act(() => engine.emit({ type: "playing" }));
   expect(engine.selectTrack).not.toHaveBeenCalled();
@@ -987,15 +1129,17 @@ test("saved subtitle Off silences output even when AVPlay reports no selection f
 test("a rejected track selection cannot replace the saved choice", () => {
   const { result } = mount();
   act(() => result.current.start(live));
-  playerMock.instances[0].getTracks.mockReturnValue([1, 2].map((index) => ({
-    id: String(index),
-    identity: index === 1 ? "accepted" : "rejected",
-    engineIndex: index,
-    kind: "audio",
-    language: "en",
-    label: String(index),
-    selected: index === 1,
-  })));
+  playerMock.instances[0].getTracks.mockReturnValue(
+    [1, 2].map((index) => ({
+      id: String(index),
+      identity: index === 1 ? "accepted" : "rejected",
+      engineIndex: index,
+      kind: "audio",
+      language: "en",
+      label: String(index),
+      selected: index === 1,
+    })),
+  );
   act(() => playerMock.instances[0].emit({ type: "playing" }));
   playerMock.instances[0].selectTrack.mockReturnValue(true);
   act(() => result.current.selectTrack("audio", 1, { identity: "accepted" }));
@@ -1482,7 +1626,9 @@ test.each([
     const failed = { ...first, resumeAt: 2018 };
     act(() => result.current.start(failed));
     engine.clock = { ...engine.clock, position: 2018, duration: 6960 };
-    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    act(() =>
+      engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }),
+    );
     act(() => result.current.stop());
     expect(options.onStopped).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: first.id, playlistId: first.playlistId }),
@@ -1490,7 +1636,9 @@ test.each([
     );
 
     act(() => result.current.start(next));
-    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    act(() =>
+      engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }),
+    );
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(result.current.snapshot.target?.id).toBe(next.id);
     expect(result.current.snapshot.position).toBe(next.resumeAt ?? 0);
@@ -1521,6 +1669,8 @@ test("finite targets bypass compatibility preparation and start at their resume 
     segmentSeconds: 3,
     mode: "finite",
     startSeconds: 25,
+    quality: "adaptive",
+    defaultQuality: "adaptive",
   });
 });
 
@@ -1543,6 +1693,8 @@ test("a diagnosed playlist address reaches the open request when compatibility i
     segmentSeconds: 7,
     mode: "live",
     startSeconds: 0,
+    quality: "adaptive",
+    defaultQuality: "adaptive",
   });
 
   const engine = playerMock.instances[0];
@@ -1953,23 +2105,30 @@ test("a held seek stays a preview until release settles the final target", async
   expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(30);
 });
 
-test.each([movie, live])("a known $kind range accepts a new seek while buffering", async (target) => {
-  const { result } = mount();
-  const engine = playerMock.instances[0];
-  engine.clock = {
-    ...engine.clock, position: 60, duration: target.mode === "finite" ? 1200 : null,
-    seekableStart: 0, seekableEnd: 1200, engineLiveEdge: 1200,
-  };
-  act(() => result.current.start(target));
-  act(() => engine.emit({ type: "playing" }));
-  act(() => result.current.seekTo(90));
-  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
-  act(() => engine.emit({ type: "buffering-start" }));
-  expect(result.current.snapshot.seekRange).toBeTruthy();
-  act(() => result.current.seekTo(120));
-  await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
-  expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual([90, 120]);
-});
+test.each([movie, live])(
+  "a known $kind range accepts a new seek while buffering",
+  async (target) => {
+    const { result } = mount();
+    const engine = playerMock.instances[0];
+    engine.clock = {
+      ...engine.clock,
+      position: 60,
+      duration: target.mode === "finite" ? 1200 : null,
+      seekableStart: 0,
+      seekableEnd: 1200,
+      engineLiveEdge: 1200,
+    };
+    act(() => result.current.start(target));
+    act(() => engine.emit({ type: "playing" }));
+    act(() => result.current.seekTo(90));
+    await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+    act(() => engine.emit({ type: "buffering-start" }));
+    expect(result.current.snapshot.seekRange).toBeTruthy();
+    act(() => result.current.seekTo(120));
+    await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
+    expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual([90, 120]);
+  },
+);
 
 test("a replacement native finite seek retains its known timeline during preparation", () => {
   playerMock.tizen = true;
@@ -1978,12 +2137,18 @@ test("a replacement native finite seek retains its known timeline during prepara
   engine.clock = { ...engine.clock, position: 60, duration: 1200 };
   act(() => result.current.start(movie));
   act(() => engine.emit({ type: "playing" }));
-  act(() => { result.current.seekTo(300); result.current.flushSeek(); });
+  act(() => {
+    result.current.seekTo(300);
+    result.current.flushSeek();
+  });
   engine.clock = { ...engine.clock, position: null, duration: null };
   act(() => engine.emit({ type: "buffering-start" }));
   expect(result.current.snapshot.seekRange?.endSeconds).toBe(1200);
   expect(result.current.snapshot.position).toBe(300);
-  act(() => { result.current.seekTo(360); result.current.flushSeek(); });
+  act(() => {
+    result.current.seekTo(360);
+    result.current.flushSeek();
+  });
   expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 360 }));
 });
 
@@ -2395,7 +2560,9 @@ test("finite terminal errors stay in automatic recovery with continuous reconnec
   const engine = playerMock.instances[0];
 
   for (let round = 0; round < 5; round++) {
-    act(() => engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }));
+    act(() =>
+      engine.emit({ type: "error", code: "FINITE_FORMAT_UNSUPPORTED", warmKind: null }),
+    );
     expect(result.current.snapshot.fault).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(1000));
   }

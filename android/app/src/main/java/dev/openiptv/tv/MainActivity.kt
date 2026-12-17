@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
             else -> {
                 if (command.optLong("session") != engine.session) return
                 when (command.optString("action")) {
+                    "quality" -> engine.setQuality(command)
                     "track" -> engine.selectTrack(
                         command.optString("kind"),
                         if (command.isNull("index")) null else command.optInt("index", -1),

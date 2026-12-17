@@ -7,7 +7,12 @@ import {
   type PairingSessionView,
 } from "./deviceAccess";
 import { mutateRemoteLineup, queryRemoteLineup } from "./lineupProtocol";
-import { applyRemoteCommand, remoteSnapshot, type CommandRequest } from "./remoteProtocol";
+import {
+  applyRemoteCommand,
+  queryRemotePlaylistSource,
+  remoteSnapshot,
+  type CommandRequest,
+} from "./remoteProtocol";
 import {
   createDirectRemoteTransport,
   isPrivateIPv4,
@@ -228,6 +233,24 @@ export async function routeRemoteRequest(request: RemoteRequest): Promise<Remote
     if (request.method !== "GET") return json(405, { error: "methodNotAllowed" });
     if (!(await authorised(request))) return json(401, { error: "unauthorised" });
     return json(200, remoteSnapshot());
+  }
+  if (request.path === "/api/v1/playlist/source") {
+    if (!validJsonPost(request)) return json(415, { error: "jsonRequired" });
+    if (!(await authorised(request))) return json(401, { error: "unauthorised" });
+    const result = queryRemotePlaylistSource(parseJson(request.body));
+    const status = result.ok
+      ? 200
+      : result.reason === "conflict"
+        ? 409
+        : result.reason === "notFound"
+          ? 404
+          : 400;
+    return json(
+      status,
+      !result.ok && result.reason === "conflict"
+        ? { ...result, snapshot: remoteSnapshot() }
+        : result,
+    );
   }
   if (request.path === "/api/v1/lineup/query" || request.path === "/api/v1/lineup/mutation") {
     if (!validJsonPost(request)) return json(415, { error: "jsonRequired" });
@@ -466,7 +489,8 @@ export function startRemoteAccess(): void {
     } else if (message.type === "request") {
       const request = message as unknown as WorkerRequest;
       void routeSafely(request).then((response) => {
-        if (worker === owned) owned.postMessage({ type: "response", id: request.id, ...response });
+        if (worker === owned)
+          owned.postMessage({ type: "response", id: request.id, ...response });
       });
     }
   };

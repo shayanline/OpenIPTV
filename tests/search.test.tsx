@@ -292,7 +292,7 @@ test("search is opened from the title bar and puts the cursor in the field", asy
   await openSearch();
 
   assert.ok(field(), "the field replaced the channel column's heading");
-  assert.equal(document.activeElement, field(), "and it has the keyboard");
+  assert.equal(document.activeElement === field(), true, "and it has the keyboard");
 });
 
 test("typing filters the column to the channels whose names match", async () => {
@@ -386,13 +386,13 @@ test("down leaves the field for the results, and up comes back to it", async () 
 
   fieldKey(KEY.DOWN);
   assert.equal(selected(), "Alpha News", "down goes to the first result");
-  assert.notEqual(document.activeElement, field(), "and the keyboard goes away with it");
+  assert.equal(document.activeElement === field(), false, "and the keyboard goes away with it");
 
   press(KEY.UP);
   await settle(0);
   assert.equal(
-    document.activeElement,
-    field(),
+    document.activeElement === field(),
+    true,
     "up from the first result returns to the field",
   );
 });
@@ -448,7 +448,7 @@ test("channel arrows continue from the channel selected in Search", async () => 
   assert.equal(played[played.length - 1], "http://example.invalid/d.m3u8");
 });
 
-test("left and right belong to the caret while the keyboard has the field", async () => {
+test("Live Search keeps interior caret navigation and reaches Clear at the edge", async () => {
   /*
    * The one that would be most annoying to get wrong. A viewer correcting the third letter of a
    * channel name presses left, and if that walked into the category rail the field would lose
@@ -457,11 +457,21 @@ test("left and right belong to the caret while the keyboard has the field", asyn
   await mountApp(PLAYLIST);
   await openSearch();
   await type("alpha");
+  field()!.setSelectionRange(2, 2);
 
   press(KEY.LEFT);
-  assert.equal(document.activeElement, field(), "left did not leave the field");
+  assert.equal(document.activeElement === field(), true, "left did not leave the field");
   press(KEY.RIGHT);
-  assert.equal(document.activeElement, field(), "and neither did right");
+  assert.equal(document.activeElement === field(), true, "and neither did right");
+
+  field()!.setSelectionRange(5, 5);
+  press(KEY.RIGHT);
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Clear");
+  press(KEY.ENTER);
+  await settle(0);
+  expect(field()?.value).toBe("");
+  expect(document.activeElement === field()).toBe(true);
+  expect(screen.getByText("Type a channel or category name.")).toBeTruthy();
 });
 
 test("digits are text in the field rather than a channel number", async () => {
@@ -525,7 +535,7 @@ test("left on an empty field enters application navigation", async () => {
   await settle(0);
 
   expect(document.querySelector(".app-navigation.expanded")).toBeTruthy();
-  assert.notEqual(document.activeElement, field(), "and the keyboard has gone with it");
+  assert.equal(document.activeElement === field(), false, "and the keyboard has gone with it");
 });
 
 test("Search replaces browsing categories with matches and Back restores the exact origin", async () => {
@@ -580,7 +590,7 @@ test("Enter while typing stays in the field and Down then Enter still opens a re
   // same results and nothing played.
   fieldKey(KEY.ENTER);
   await settle(0);
-  assert.equal(document.activeElement, field());
+  assert.equal(document.activeElement === field(), true);
   assert.equal(field()!.value, value);
   assert.deepEqual(rows(), names);
   assert.equal(played.length, before);
@@ -588,7 +598,7 @@ test("Enter while typing stays in the field and Down then Enter still opens a re
   // The remote's Enter is inert the same way.
   press(KEY.ENTER);
   await settle(0);
-  assert.equal(document.activeElement, field());
+  assert.equal(document.activeElement === field(), true);
   assert.equal(field()!.value, value);
   assert.deepEqual(rows(), names);
   assert.equal(played.length, before);
@@ -596,7 +606,7 @@ test("Enter while typing stays in the field and Down then Enter still opens a re
   // Down reaches the results and Enter there still activates the first one.
   press(KEY.DOWN);
   await settle(0);
-  assert.notEqual(document.activeElement, field());
+  assert.equal(document.activeElement === field(), false);
   press(KEY.ENTER);
   await settle(0);
   assert.ok(played.length > before, "the result played");

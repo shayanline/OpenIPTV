@@ -27,6 +27,8 @@ export type PlaybackDeckFocus =
   | "play-pause"
   | "next"
   | "audio"
+  | "options"
+  | "quality"
   | "subtitles";
 
 export type PlaybackDeckAction = Exclude<PlaybackDeckFocus, "seek">;
@@ -45,6 +47,8 @@ export interface PlaybackDeckMetadata {
   currentStart?: number;
   currentEnd?: number;
   nextProgramme?: string;
+  nextStart?: number;
+  nextEnd?: number;
 }
 
 export interface PlaybackDeckProps {
@@ -56,6 +60,7 @@ export interface PlaybackDeckProps {
   canPause: boolean;
   /** Live only: whether loaded programme data enables Guide. */
   hasGuide: boolean;
+  hasQuality: boolean;
   hasAudio: boolean;
   hasSubtitles: boolean;
   /** The active cue follows the panel's real top edge rather than a fixed height offset. */
@@ -93,6 +98,8 @@ const CONTROLS: Record<PlaybackDeckAction, { icon: IconName; key: MessageKey }> 
   "play-pause": { icon: "play", key: "common.playPause" },
   next: { icon: "next", key: "common.next" },
   audio: { icon: "audio", key: "deck.audio" },
+  options: { icon: "sliders", key: "settings.playback" },
+  quality: { icon: "quality", key: "quality.title" },
   subtitles: { icon: "subtitles", key: "deck.subtitles" },
 };
 
@@ -114,6 +121,7 @@ export function PlaybackDeck({
   focus,
   canPause,
   hasGuide,
+  hasQuality,
   hasAudio,
   hasSubtitles,
   subtitleCue = "",
@@ -133,7 +141,8 @@ export function PlaybackDeck({
   const { t, direction, locale, time } = useLocale();
   const live = metadata.kind === "live";
   const seekOwner = snapshot.target
-    ? `${snapshot.target.playlistId}:${snapshot.target.id}:${snapshot.target.url}` : targetKey;
+    ? `${snapshot.target.playlistId}:${snapshot.target.id}:${snapshot.target.url}`
+    : targetKey;
   const rememberedRange = useRef({
     owner: seekOwner,
     range: snapshot.seekRange,
@@ -150,8 +159,11 @@ export function PlaybackDeck({
   }
   if (snapshot.position !== null) rememberedRange.current.position = snapshot.position;
   const range = snapshot.seekRange ?? (!live ? rememberedRange.current.range : null);
-  const seekable = !!range &&
-    snapshot.phase !== "idle" && snapshot.phase !== "ended" && snapshot.phase !== "failed";
+  const seekable =
+    !!range &&
+    snapshot.phase !== "idle" &&
+    snapshot.phase !== "ended" &&
+    snapshot.phase !== "failed";
   const connecting =
     snapshot.phase === "connecting" ||
     snapshot.phase === "rebuffering" ||
@@ -166,9 +178,6 @@ export function PlaybackDeck({
   );
   const [hasDraft, setHasDraft] = useState(incomingDraft);
   const confirmedTarget = useRef<number | undefined>(undefined);
-  const confirmedSeek =
-    confirmedTarget.current !== undefined && (seeking !== false || connecting);
-  const activeSeek = !!seeking || confirmedSeek;
   const incomingPreview = useRef(seekPreview);
 
   const closeTimer = useRef(0);
@@ -338,6 +347,21 @@ export function PlaybackDeck({
   const liveBadge = snapshot.phase === "playing" && live && !showGoLive;
   const canTogglePlayback = canPause && snapshot.phase !== "failed";
 
+  const programmeTime = (start: number | undefined, end: number | undefined) =>
+    start !== undefined && end !== undefined
+      ? [new Date(start * 1000), new Date(end * 1000)].map((at) => time(at)).join(" - ")
+      : "";
+  const programmeWindow = programmeTime(metadata.currentStart, metadata.currentEnd);
+  const nextProgrammeWindow = programmeTime(metadata.nextStart, metadata.nextEnd);
+  const currentProgramme = metadata.currentProgramme ?? "";
+  const nextProgramme = metadata.nextProgramme ?? "";
+  const hasProgrammes = !!(
+    currentProgramme ||
+    programmeWindow ||
+    nextProgramme ||
+    nextProgrammeWindow
+  );
+
   /* Leading context action, centred transport and trailing track and Guide actions, in focus order.
      Guide keeps its place while programme data loads, but cannot be focused or activated. */
   const [lead, mid, tail, controls] = useMemo((): [
@@ -348,23 +372,32 @@ export function PlaybackDeck({
   ] => {
     const head: PlaybackDeckAction[] = live ? (showGoLive ? ["go-live"] : []) : ["details"];
     const centre: PlaybackDeckAction[] = ["previous", "play-pause", "next"];
-    const end: PlaybackDeckAction[] = [
-      "audio",
-      "subtitles",
-      ...(live ? (["guide"] as const) : []),
-    ];
+    const end: PlaybackDeckAction[] =
+      live && hasProgrammes
+        ? ["options", "guide"]
+        : ["quality", "audio", "subtitles", ...(live ? (["guide"] as const) : [])];
     return [head, centre, end, [...head, ...centre, ...end]];
-  }, [live, showGoLive]);
+  }, [hasProgrammes, live, showGoLive]);
 
   const disabled = useCallback(
     (control: PlaybackDeckAction) =>
       (control === "guide" && !hasGuide) ||
+      (control === "quality" && !hasQuality) ||
+      (control === "options" && !hasQuality && !hasAudio && !hasSubtitles) ||
       (control === "audio" && !hasAudio) ||
       (control === "subtitles" && !hasSubtitles) ||
       (control === "previous" && !previousEnabled) ||
       (control === "next" && !nextEnabled) ||
       (control === "play-pause" && !canTogglePlayback),
-    [hasGuide, hasAudio, hasSubtitles, canTogglePlayback, previousEnabled, nextEnabled],
+    [
+      hasGuide,
+      hasQuality,
+      hasAudio,
+      hasSubtitles,
+      canTogglePlayback,
+      previousEnabled,
+      nextEnabled,
+    ],
   );
 
   const navigableControls = useMemo(
@@ -374,6 +407,22 @@ export function PlaybackDeck({
 
   useLayoutEffect(() => {
     if (focus === "seek" || navigableControls.includes(focus)) return;
+    if (
+      (focus === "quality" || focus === "audio" || focus === "subtitles") &&
+      navigableControls.includes("options")
+    ) {
+      onFocus("options");
+      return;
+    }
+    if (focus === "options") {
+      const replacement = navigableControls.find(
+        (control) => control === "quality" || control === "audio" || control === "subtitles",
+      );
+      if (replacement) {
+        onFocus(replacement);
+        return;
+      }
+    }
     const available = navigableControls.includes("play-pause")
       ? "play-pause"
       : navigableControls[0];
@@ -429,11 +478,8 @@ export function PlaybackDeck({
         event.preventDefault();
       if (code === KEY.BACK || code === KEY.ESC) {
         if (event.repeat) return;
-        const dismissSeek =
-          hasDraft ||
-          (confirmedTarget.current !== undefined && (seeking !== false || connecting));
         cancelDraft();
-        if (dismissSeek) onFocus("seek");
+        if (hasDraft) onFocus("seek");
         else onClose();
         return;
       }
@@ -465,7 +511,7 @@ export function PlaybackDeck({
           if (amount) moveTarget(direction * amount);
         } else if (code === KEY.ENTER && !event.repeat) {
           if (hasDraft) commitTarget(targetRef.current, true);
-          else if (canTogglePlayback && !activeSeek) onAction("play-pause");
+          else if (canTogglePlayback) onAction("play-pause");
         }
         return;
       }
@@ -513,7 +559,6 @@ export function PlaybackDeck({
     onFocus,
     onAction,
     canTogglePlayback,
-    activeSeek,
     seeking,
     connecting,
     seekable,
@@ -529,21 +574,12 @@ export function PlaybackDeck({
     if (!disabled(control)) onAction(control);
   };
 
-  const programmeWindow =
-    metadata.currentStart !== undefined && metadata.currentEnd !== undefined
-      ? [new Date(metadata.currentStart * 1000), new Date(metadata.currentEnd * 1000)]
-          .map((at) => time(at))
-          .join(" - ")
-      : "";
   const title = metadata.title;
   /*
    * The current title and the programme window stay on the same row but are separate
    * elements: only the title maps to the banner's Now part for the expansion, while the
    * time is new content that fades in with everything else.
    */
-  const currentProgramme = metadata.currentProgramme ?? "";
-  const nextProgramme = metadata.nextProgramme ?? "";
-  const hasProgrammes = !!(currentProgramme || programmeWindow || nextProgramme);
 
   /*
    * What the expansion may and may not follow. The identity of the displayed metadata is
@@ -599,10 +635,9 @@ export function PlaybackDeck({
 
   const inlineStartArrow = rtl ? "\u2192" : "\u2190";
   const inlineEndArrow = rtl ? "\u2190" : "\u2192";
-  const cancelableSeek = pendingSeek || confirmedSeek;
   const closeKeys =
     focus === "seek" ? ["\u2191"] : seekable ? ["\u2193"] : ["\u2191", "\u2193"];
-  if (!cancelableSeek) closeKeys.push("Return");
+  if (!pendingSeek) closeKeys.push("Return");
   const seekKeys =
     focus === "seek" && seekable && range
       ? [
@@ -610,18 +645,20 @@ export function PlaybackDeck({
           ...(target < range.endSeconds || showGoLive ? [inlineEndArrow] : []),
         ]
       : [];
-  const seekToggle = focus === "seek" && canTogglePlayback && !activeSeek;
+  const seekToggle = focus === "seek" && canTogglePlayback;
   const hintItems = [
     ...(seekKeys.length ? [{ keys: seekKeys, label: t("deck.seek") }] : []),
     ...(pendingSeek || seekToggle || navigableControls.includes(focus as PlaybackDeckAction)
-      ? [{
-          keys: ["OK"],
-          label: t(
-            pendingSeek ? "deck.seek" : seekToggle ? "common.playPause" : "common.select",
-          ),
-        }]
+      ? [
+          {
+            keys: ["OK"],
+            label: t(
+              pendingSeek ? "deck.seek" : seekToggle ? "common.playPause" : "common.select",
+            ),
+          },
+        ]
       : []),
-    ...(cancelableSeek ? [{ keys: ["Return"], label: t("common.cancel") }] : []),
+    ...(pendingSeek ? [{ keys: ["Return"], label: t("common.cancel") }] : []),
     { keys: closeKeys, label: t("common.close") },
   ];
 
@@ -774,13 +811,20 @@ export function PlaybackDeck({
                         )}
                       </div>
                     )}
-                    {nextProgramme && (
-                      <Text
-                        value={nextProgramme}
-                        className="deck-programme-next"
-                        marquee
-                        active
-                      />
+                    {(nextProgramme || nextProgrammeWindow) && (
+                      <div className="deck-programme-next">
+                        {nextProgramme && (
+                          <Text
+                            value={nextProgramme}
+                            className="deck-programme-title"
+                            marquee
+                            active
+                          />
+                        )}
+                        {nextProgrammeWindow && (
+                          <span className="deck-programme-time">{nextProgrammeWindow}</span>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
