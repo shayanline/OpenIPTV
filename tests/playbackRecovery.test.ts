@@ -318,6 +318,21 @@ describe("timers", () => {
     expect(lastState(h).statusVisible).toBe(true);
   });
 
+  test.each([false, true])(
+    "requested quality buffering appears immediately when already buffering is %s",
+    (alreadyBuffering) => {
+      const h = makeHarness();
+      h.coordinator.select(session());
+      h.coordinator.playing();
+      if (alreadyBuffering) h.coordinator.bufferingStarted();
+      h.coordinator.bufferingStarted(true);
+      expect(lastState(h)).toMatchObject({ stage: "buffering", statusVisible: true });
+      h.coordinator.bufferingEnded();
+      vi.advanceTimersByTime(1500);
+      expect(lastState(h).statusVisible).toBe(false);
+    },
+  );
+
   test("reported buffering gets the greater of twenty seconds or twice the segment duration, capped at forty five", async () => {
     const direct = makeHarness();
     direct.coordinator.select(session("one", { segmentSeconds: 3 }));

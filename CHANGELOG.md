@@ -2,6 +2,13 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.3.2
+
+- Samsung quality switches preserve playback while preparing the replacement stream and show buffering immediately.
+- Playback information stays current when adaptive streams change resolution.
+- Auto screen fit uses the correct picture dimensions for lower resolution Live channels.
+- Audio and Quality controls are disabled when no alternative tracks or renditions are available.
+
 ## 2.3.1
 
 - Playback controls remember quality choices for each channel, movie or episode, while supported players keep playback running during quality changes. Settings adds Adaptive, Highest and Lowest defaults.

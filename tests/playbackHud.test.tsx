@@ -499,6 +499,15 @@ test.each([
           label: "English",
           selected: true,
         },
+        {
+          id: "audio-fr",
+          identity: "audio-fr",
+          engineIndex: 1,
+          kind: "audio",
+          language: "fr",
+          label: "French",
+          selected: false,
+        },
       ],
     });
     await play();
@@ -526,6 +535,15 @@ test("Back returns from an EPG track picker to its grouped menu and then the dec
         language: "en",
         label: "English",
         selected: true,
+      },
+      {
+        id: "audio-fr",
+        identity: "audio-fr",
+        engineIndex: 1,
+        kind: "audio",
+        language: "fr",
+        label: "French",
+        selected: false,
       },
     ],
     fetchImplementation: async (input) => {

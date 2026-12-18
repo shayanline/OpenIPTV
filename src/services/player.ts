@@ -22,7 +22,14 @@ import {
 } from "./playbackTracks";
 import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
 import { prefersNativeHls } from "./tvPlatform";
-import { pixelAspectRatio, resolveFit, type Fit, type ResolvedFit } from "./playbackFit";
+import {
+  autoLiveVideoRect,
+  pixelAspectRatio,
+  resolveFit,
+  type Fit,
+  type ResolvedFit,
+  type VideoShape,
+} from "./playbackFit";
 import {
   fetchMatroskaTracks,
   supplementMatroskaTracks,
@@ -44,6 +51,10 @@ export type { Fit } from "./playbackFit";
  */
 const loadHls = loadHlsLibrary;
 const HLS_BANDWIDTH_MAX_AGE_MS = 120_000;
+const qualityPaint = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
 
 /**
  * One play/stop interface over native TV players and browser video.
@@ -74,9 +85,8 @@ interface AVPlayListener {
    * PLAYER_MSG_HTTP_ERROR_CODE carries the status the server actually returned. Without it a
    * refusal and a dead host are both PLAYER_ERROR_CONNECTION_FAILED, and the viewer is told
    * "the TV could not reach this channel's server" when the truth was a 403 and no amount of
-   * waiting will help. The other events are resolution and bitrate changes during adaptive
-   * playback, which are worth having later for a badge that reports what is playing rather
-   * than what the playlist claims.
+   * waiting will help. Resolution and bitrate events also keep adaptive playback metadata
+   * current when the firmware retains the initial stream dimensions.
    */
   onevent?: (id: string, data: string) => void;
   onsubtitlechange?: (duration: number, text: string) => void;
@@ -155,7 +165,7 @@ declare global {
   interface Window {
     webapis?: {
       avplay?: AVPlay;
-      avplaystore?: { getPlayer(): { avplay: AVPlay } };
+      avplaystore?: { getPlayer(): AVPlay };
       network?: {
         getIp?: () => string;
         isConnectedToGateway?: () => boolean;
@@ -173,7 +183,7 @@ declare global {
 
 interface NativePlayerLease {
   player: AVPlay;
-  leased: boolean;
+  release(): void;
 }
 
 interface PlayerOptions {
@@ -183,7 +193,7 @@ interface PlayerOptions {
   staging?: boolean;
 }
 
-const nativeQualityPlayers = new WeakMap<object, NativePlayerLease[]>();
+const nativeQualityPlayers = new WeakMap<object, Set<AVPlay>>();
 
 export interface PlayerOpenRequest {
   url: string;
@@ -206,7 +216,7 @@ export interface PlaybackClock {
 }
 
 export type PlayerEvent =
-  | { type: "buffering-start" }
+  | { type: "buffering-start"; reason?: "quality" }
   | { type: "buffering-progress"; percent: number }
   | { type: "buffering-complete" }
   | { type: "playing" }
@@ -547,7 +557,7 @@ export class Player {
   private muted = false;
   private muteBeforeSettings: boolean | null = null;
   private switches = 0;
-  private lastBitrate = "";
+  private lastBitrate = 0;
   private lastLevel = -1;
   private browserCodecs: { audio?: string; video?: string } = {};
   private frameSample: { total: number; at: number } | null = null;
@@ -573,6 +583,7 @@ export class Player {
   private nativeClock: PlaybackClock | null = null;
   private nativeStats: PlaybackStats | null = null;
   private nativeResolution: { width: number; height: number } | null = null;
+  private nativeDisplayRect = "";
   private nativeReleasePending = false;
   private sourceUrl = "";
   private openRequest: PlayerOpenRequest | null = null;
@@ -580,6 +591,7 @@ export class Player {
   private defaultQuality: StreamQualityMode = "adaptive";
   private qualityRenditions: StreamRendition[] = [];
   private qualityLoading = false;
+  private qualityBuffering = false;
   private qualityUnavailable = false;
   private qualityClock: PlaybackClock | null = null;
   private qualityLiveOffset: number | null = null;
@@ -628,7 +640,7 @@ export class Player {
   }
 
   private avplay(): AVPlay | undefined {
-    return this.options.nativeLease?.player ?? window.webapis?.avplay;
+    return this.options.nativeLease ? this.options.nativeLease.player : window.webapis?.avplay;
   }
 
   private emit(e: PlayerEvent) {
@@ -869,7 +881,7 @@ export class Player {
     this.engineLiveEdge = null;
     this.subtitlesEnabled = true;
     this.switches = 0;
-    this.lastBitrate = "";
+    this.lastBitrate = 0;
     this.lastLevel = -1;
     this.frameSample = null;
     this.sourceUrl = url;
@@ -1006,6 +1018,7 @@ export class Player {
       // The rect is always in a 1920x1080 space whatever the panel or the app resolution,
       // and letterbox keeps a channel of any aspect from being stretched to fill it.
       av.setDisplayRect(0, 0, 1920, 1080);
+      this.nativeDisplayRect = "0,0,1920,1080";
       this.refreshFit();
 
       const quality = this.effectiveQuality();
@@ -1116,8 +1129,14 @@ export class Player {
             if (this.fit === "auto") this.refreshFit();
           }
           if (event === "PLAYER_MSG_BITRATE_CHANGE") {
-            if (this.lastBitrate && this.lastBitrate !== value) this.switches += 1;
-            this.lastBitrate = value;
+            const bitrate = Number(value.replace(/^BITRATE\s*:\s*/i, ""));
+            if (Number.isFinite(bitrate) && bitrate > 0) {
+              if (this.lastBitrate && this.lastBitrate !== bitrate) {
+                this.switches += 1;
+                this.nativeResolution = null;
+              }
+              this.lastBitrate = bitrate;
+            }
           }
           if (
             event === "PLAYER_MSG_RESOLUTION_CHANGED" ||
@@ -1149,7 +1168,7 @@ export class Player {
             if (this.deferAVPlay("quality-prepare", completePreparation)) return;
             this.avPlayPreparing = false;
             this.readAvPlayQualities(av);
-            if (!this.qualityRenditions.length) this.requestQualities();
+            if (this.qualityRenditions.length <= 1) this.requestQualities();
             const selected = renditionForQuality(
               this.qualityRenditions,
               this.effectiveQuality(),
@@ -1244,28 +1263,30 @@ export class Player {
    * Both engines accept this mid playback, which is what makes it worth having as a setting
    * rather than something that only takes effect on the next channel.
    */
-  private effectiveFit(): ResolvedFit {
+  private nativeVideoShape(): VideoShape {
+    try {
+      const av = this.avplay();
+      const state = av?.getState();
+      if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state))
+        return {};
+      const track = av?.getCurrentStreamInfo?.().find((item) => item.type === "VIDEO");
+      const info = track ? streamInfo(track.extra_info) : {};
+      return {
+        width: this.nativeResolution?.width ?? finite(info.width),
+        height: this.nativeResolution?.height ?? finite(info.height),
+        pixelAspectRatio: pixelAspectRatio(info.pixelaspectratio ?? info.par ?? info.sar),
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  private effectiveFit(shape?: VideoShape): ResolvedFit {
     if (this.fit !== "auto") return this.fit;
     if (this.mode === "finite") return "fit";
     if (this.android)
       return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
-    if (onTizen()) {
-      try {
-        const av = this.avplay();
-        const state = av?.getState();
-        if (this.nativeSeek || !state || !["READY", "PLAYING", "PAUSED"].includes(state))
-          return "fit";
-        const track = av?.getCurrentStreamInfo?.().find((item) => item.type === "VIDEO");
-        const info = track ? streamInfo(track.extra_info) : {};
-        return resolveFit(this.fit, this.mode, {
-          width: this.nativeResolution?.width ?? finite(info.width),
-          height: this.nativeResolution?.height ?? finite(info.height),
-          pixelAspectRatio: pixelAspectRatio(info.pixelaspectratio ?? info.par ?? info.sar),
-        });
-      } catch {
-        return resolveFit(this.fit, this.mode, {});
-      }
-    }
+    if (onTizen()) return resolveFit(this.fit, this.mode, shape ?? this.nativeVideoShape());
     return resolveFit(
       this.fit,
       this.mode,
@@ -1283,20 +1304,33 @@ export class Player {
     return width > 0 && height > 0 ? width / height : 16 / 9;
   }
 
-  private refreshFit = () => this.setFit(this.fit);
+  private refreshFit = () => {
+    if (!this.options.staging) this.setFit(this.fit);
+  };
 
   setFit(fit: Fit) {
     this.fit = fit;
     if (onTizen() && this.deferAVPlay("fit", () => this.setFit(fit))) return;
-    const effective = this.effectiveFit();
+    const shape = onTizen() && fit === "auto" && this.mode === "live"
+      ? this.nativeVideoShape()
+      : undefined;
+    const effective = this.effectiveFit(shape);
     if (this.android) {
       this.android.command("fit", { fit: effective });
       return;
     }
     if (onTizen()) {
       try {
-        this.avplay()?.setDisplayMethod?.(
-          fit === "auto" && effective === "stretch"
+        const av = this.avplay();
+        const autoRect = shape ? autoLiveVideoRect(shape) : null;
+        const rect = autoRect ?? { x: 0, y: 0, width: 1920, height: 1080 };
+        const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+        if (av && key !== this.nativeDisplayRect) {
+          av.setDisplayRect(rect.x, rect.y, rect.width, rect.height);
+          this.nativeDisplayRect = key;
+        }
+        av?.setDisplayMethod?.(
+          autoRect
             ? "PLAYER_DISPLAY_MODE_FULL_SCREEN"
             : AVPLAY_MODE[effective],
         );
@@ -1922,10 +1956,22 @@ export class Player {
   }
 
   private publishQualities(reopening = false): void {
+    const buffering =
+      this.nativeQualityFrame !== 0 ||
+      this.handover.preparing ||
+      (this.qualityBuffering && this.avPlayPreparing);
+    if (buffering !== this.qualityBuffering) {
+      this.qualityBuffering = buffering;
+      this.emit(
+        buffering
+          ? { type: "buffering-start", reason: "quality" }
+          : { type: "buffering-complete" },
+      );
+    }
     this.emit({
       type: "qualities",
       renditions: this.getQualityRenditions(),
-      loading: this.qualityLoading,
+      loading: this.qualityLoading || buffering,
       unavailable:
         this.qualityUnavailable ||
         (typeof this.qualityChoice === "object" &&
@@ -1982,7 +2028,31 @@ export class Player {
     } catch {
       // Manifest metadata can still describe variants when firmware omits the bitrate list.
     }
-    if (bitrates.length && (!this.nativeQualityBitrate || !this.qualityRenditions.length)) {
+    const variants = this.manifestVariants.filter(
+      (variant) =>
+        variant.bitrate || variant.averageBitrate || (variant.width && variant.height),
+    );
+    if (variants.length && variants.length >= bitrates.length) {
+      this.qualityRenditions = variants.slice(0, 512).map((variant, engineIndex) => {
+        const bitrate =
+          bitrates.find(
+            (value) => value === variant.bitrate || value === variant.averageBitrate,
+          ) ??
+          variant.bitrate ??
+          variant.averageBitrate ??
+          0;
+        return {
+          id: `avplay-${engineIndex}-${bitrate}`,
+          engineIndex,
+          width: variant.width ?? 0,
+          height: variant.height ?? 0,
+          bitrate,
+        };
+      });
+    } else if (
+      bitrates.length &&
+      (!this.nativeQualityBitrate || !this.qualityRenditions.length)
+    ) {
       this.qualityRenditions = bitrates.map((bitrate, engineIndex) => ({
         id: `avplay-${bitrate}`,
         engineIndex,
@@ -1990,27 +2060,23 @@ export class Player {
         height: 0,
         bitrate,
       }));
-    } else if (!this.qualityRenditions.length && this.manifestVariants.length) {
-      this.qualityRenditions = this.manifestVariants
-        .slice(0, 512)
-        .map((variant, engineIndex) => ({
-          id: `avplay-${engineIndex}`,
-          engineIndex,
-          width: variant.width ?? 0,
-          height: variant.height ?? 0,
-          bitrate: variant.bitrate ?? variant.averageBitrate ?? 0,
-        }));
     }
     this.qualityRenditions = this.qualityRenditions.map((rendition) => {
-      if (!this.manifestVariants.length) return rendition;
-      const variant = this.manifestVariants.reduce((best, candidate) => {
-        const distance = (item: HlsRange) =>
-          Math.min(
-            Math.abs((item.bitrate ?? Infinity) - rendition.bitrate),
-            Math.abs((item.averageBitrate ?? Infinity) - rendition.bitrate),
-          );
-        return distance(candidate) < distance(best) ? candidate : best;
-      });
+      if (rendition.width && rendition.height) return rendition;
+      const matching = variants.filter(
+        (variant) =>
+          variant.bitrate === rendition.bitrate ||
+          variant.averageBitrate === rendition.bitrate,
+      );
+      const variant = matching[0];
+      if (
+        !variant ||
+        matching.some(
+          (candidate) =>
+            candidate.width !== variant.width || candidate.height !== variant.height,
+        )
+      )
+        return rendition;
       return {
         ...rendition,
         width: variant.width ?? 0,
@@ -2102,6 +2168,8 @@ export class Player {
       this.handover.cancel();
       this.qualityLoading = false;
     }
+    cancelAnimationFrame(this.nativeQualityFrame);
+    this.nativeQualityFrame = 0;
     this.qualityNeedsHandover = false;
     this.qualityUnavailable = false;
     this.qualityChoice = choice;
@@ -2206,20 +2274,18 @@ export class Player {
   private prepareQualityHandover(): boolean {
     const request = this.openRequest;
     if (!request || !this.options.replaced || this.held || this.avPlayPreparing) return false;
+    const generation = this.generation;
     const started = this.handover.prepare(() => {
       let lease: NativePlayerLease | undefined;
       if (onTizen()) {
         const store = window.webapis?.avplaystore;
         if (!store) return null;
-        const players = nativeQualityPlayers.get(store) ?? [];
+        const players = nativeQualityPlayers.get(store) ?? new Set<AVPlay>();
         nativeQualityPlayers.set(store, players);
-        lease = players.find((entry) => !entry.leased);
-        if (!lease) {
-          if (players.length >= 2) return null;
-          lease = { player: store.getPlayer().avplay, leased: false };
-          players.push(lease);
-        }
-        lease.leased = true;
+        if (players.size >= 2) return null;
+        const player = store.getPlayer();
+        players.add(player);
+        lease = { player, release: () => players.delete(player) };
       } else if (!this.video?.parentElement) return null;
 
       let ready!: () => void;
@@ -2272,6 +2338,12 @@ export class Player {
         candidate.qualityRenditions = this.getQualityRenditions();
         candidate.manifestVariants = this.manifestVariants.slice();
         candidate.manifestProbed = this.manifestVariants.length > 0;
+        const candidateGeneration = candidate.generation;
+        const current = () =>
+          generation === this.generation &&
+          candidateGeneration === candidate.generation &&
+          !this.held &&
+          !candidate.failed;
         return {
           ready: prepared,
           dispose,
@@ -2295,7 +2367,7 @@ export class Player {
             };
             await readyVideo();
             for (let attempt = 0; attempt < 3; attempt += 1) {
-              if (this.held || candidate.failed) return false;
+              if (!current()) return false;
               const from = this.getClock();
               const to = candidate.getClock();
               let position = from.position;
@@ -2329,17 +2401,18 @@ export class Player {
               if (!(await candidate.seekTo(Math.max(0, position)))) return false;
               await readyVideo();
             }
-            return !this.held && !candidate.failed;
+            if (onTizen()) {
+              // Native activation and decoder retirement must not consume the same frame.
+              await qualityPaint();
+              if (!current() || !candidate.resumePlayback()) return false;
+              await qualityPaint();
+            }
+            return current();
           },
           commit: () => {
             candidate.options.staging = false;
-            if (onTizen() && !candidate.resumePlayback()) {
-              dispose();
-              this.qualityLoading = false;
-              this.qualityUnavailable = true;
-              this.publishQualities();
-              return;
-            }
+            candidate.fit = this.fit;
+            candidate.refreshFit();
             const sink = this.sink;
             this.sink = () => {};
             if (this.video) this.video.style.visibility = "hidden";
@@ -2367,7 +2440,7 @@ export class Player {
     if (started) {
       this.qualityNeedsHandover = true;
       this.qualityLoading = true;
-      this.publishQualities(true);
+      this.publishQualities();
     }
     return started;
   }
@@ -2576,18 +2649,35 @@ export class Player {
 
       const width = finite(video.width);
       const height = finite(video.height);
+      const matching = this.manifestVariants.filter(
+        (variant) =>
+          this.lastBitrate > 0 &&
+          (variant.bitrate === this.lastBitrate ||
+            variant.averageBitrate === this.lastBitrate),
+      );
+      const rendition = matching[0];
+      const switched =
+        rendition?.width &&
+        rendition.height &&
+        matching.every(
+          (variant) =>
+            variant.width === rendition.width && variant.height === rendition.height,
+        )
+          ? rendition
+          : undefined;
       if (this.nativeResolution?.width === width && this.nativeResolution?.height === height) {
         this.nativeResolution = null;
       }
-      // Some firmware keeps the previous stream dimensions after announcing an adaptive switch.
-      stats.width = this.nativeResolution?.width ?? width;
-      stats.height = this.nativeResolution?.height ?? height;
+      // Samsung can announce only the new bitrate while retaining the initial dimensions.
+      stats.width = this.nativeResolution?.width ?? switched?.width ?? width;
+      stats.height = this.nativeResolution?.height ?? switched?.height ?? height;
       stats.videoCodec =
         String(video.fourcc ?? video.codec ?? video.codectype ?? "") || undefined;
       stats.audioCodec =
         String(audio.fourcc ?? audio.codec ?? audio.codectype ?? "") || undefined;
       stats.frameRate = finite(video.framerate);
-      stats.bitrate = finite(video.bitrate);
+      stats.bitrate = this.lastBitrate || finite(video.bitrate);
+      if (this.lastBitrate > 0) this.probeManifestDynamicRange();
       const engineRange = this.avPlayRange(av, currentVideo, video);
       stats.dynamicRange = engineRange;
       if (engineRange) stats.dynamicRangeSource = "engine";
@@ -2618,11 +2708,17 @@ export class Player {
       };
       stats.bandwidth = finite(property("CURRENT_BANDWIDTH"));
       const available = property("AVAILABLE_BITRATE") ?? "";
-      const levels = available
-        .split(/[|,]/)
-        .filter((value) => finite(value) !== undefined).length;
+      const levels = Math.max(
+        this.qualityRenditions.length,
+        availableNativeBitrates(available).length,
+      );
       if (levels) stats.levels = levels;
-      stats.level = finite(property("CURRENT_LEVEL"));
+      const active = this.qualityRenditions.filter(
+        (rendition) => rendition.bitrate === stats.bitrate,
+      );
+      const current =
+        active.length === 1 ? this.qualityRenditions.indexOf(active[0]) + 1 : undefined;
+      stats.level = finite(property("CURRENT_LEVEL")) ?? current;
       stats.bufferSeconds = finite(property("BUFFER_AHEAD"));
       stats.frameRate = finite(property("FRAME_RATE")) ?? stats.frameRate;
       const totalFrames = property("TOTAL_FRAMES");
@@ -2946,7 +3042,9 @@ export class Player {
         const av = this.avplay()!;
         const state = av.getState();
         if (state === "PLAYING") return true;
-        if (state !== "READY" && state !== "PAUSED") return false;
+        // PREBUFFER_MODE can finish in IDLE until play() activates the prepared decoder.
+        const prebuffered = state === "IDLE" && this.options.staging && !this.avPlayPreparing;
+        if (state !== "READY" && state !== "PAUSED" && !prebuffered) return false;
         const generation = this.generation;
         av.play();
         this.queueAvPlayAudio(av, generation);
@@ -2983,6 +3081,8 @@ export class Player {
     this.nativeClock = null;
     this.nativeStats = null;
     this.nativeResolution = null;
+    this.nativeDisplayRect = "";
+    this.lastBitrate = 0;
     this.browserCodecs = {};
     window.clearTimeout(this.nativeTrackTimer);
     this.nativeTrackTimer = undefined;
@@ -3009,6 +3109,7 @@ export class Player {
     this.openRequest = null;
     this.qualityRenditions = [];
     this.qualityLoading = false;
+    this.qualityBuffering = false;
     this.qualityClock = null;
     this.qualityLiveOffset = null;
     this.browserQualitySwitchable = false;
@@ -3040,6 +3141,7 @@ export class Player {
     if (this.deferAVPlay("stop", () => this.stopAVPlay(release))) return;
     const close = this.nativeReleasePending;
     this.nativeReleasePending = false;
+    const lease = this.options.nativeLease;
     const av = this.avplay()!;
     try {
       if (av.getState() !== "NONE") {
@@ -3048,12 +3150,14 @@ export class Player {
         } finally {
           if (close) av.close();
         }
+      } else if (close && lease) {
+        av.close();
       }
     } catch {
       // Closing an already closed player throws, which is not worth reporting.
     }
-    if (close && this.options.nativeLease) {
-      this.options.nativeLease.leased = false;
+    if (close && lease) {
+      lease.release();
       this.options.nativeLease = undefined;
     }
   }

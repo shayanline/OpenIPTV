@@ -345,17 +345,19 @@ test("Audio appears in the deck when multiple tracks exist", async () => {
   press(KEY.RIGHT);
   assert.ok(
     document.querySelector('[data-control="audio"]'),
-    "the deck offered Audio for one real choice",
+    "Audio is available for alternative tracks.",
   );
 });
 
-test("one available audio track exposes its drawer action", async () => {
+test("one available audio track keeps its drawer action disabled", async () => {
   await mountApp(PLAYLIST, {
     playerTracks: [track("audio", 0, "en", "English", true)],
   });
   press(KEY.ENTER);
   press(KEY.RIGHT);
-  expect(document.querySelector('[data-control="audio"]')).toBeTruthy();
+  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
+    true,
+  );
 });
 
 test("track buttons follow tracks that become available during playback", async () => {
@@ -373,11 +375,17 @@ test("track buttons follow tracks that become available during playback", async 
   tracks.push(track("audio", 0, "en", "English", true), track("subtitle", 1, "de", "Deutsch"));
   emitPlayback({ type: "tracks" });
   expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
-    false,
+    true,
   );
   expect(
     document.querySelector<HTMLButtonElement>('[data-control="subtitles"]')?.disabled,
   ).toBe(false);
+
+  tracks.push(track("audio", 1, "de", "Deutsch"));
+  emitPlayback({ type: "tracks" });
+  expect(document.querySelector<HTMLButtonElement>('[data-control="audio"]')?.disabled).toBe(
+    false,
+  );
 
   tracks.length = 0;
   emitPlayback({ type: "tracks" });
@@ -445,7 +453,10 @@ test.each([
 
 test("track drawer dismissal completes when no animation event arrives", async () => {
   await mountApp(PLAYLIST, {
-    playerTracks: [track("audio", 0, "en", "English", true)],
+    playerTracks: [
+      track("audio", 0, "en", "English", true),
+      track("audio", 1, "de", "Deutsch"),
+    ],
   });
   press(KEY.ENTER);
   press(KEY.RIGHT);

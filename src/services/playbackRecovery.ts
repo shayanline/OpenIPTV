@@ -552,11 +552,19 @@ export class PlaybackRecoveryCoordinator {
   }
 
   /** The engine says it is filling its buffer, which is only news after a picture. */
-  bufferingStarted(): void {
+  bufferingStarted(immediate = false): void {
     if (!this.session || this.offscreen || this.disposed || this.stage === "terminal") return;
-    if (this.stage === "buffering") return;
+    if (immediate) {
+      window.clearTimeout(this.statusTimer);
+      this.statusTimer = undefined;
+      this.statusVisible = true;
+    }
+    if (this.stage === "buffering") {
+      if (immediate) this.emit();
+      return;
+    }
     this.stage = "buffering";
-    this.armStatusDelay();
+    if (!immediate) this.armStatusDelay();
     // Before the first picture the startup limit still governs. The rebuffer limit exists
     // for a picture that was there and stopped refilling.
     if (this.seenPicture) this.armBufferLimit();

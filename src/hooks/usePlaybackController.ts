@@ -691,7 +691,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       if (eventToken.current !== tuneToken.current || holdingPreparation.current) return;
       switch (e.type) {
         case "buffering-start":
-          coordinator.current.bufferingStarted();
+          coordinator.current.bufferingStarted(e.reason === "quality");
           parts.current.phase = seenPicture.current ? "rebuffering" : "connecting";
           break;
         case "buffering-progress":
@@ -1664,6 +1664,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const requestQualities = useCallback(() => player.current?.requestQualities?.(), []);
+
+  useEffect(() => {
+    if (snapshot.target && qualityMetadata.unavailable) {
+      hooks.current.onMessage("quality.savedUnavailable");
+    }
+  }, [qualityMetadata.unavailable, snapshot.target]);
 
   const setMuted = useCallback((mute: boolean) => player.current?.setMuted(mute), []);
   const adjustVolume = useCallback((dir: 1 | -1) => player.current?.adjustVolume(dir), []);
