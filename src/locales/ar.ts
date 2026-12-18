@@ -306,6 +306,12 @@ export default {
   "quality.adaptive": "تكيفية",
   "quality.highest": "الأعلى",
   "quality.lowest": "الأدنى",
+  "quality.adaptiveHint":
+    "يضبط جودة الصورة واستهلاك البيانات تلقائياً بما يناسب اتصالك.",
+  "quality.highestHint":
+    "يحافظ على أعلى جودة صورة متاحة، مما قد يزيد استهلاك البيانات.",
+  "quality.lowestHint":
+    "يحافظ على أقل جودة صورة متاحة لتقليل استهلاك البيانات.",
   "quality.useSettings": "استخدام الإعدادات",
   "quality.defaultHint": "تتجاوز الخيارات المحفوظة هذا الإعداد. يثبت الأعلى والأدنى الجودة.",
   "quality.unavailable": "اختيار الدقة غير متاح لهذا البث.",

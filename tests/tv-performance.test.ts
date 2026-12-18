@@ -534,11 +534,15 @@ it("uses native timing without hls.js while preserving controlled prepare and ca
   ).__openiptvTvFaults;
   if (!av) throw new Error("Missing native timing shim");
   const ready = vi.fn();
+  const clock = vi.fn();
   av.open("http://media.example/live.m3u8");
+  av.setListener({ oncurrentplaytime: clock });
   av.prepareAsync(ready, vi.fn());
   await vi.advanceTimersByTimeAsync(100);
   expect(ready).toHaveBeenCalledTimes(1);
+  expect(clock).not.toHaveBeenCalled();
   av.play();
+  expect(clock).toHaveBeenCalledExactlyOnceWith(0);
   now = 500;
   expect(av.getCurrentTime()).toBe(500);
   expect(hls).not.toHaveBeenCalled();

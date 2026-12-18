@@ -512,6 +512,12 @@ export default {
   "quality.adaptive": "Adaptive",
   "quality.highest": "Highest",
   "quality.lowest": "Lowest",
+  "quality.adaptiveHint":
+    "Automatically adjusts picture quality and data use to match your connection.",
+  "quality.highestHint":
+    "Keeps the highest available picture quality, which can use more data.",
+  "quality.lowestHint":
+    "Keeps the lowest available picture quality to reduce data use.",
   "quality.useSettings": "Use Settings",
   "quality.defaultHint":
     "Saved choices override this setting. Highest and Lowest keep a fixed quality.",

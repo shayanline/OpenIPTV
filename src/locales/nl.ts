@@ -323,6 +323,12 @@ export default {
   "quality.adaptive": "Adaptief",
   "quality.highest": "Hoogste",
   "quality.lowest": "Laagste",
+  "quality.adaptiveHint":
+    "Stemt de beeldkwaliteit en het dataverbruik automatisch af op je verbinding.",
+  "quality.highestHint":
+    "Behoudt de hoogst beschikbare beeldkwaliteit, wat meer data kan verbruiken.",
+  "quality.lowestHint":
+    "Behoudt de laagst beschikbare beeldkwaliteit om het dataverbruik te beperken.",
   "quality.useSettings": "Instellingen gebruiken",
   "quality.defaultHint":
     "Opgeslagen keuzes hebben voorrang. Hoogste en Laagste houden de kwaliteit vast.",

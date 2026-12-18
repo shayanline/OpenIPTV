@@ -304,6 +304,12 @@ export default {
   "quality.adaptive": "自适应",
   "quality.highest": "最高",
   "quality.lowest": "最低",
+  "quality.adaptiveHint":
+    "根据您的网络连接自动调整画质和流量使用量。",
+  "quality.highestHint":
+    "保持可用的最高画质，可能会使用更多流量。",
+  "quality.lowestHint":
+    "保持可用的最低画质以减少流量使用量。",
   "quality.useSettings": "使用设置",
   "quality.defaultHint": "已保存的选择优先于此设置。最高和最低会锁定画质。",
   "quality.unavailable": "此流无法选择分辨率。",

@@ -463,7 +463,10 @@
           });
         }
         v.addEventListener("waiting", () => listener.onbufferingstart?.());
-        v.addEventListener("playing", () => listener.onbufferingcomplete?.());
+        v.addEventListener("playing", () => {
+          listener.onbufferingcomplete?.();
+          listener.oncurrentplaytime?.(Math.round(v.currentTime * 1000));
+        });
         v.addEventListener("ended", () => listener.onstreamcompleted?.());
       },
       play() {
@@ -474,7 +477,7 @@
           void video()
             ?.play()
             .catch((e) => log("play refused", e?.name));
-        }
+        } else listener.oncurrentplaytime?.(updateControlledTime());
         log("play");
       },
       pause() {

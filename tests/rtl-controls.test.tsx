@@ -38,7 +38,7 @@ test("a remotely focused off switch keeps its track and knob visible", () => {
   );
 });
 
-test("the seek thumb and target label follow the reading direction", () => {
+test("the seek markers and target label follow the reading direction", () => {
   expect(styles).toMatch(/\.seekbar-thumb \{[^}]*transform: translate\(-50%, -50%\);/);
   expect(styles).toMatch(
     /html\[dir="rtl"\] \.seekbar-thumb \{[^}]*transform: translate\(50%, -50%\);/,
@@ -46,9 +46,9 @@ test("the seek thumb and target label follow the reading direction", () => {
   expect(styles).toMatch(
     /html\[dir="rtl"\] \.seekbar-target \{[^}]*transform: translate\(50%, 6px\);/,
   );
-  expect(styles).toMatch(
-    /html\[dir="rtl"\] \.seekbar-current \{[^}]*transform: translate\(50%, -50%\);/,
-  );
+  expect(
+    /html\[dir="rtl"\] \.seekbar-current,\s*html\[dir="rtl"\] \.seekbar-requested \{[^}]*transform: translate\(50%, -50%\);/.test(styles),
+  ).toBe(true);
   expect(styles).toMatch(
     /\.seekbar-current \{[^}]*width: var\(--seek-thumb-core\);[^}]*height: var\(--seek-thumb-core\);[^}]*background: #949494;/,
   );

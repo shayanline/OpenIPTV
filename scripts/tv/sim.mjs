@@ -1559,6 +1559,8 @@ if (has("bench") || quick) {
         vod: document.querySelector('.vod-host')?.className,
         settings: document.querySelector('.settings-host')?.className,
         info: document.querySelector('.playback-info')?.className,
+        seekable: !!document.querySelector('.playback-info[data-seekable="true"]'),
+        deck: !!document.querySelector('.playback-deck'),
         infoCause: document.querySelector('.playback-info')?.getAttribute('data-recovery-cause'),
         categoryNames: Array.from(document.querySelectorAll('.vod-host:not(.hidden) .vod-category-name'))
           .map(node => node.textContent),
@@ -1903,19 +1905,26 @@ if (has("bench") || quick) {
     await press("up");
     await press("right");
     await requireScreen(
-      `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks)}`,
-      "Live seek preview pauses without seeking",
+      `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks)}`,
+      "Live seek movement previews without moving playback",
+    );
+    await press("enter");
+    await requireScreen(
+      `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks) + 1}`,
+      "OK confirms the Live seek without a temporary Pause",
     );
     await press("back");
     await requireScreen(
-      `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks)}`,
-      "Return cancels Live seek and keeps normal seekbar focus",
+      `!document.querySelector('.playback-deck') && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().seeks.length === ${Number(liveSetupSeeks) + 1}`,
+      "Return closes Live controls without undoing the accepted seek",
     );
+    await press("right");
+    await waitUntil("!!document.querySelector('.playback-deck')");
     await clickNamed("Go live");
     await requireScreen(
       `(() => {
     var seeks = window.__openiptvTvFaults.snapshot().seeks;
-    return seeks.length === ${Number(liveSetupSeeks) + 1}
+    return seeks.length === ${Number(liveSetupSeeks) + 2}
       && seeks[seeks.length - 1] >= 990000 && seeks[seeks.length - 1] <= 1000000;
   })()`,
       "Go live from the controlled delayed position",
@@ -2162,7 +2171,7 @@ if (has("bench") || quick) {
   await waitUntil("window.__openiptvTvFaults.snapshot().connections >= 1");
   await ev("window.__openiptvTvFaults.completePrepare(); true");
   await requireScreen(
-    "window.webapis.avplay.getState() === 'PLAYING' && !!document.querySelector('.vod-host.hidden') && !!document.querySelector('.playback-info[data-seekable=\"true\"]')",
+    "window.webapis.avplay.getState() === 'PLAYING' && !!document.querySelector('.vod-host.hidden') && !!document.querySelector('.playback-info[data-seekable=\"true\"]') && !document.querySelector('.playback-deck')",
     "Interactive finite playback before the first quick seek",
   );
   const quickSeekConnectionsBefore = await ev(
@@ -2170,30 +2179,36 @@ if (has("bench") || quick) {
   );
   await press("right");
   await requireScreen(
-    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
-    "Finite seek preview before confirmation",
-  );
-  await press("back");
-  await requireScreen(
-    `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
-    "Return cancels finite seek and keeps normal seekbar focus",
-  );
-  await press("right");
-  await requireScreen(
-    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
-    "Restored finite seek preview before confirmation",
+    `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 0 && window.webapis.avplay.getState() === 'PLAYING' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore}`,
+    "Finite seek movement previews without opening the decoder",
   );
   await press("enter");
   await requireScreen(
-    `window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 1}`,
-    "Fresh Tizen decoder for the first confirmed seek",
+    `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'IDLE' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 1}`,
+    "OK configures the confirmed finite seek in IDLE",
   );
-  await ev("window.__openiptvTvFaults.completePrepare(); true");
-  await waitUntil(
-    "window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'PLAYING'",
+  const firstSeekTarget = await ev(
+    "document.querySelector('.playback-deck .seekbar-track').getAttribute('aria-valuenow')",
   );
+  await press("back");
   await requireScreen(
-    "!!document.querySelector('.playback-deck [data-control=\"play-pause\"]:not(:disabled) .icon-pause')",
+    `!document.querySelector('.playback-deck') && window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'IDLE'`,
+    "Return closes finite controls during preparation",
+  );
+  await press("enter");
+  await requireScreen(
+    `!!document.querySelector('.playback-deck .seekbar-target.visible') && !document.querySelector('.playback-deck .seekbar.focused') && document.querySelector('.playback-deck .seekbar-track').getAttribute('aria-valuenow') === ${JSON.stringify(firstSeekTarget)} && window.__openiptvTvFaults.snapshot().seeks.length === 1`,
+    "Reopened finite controls retain the pending target away from seek focus",
+  );
+  await press("playPause");
+  await ev("window.__openiptvTvFaults.completePrepare(); true");
+  await requireScreen(
+    `window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'PAUSED' && !!document.querySelector('.playback-deck [data-control="play-pause"][aria-pressed="true"]')`,
+    "Pause requested during preparation wins when the finite seek lands",
+  );
+  await press("playPause");
+  await requireScreen(
+    "window.webapis.avplay.getState() === 'PLAYING' && !!document.querySelector('.playback-deck [data-control=\"play-pause\"]:not(:disabled) .icon-pause')",
     "Published playable model after the first seek",
   );
   await press("playPause");
@@ -2203,12 +2218,12 @@ if (has("bench") || quick) {
   await press("right");
   await requireScreen(
     `!!document.querySelector('.playback-deck[data-seek-preview] .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 1 && window.webapis.avplay.getState() === 'PAUSED' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 1}`,
-    "Paused finite seek preview before confirmation",
+    "Seeking from Pause leaves playback paused until OK confirms",
   );
   await press("enter");
   await requireScreen(
-    `window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 2}`,
-    "Fresh Tizen decoder for the second confirmed seek",
+    `!!document.querySelector('.playback-deck:not([data-seek-preview]) .seekbar.focused') && window.__openiptvTvFaults.snapshot().seeks.length === 2 && window.webapis.avplay.getState() === 'IDLE' && window.__openiptvTvFaults.snapshot().connections === ${quickSeekConnectionsBefore + 2}`,
+    "OK confirms a seek from Pause and configures the next IDLE target",
   );
   await ev("window.__openiptvTvFaults.completePrepare(); true");
   await waitUntil(
@@ -2225,7 +2240,7 @@ if (has("bench") || quick) {
   );
   if (quickSeekConnections !== quickSeekConnectionsBefore + 2 || quickSeekCause !== "") {
     throw new Error(
-      `The quick seek journey expected ${quickSeekConnectionsBefore + 2} decoder opens after two confirmed seeks, but observed ${quickSeekConnections} with recovery cause ${quickSeekCause}.`,
+      `The quick seek journey expected ${quickSeekConnectionsBefore + 2} decoder opens after two accepted seeks, but observed ${quickSeekConnections} with recovery cause ${quickSeekCause}.`,
     );
   }
   await hold("enter");

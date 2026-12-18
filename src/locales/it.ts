@@ -319,6 +319,12 @@ export default {
   "quality.adaptive": "Adattiva",
   "quality.highest": "Massima",
   "quality.lowest": "Minima",
+  "quality.adaptiveHint":
+    "Adatta automaticamente la qualità dell'immagine e il consumo di dati alla connessione.",
+  "quality.highestHint":
+    "Mantiene la massima qualità dell'immagine disponibile, che può consumare più dati.",
+  "quality.lowestHint":
+    "Mantiene la minima qualità dell'immagine disponibile per ridurre il consumo di dati.",
   "quality.useSettings": "Usa le Impostazioni",
   "quality.defaultHint":
     "Le scelte salvate hanno la precedenza. Massima e Minima mantengono una qualità fissa.",

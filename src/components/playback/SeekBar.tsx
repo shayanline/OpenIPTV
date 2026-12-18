@@ -10,7 +10,9 @@ export interface SeekBarProps {
   range: SeekRange;
   position: number;
   target: number;
+  requestedTarget?: number;
   focused: boolean;
+  pending?: boolean;
   disabled?: boolean;
   live: boolean;
   showGoLive: boolean;
@@ -23,8 +25,9 @@ export interface SeekBarProps {
 }
 
 /**
- * The timeline inside the deck. Blue is what has played and white is where the eye is: focus
- * thickens the track, grows the thumb and floats the pending target time above it. The track
+ * The timeline inside the deck. Blue is what has played and white marks the selected
+ * destination until it loads. An outlined point retains a loading request while the
+ * viewer previews another target. Focus thickens the track and grows the thumb. The track
  * carries no border, since a seek bar inside a box reads as decoration rather than position.
  *
  * Live adds two things finite never has: the oldest available time on the left names the
@@ -35,7 +38,9 @@ export function SeekBar({
   range,
   position,
   target,
+  requestedTarget,
   focused,
+  pending = false,
   disabled = false,
   live,
   showGoLive,
@@ -57,7 +62,8 @@ export function SeekBar({
    * programme still in the window began at now minus the measured span.
    */
   const startLabel = live ? time(new Date(Date.now() - span * 1000)) : clock(position);
-  const previewing = focused && Math.abs(target - position) >= 0.5;
+  const previewing = pending || (focused && Math.abs(target - position) >= 0.5);
+  const showTarget = focused || pending;
 
   const pointerId = useRef<number | null>(null);
   const point = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -118,15 +124,22 @@ export function SeekBar({
         <div className="seekbar-played" style={{ width: `${percent(position)}%` }} />
         <div
           className="seekbar-preview-fill"
-          style={{ width: `${percent(focused ? target : position)}%` }}
+          style={{ width: `${percent(showTarget ? target : position)}%` }}
           aria-hidden="true"
         />
         <div className="seekbar-current" style={pointStyle(position)} aria-hidden="true" />
-        <div className="seekbar-thumb" style={pointStyle(focused ? target : position)} />
+        {requestedTarget !== undefined && Math.abs(requestedTarget - target) >= 0.5 && (
+          <div
+            className="seekbar-requested"
+            style={pointStyle(requestedTarget)}
+            aria-hidden="true"
+          />
+        )}
+        <div className="seekbar-thumb" style={pointStyle(showTarget ? target : position)} />
         <div
-          className={`seekbar-target ${focused ? "visible" : ""}`}
+          className={`seekbar-target ${showTarget ? "visible" : ""}`}
           style={pointStyle(target)}
-          aria-hidden={!focused}
+          aria-hidden={!showTarget}
         >
           {clock(target)}
         </div>

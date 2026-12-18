@@ -44,7 +44,7 @@ export function Playback() {
           onChange={(id) => s.set("aspectId", id)}
         />
       </Row>
-      <Row label={t("quality.title")} hint={t("quality.defaultHint")}>
+      <Row label={t("quality.title")} hint={t(`quality.${s.streamQuality}Hint`)}>
         <Choice
           label={t("quality.title")}
           options={STREAM_QUALITY_MODES.map((id) => ({ id, label: t(`quality.${id}`) }))}

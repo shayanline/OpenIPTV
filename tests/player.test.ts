@@ -156,6 +156,7 @@ function fakeAVPlay(prebufferState: "IDLE" | "READY" = "IDLE") {
   const av = {
     listener: null as null | Record<string, (...args: unknown[]) => void>,
     prepared: null as null | { ok: () => void; fail: (e: unknown) => void },
+    playTimeEvents: true,
     calls,
     streamingReads,
     open: (url: string) => {
@@ -174,6 +175,7 @@ function fakeAVPlay(prebufferState: "IDLE" | "READY" = "IDLE") {
     play: () => {
       calls.push("play");
       state = "PLAYING";
+      if (av.playTimeEvents) av.listener?.oncurrentplaytime?.(currentTime);
     },
     pause: () => {
       calls.push("pause");
@@ -2223,41 +2225,161 @@ test("finite AVPlay reports position and duration in seconds", () => {
   assert.equal(player.getDuration(), 90);
 });
 
-test("AVPlay applies a saved finite position only after READY and before play", async () => {
+test("AVPlay configures a saved finite position in IDLE before preparation", async () => {
+  const states: string[] = [];
+  const seek = av.seekTo;
+  av.seekTo = (milliseconds, ok, fail) => {
+    states.push(av.getState());
+    seek(milliseconds, ok, fail);
+  };
   player.play(finiteRequest(undefined, { startSeconds: 35 }));
-  expect(av.calls).not.toContain("seekTo:35000");
+  expect(states).toEqual(["IDLE"]);
+  const position = av.calls.indexOf("seekTo:35000");
+  expect(position).toBeLessThan(av.calls.indexOf("prepareAsync"));
 
   av.prepared?.ok();
   await vi.advanceTimersByTimeAsync(0);
-  const seek = av.calls.indexOf("seekTo:35000");
-  expect(seek).toBeGreaterThan(av.calls.indexOf("prepareAsync"));
-  expect(seek).toBeLessThan(av.calls.indexOf("play"));
+  expect(states).toEqual(["IDLE"]);
+  expect(position).toBeLessThan(av.calls.indexOf("play"));
+  expect(player.getPosition()).toBe(35);
 });
 
-test("finite AVPlay continues from zero when initial seek is unavailable", () => {
+test("finite AVPlay never starts from zero when the requested position is unsupported", () => {
   delete (av as Partial<typeof av>).seekTo;
   player.play(finiteRequest(undefined, { startSeconds: 35 }));
 
-  assert.ok(av.calls.includes("prepareAsync"));
-  assert.deepEqual(codes(), []);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(codes()).toEqual(["SEEK_UNSUPPORTED"]);
   av.prepared?.ok();
   assert.equal(player.getResumeLimitation(), "SEEK_UNSUPPORTED");
-  assert.ok(av.calls.includes("play"));
+  expect(av.calls).not.toContain("play");
 });
 
-test("finite AVPlay continues from zero when initial seek is rejected", async () => {
+test("finite AVPlay never starts from zero when the requested position is rejected", async () => {
   av.seekTo = (_ms: number, _ok: () => void, fail: (error: unknown) => void) => {
     av.calls.push("seekTo:rejected");
     fail({ name: "InvalidStateError" });
   };
   player.play(finiteRequest(undefined, { startSeconds: 35 }));
 
-  assert.ok(av.calls.includes("prepareAsync"));
-  assert.deepEqual(codes(), []);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(codes()).toEqual(["SEEK_FAILED"]);
   av.prepared?.ok();
   await vi.advanceTimersByTimeAsync(200);
   assert.match(player.getResumeLimitation() ?? "", /SEEK_FAILED/);
-  assert.ok(av.calls.includes("play"));
+  expect(av.calls).not.toContain("play");
+});
+
+test("finite AVPlay acknowledges IDLE positioning before preparing and ignores late success after failure", () => {
+  let succeed = () => {};
+  let reject = (_error: unknown) => {};
+  av.seekTo = (_milliseconds, ok, fail) => {
+    succeed = ok;
+    reject = fail;
+  };
+  player.play(finiteRequest(undefined, { startSeconds: 35 }));
+  expect(av.calls).not.toContain("prepareAsync");
+  reject({ name: "InvalidValuesError" });
+  succeed();
+  expect(codes()).toEqual(["SEEK_FAILED"]);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(av.calls).not.toContain("play");
+});
+
+test("finite AVPlay seeks reuse the decoder and complete only after the destination clock", async () => {
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  av.playTimeEvents = false;
+  const close = vi.spyOn(av, "close");
+  const states: string[] = [];
+  const seek = av.seekTo;
+  av.seekTo = (milliseconds, ok, fail) => {
+    states.push(av.getState());
+    seek(milliseconds, ok, fail);
+  };
+
+  let completed = false;
+  const moved = player.seekTo(90).then((success) => {
+    completed = true;
+    return success;
+  });
+  expect(states).toEqual(["IDLE"]);
+  expect(close).not.toHaveBeenCalled();
+  av.prepared?.ok();
+  await Promise.resolve();
+  expect(completed).toBe(false);
+  expect(player.canPause()).toBe(false);
+  av.listener?.oncurrentplaytime?.(90_000);
+  expect(await moved).toBe(true);
+  expect(player.canPause()).toBe(true);
+  expect(player.getPosition()).toBe(90);
+  expect(close).not.toHaveBeenCalled();
+});
+
+test.each(["positioning", "preparation", "clock"] as const)(
+  "a finite seek timeout during %s ignores late readiness",
+  async (stage) => {
+    player.play(finiteRequest());
+    av.prepared?.ok();
+    av.calls.length = 0;
+    events.length = 0;
+    let positioned = () => {};
+    if (stage === "positioning") {
+      av.seekTo = (_milliseconds, ok) => {
+        positioned = ok;
+      };
+    }
+    av.playTimeEvents = false;
+    const pending = player.seekTo(45);
+    const prepared = av.prepared;
+    const listener = av.listener;
+    if (stage === "clock") prepared?.ok();
+    const plays = av.calls.filter((call) => call === "play").length;
+
+    await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS);
+    await expect(pending).resolves.toBe(false);
+    expect(codes()).toEqual(["SEEK_FAILED"]);
+    positioned();
+    prepared?.ok();
+    listener?.oncurrentplaytime?.(45_000);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(av.calls.filter((call) => call === "play")).toHaveLength(plays);
+    expect(events.some((event) => event.type === "playing")).toBe(false);
+    await expect(pending).resolves.toBe(false);
+  },
+);
+
+test("a finite clock callback cannot complete a seek requested by its readiness listener", async () => {
+  let replace = false;
+  let replacement: Promise<boolean> | undefined;
+  player = new Player((event) => {
+    events.push(event);
+    if (event.type === "playing" && replace) {
+      replace = false;
+      replacement = player.seekTo(75);
+    }
+  });
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  av.playTimeEvents = false;
+  const first = player.seekTo(45);
+  av.prepared?.ok();
+  replace = true;
+  av.listener?.oncurrentplaytime?.(45_000);
+  await expect(first).resolves.toBe(false);
+  expect(replacement).toBeDefined();
+  let completed = false;
+  void replacement!.then(() => {
+    completed = true;
+  });
+  await Promise.resolve();
+  expect(completed).toBe(false);
+
+  av.prepared?.ok();
+  av.listener?.oncurrentplaytime?.(75_000);
+  await expect(replacement).resolves.toBe(true);
+  expect(player.getPosition()).toBe(75);
 });
 
 test("finite AVPlay seeks forward and backward by ten seconds with clamping", async () => {
@@ -2265,38 +2387,47 @@ test("finite AVPlay seeks forward and backward by ten seconds with clamping", as
   av.prepared?.ok();
   av.setTime(115_000);
 
-  assert.equal(await player.seekTo(120), true);
+  const forward = player.seekTo(120);
+  av.prepared?.ok();
+  assert.equal(await forward, true);
   assert.equal(player.getPosition(), 119.999);
-  assert.equal(await player.seekTo(110), true);
+  const backward = player.seekTo(110);
+  av.prepared?.ok();
+  assert.equal(await backward, true);
   assert.equal(player.getPosition(), 110);
 });
 
-test("unsupported finite AVPlay seeking is nonfatal and does not change position", async () => {
-  delete (av as Partial<typeof av>).seekTo;
+test("unsupported finite AVPlay seeking reports failure without starting a new picture", async () => {
   player.play(finiteRequest());
   av.prepared?.ok();
   av.setTime(20_000);
+  delete (av as Partial<typeof av>).seekTo;
+  av.calls.length = 0;
 
   assert.equal(await player.seekTo(30), false);
-  assert.equal(player.getPosition(), 20);
-  assert.deepEqual(codes(), []);
+  expect(codes()).toEqual(["SEEK_UNSUPPORTED"]);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(av.calls).not.toContain("play");
+  expect(av.getState()).toBe("IDLE");
 });
 
-test("rejected finite AVPlay seeking is nonfatal and playback can continue", async () => {
-  av.seekTo = (_ms: number, _ok: () => void, fail: (error: unknown) => void) => {
-    av.calls.push("seekTo:rejected");
-    fail({ name: "InvalidStateError" });
-  };
+test("rejected finite AVPlay seeking stops before preparation instead of playing at zero", async () => {
   player.play(finiteRequest());
   av.prepared?.ok();
-  av.setTime(20_000);
+  av.calls.length = 0;
+  av.seekTo = (_ms: number, _ok: () => void, fail: (error: unknown) => void) => {
+    av.calls.push("seekTo:rejected");
+    av.setTime(0);
+    fail({ name: "InvalidStateError" });
+  };
 
   const pending = player.seekTo(30);
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(await pending, false);
-  assert.equal(player.getPosition(), 20);
-  assert.deepEqual(codes(), []);
-  assert.equal(av.getState(), "PLAYING");
+  expect(codes()).toEqual(["SEEK_FAILED"]);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(av.calls).not.toContain("play");
+  expect(av.getState()).toBe("IDLE");
 });
 
 test("finite pause resumes in place while live resume opens the live edge", () => {
@@ -2576,7 +2707,7 @@ test("an absolute AVPlay seek resolves from delayed callbacks", async () => {
     av.calls.push(`seekTo:${milliseconds}`);
     complete = ok;
   };
-  player.play(finiteRequest());
+  player.play(liveRequest());
   av.prepared?.ok();
   const pending = player.seekTo(45);
   complete();
@@ -2587,7 +2718,7 @@ test("an absolute AVPlay seek resolves from delayed callbacks", async () => {
 
 test("an absolute AVPlay seek resolves false when the engine never calls back", async () => {
   av.seekTo = () => {};
-  player.play(finiteRequest());
+  player.play(liveRequest());
   av.prepared?.ok();
   const pending = player.seekTo(45);
   await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS);
@@ -2598,7 +2729,7 @@ test("an absolute AVPlay seek resolves false when the engine never calls back", 
 test.each([true, false])(
   "a slow native seek serves cached reads and coalesces playing intent: %s",
   async (playing) => {
-    player.play(finiteRequest());
+    player.play(liveRequest());
     av.prepared?.ok();
     player.pause();
     const before = player.getClock();
@@ -2642,7 +2773,7 @@ test.each([true, false])(
 );
 
 test("a seek timeout cannot release the native API fence or start overlapping seeks", async () => {
-  player.play(finiteRequest());
+  player.play(liveRequest());
   av.prepared?.ok();
   player.pause();
   const callbacks: Array<() => void> = [];
@@ -2670,7 +2801,7 @@ test("a seek timeout cannot release the native API fence or start overlapping se
 test.each(["stop", "replace"] as const)(
   "%s waits for a native seek callback and discards superseded opens",
   async (action) => {
-    player.play(finiteRequest());
+    player.play(liveRequest());
     av.prepared?.ok();
     player.pause();
     let complete = () => {};
@@ -2701,41 +2832,94 @@ test.each(["stop", "replace"] as const)(
   },
 );
 
-test("seeking during initial resume starts playback only once after the latest seek", async () => {
+test("seeking during initial positioning prepares only the latest target", async () => {
   const callbacks: Array<() => void> = [];
-  av.seekTo = (_milliseconds, ok) => {
-    callbacks.push(ok);
+  const seek = av.seekTo;
+  av.seekTo = (milliseconds, ok, fail) => {
+    callbacks.push(() => seek(milliseconds, ok, fail));
   };
   player.play(finiteRequest(undefined, { startSeconds: 35 }));
-  av.prepared?.ok();
+  expect(av.calls).not.toContain("prepareAsync");
   const newer = player.seekTo(75);
-  expect(callbacks).toHaveLength(1);
+  expect(callbacks).toHaveLength(2);
   callbacks[0]();
   await vi.advanceTimersByTimeAsync(0);
-  expect(callbacks).toHaveLength(2);
+  expect(av.calls).not.toContain("prepareAsync");
   expect(av.calls).not.toContain("play");
   callbacks[1]();
+  expect(av.calls.filter((call) => call === "prepareAsync")).toHaveLength(1);
+  expect(av.calls).not.toContain("play");
+  av.prepared?.ok();
   await expect(newer).resolves.toBe(true);
   player.resumePlayback();
   await vi.advanceTimersByTimeAsync(0);
   expect(av.calls.filter((call) => call === "play")).toHaveLength(1);
+  expect(player.getPosition()).toBe(75);
 });
 
-test("AVPlay waits for the resume seek callback before reading tracks or starting play", async () => {
+test("AVPlay waits for IDLE positioning and the first picture before reading tracks", async () => {
   let complete = () => {};
-  av.seekTo = (_milliseconds, ok) => {
-    complete = ok;
+  const seek = av.seekTo;
+  av.seekTo = (milliseconds, ok, fail) => {
+    complete = () => seek(milliseconds, ok, fail);
   };
+  av.playTimeEvents = false;
   const tracks = vi.spyOn(av, "getTotalTrackInfo");
   player.play(finiteRequest(undefined, { startSeconds: 35 }));
-  av.prepared?.ok();
+  expect(av.calls).not.toContain("prepareAsync");
   expect(av.calls).not.toContain("play");
   expect(tracks).not.toHaveBeenCalled();
   complete();
+  expect(av.calls).toContain("prepareAsync");
+  expect(av.calls).not.toContain("play");
+  av.prepared?.ok();
   await vi.advanceTimersByTimeAsync(0);
-  expect(tracks).toHaveBeenCalled();
   expect(av.calls).toContain("play");
+  expect(tracks).not.toHaveBeenCalled();
+  av.listener?.onbufferingcomplete?.();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(tracks).not.toHaveBeenCalled();
+  av.listener?.oncurrentplaytime?.(35_000);
+  expect(tracks).toHaveBeenCalled();
 });
+
+test("finite AVPlay playback waits for the native clock before accepting Pause", async () => {
+  av.playTimeEvents = false;
+  player.play(finiteRequest(undefined, { startSeconds: 35 }));
+  av.prepared?.ok();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.some((event) => event.type === "playing")).toBe(false);
+  expect(player.pause()).toBe(false);
+  expect(av.calls).not.toContain("pause");
+
+  av.listener?.oncurrentplaytime?.(35000);
+  expect(events.filter((event) => event.type === "playing")).toHaveLength(1);
+  expect(player.pause()).toBe(true);
+  av.listener?.oncurrentplaytime?.(35000);
+  expect(events.filter((event) => event.type === "playing")).toHaveLength(1);
+});
+
+test.each(["rejected", "unsupported"] as const)(
+  "a %s finite resume seek cannot start playback at zero",
+  async (result) => {
+    if (result === "unsupported") delete (av as Partial<typeof av>).seekTo;
+    else {
+      av.seekTo = (_milliseconds, _ok, fail) => {
+        window.setTimeout(() => fail({ name: "InvalidValuesError" }), 0);
+      };
+    }
+    player.play(finiteRequest(undefined, { startSeconds: 35 }));
+    av.prepared?.ok();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(av.calls).not.toContain("play");
+    expect(events).toContainEqual({
+      type: "error",
+      code: result === "unsupported" ? "SEEK_UNSUPPORTED" : "SEEK_FAILED",
+      warmKind: null,
+    });
+    expect(events.some((event) => event.type === "playing")).toBe(false);
+  },
+);
 
 test("an AVPlay seek rejection never retries an operation the SDK may still own", async () => {
   player.play(finiteRequest());
@@ -2752,31 +2936,47 @@ test("an AVPlay seek rejection never retries an operation the SDK may still own"
   expect(attempts).toBe(1);
 });
 
-test("a synchronous SDK bridge error followed by late seek success remains one operation", async () => {
-  player.play(finiteRequest());
-  av.prepared?.ok();
-  let complete = () => {};
-  const seek = vi.fn((_milliseconds, ok, fail) => {
-    complete = ok;
-    fail({ name: "UnknownError" });
-  });
-  av.seekTo = seek;
-  let settled = false;
-  const pending = player.seekTo(45).then((moved) => {
-    settled = true;
-    return moved;
-  });
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(seek).toHaveBeenCalledOnce();
-  expect(settled).toBe(false);
-  complete();
-  await expect(pending).resolves.toBe(true);
-  expect(seek).toHaveBeenCalledOnce();
-});
+test.each(["UnknownError", "InvalidValuesError"])(
+  "a synchronous %s wins over late finite positioning success without playing at zero",
+  async (name) => {
+    player.play(finiteRequest());
+    av.prepared?.ok();
+    av.calls.length = 0;
+    const pause = vi.spyOn(av, "pause");
+    let complete = () => {};
+    const seek = vi.fn((_milliseconds, ok, fail) => {
+      complete = ok;
+      av.setTime(0);
+      fail({ name });
+    });
+    av.seekTo = seek;
+    let settled = false;
+    const pending = player.seekTo(45).then((moved) => {
+      settled = true;
+      return moved;
+    });
+    player.pause();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seek).toHaveBeenCalledOnce();
+    expect(settled).toBe(true);
+    await expect(pending).resolves.toBe(false);
+    expect(pause).not.toHaveBeenCalled();
+    expect(codes()).toEqual(["SEEK_FAILED"]);
+    expect(av.calls).not.toContain("prepareAsync");
+    complete();
+    await expect(pending).resolves.toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pause).not.toHaveBeenCalled();
+    expect(seek).toHaveBeenCalledOnce();
+    expect(av.calls).not.toContain("prepareAsync");
+    expect(av.calls).not.toContain("play");
+  },
+);
 
 test("an asynchronous seek failure does not start an automatic second native seek", async () => {
   player.play(finiteRequest());
   av.prepared?.ok();
+  av.calls.length = 0;
   let fail = () => {};
   const seek = vi.fn((_milliseconds, _ok, error) => {
     fail = () => error({ name: "UnknownError" });
@@ -2787,10 +2987,13 @@ test("an asynchronous seek failure does not start an automatic second native see
   await expect(pending).resolves.toBe(false);
   await vi.advanceTimersByTimeAsync(200);
   expect(seek).toHaveBeenCalledOnce();
+  expect(codes()).toEqual(["SEEK_FAILED"]);
+  expect(av.calls).not.toContain("prepareAsync");
+  expect(av.calls).not.toContain("play");
 });
 
 test("a pending full decoder release survives a newer retained open", async () => {
-  player.play(finiteRequest());
+  player.play(liveRequest());
   av.prepared?.ok();
   let complete = () => {};
   av.seekTo = (_milliseconds, ok) => {
@@ -2810,7 +3013,7 @@ test("a pending full decoder release survives a newer retained open", async () =
 });
 
 test("an AVPlay seek retry never runs against a replacement target", async () => {
-  player.play(finiteRequest());
+  player.play(liveRequest());
   av.prepared?.ok();
   let attempts = 0;
   av.seekTo = (_milliseconds, _ok, fail) => {
@@ -2827,7 +3030,9 @@ test("an AVPlay seek retry never runs against a replacement target", async () =>
 test("AVPlay seeking clamps below the finite duration and never retries unsupported content", async () => {
   player.play(finiteRequest());
   av.prepared?.ok();
-  await expect(player.seekTo(120)).resolves.toBe(true);
+  const pending = player.seekTo(120);
+  av.prepared?.ok();
+  await expect(pending).resolves.toBe(true);
   expect(av.calls).toContain("seekTo:119999");
   const seek = vi.fn((_milliseconds, _ok, fail) => fail({ name: "NotSupportedError" }));
   av.seekTo = seek;

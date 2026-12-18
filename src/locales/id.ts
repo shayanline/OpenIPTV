@@ -313,6 +313,12 @@ export default {
   "quality.adaptive": "Adaptif",
   "quality.highest": "Tertinggi",
   "quality.lowest": "Terendah",
+  "quality.adaptiveHint":
+    "Menyesuaikan kualitas gambar dan penggunaan data secara otomatis dengan koneksi Anda.",
+  "quality.highestHint":
+    "Mempertahankan kualitas gambar tertinggi yang tersedia, yang dapat menggunakan lebih banyak data.",
+  "quality.lowestHint":
+    "Mempertahankan kualitas gambar terendah yang tersedia untuk mengurangi penggunaan data.",
   "quality.useSettings": "Gunakan Pengaturan",
   "quality.defaultHint":
     "Pilihan tersimpan mengesampingkan pengaturan ini. Tertinggi dan Terendah mempertahankan kualitas tetap.",

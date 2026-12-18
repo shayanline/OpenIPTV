@@ -58,7 +58,6 @@ import type {
   PlaybackSnapshot,
   PlaybackTarget,
   QuickSeekState,
-  SeekPreviewPhase,
   SeekRange,
   TuneItem,
 } from "../types";
@@ -91,7 +90,6 @@ export interface PlaybackController {
   commitStep(): void;
   setPlaying(play: boolean): boolean;
   togglePlaying(): boolean;
-  previewSeek(phase: SeekPreviewPhase, owner: PlaybackTarget | null): void;
   seekBy(deltaSeconds: number, waitForRelease?: boolean): void;
   seekTo(seconds: number, waitForRelease?: boolean): void;
   settleSeek(): void;
@@ -100,8 +98,9 @@ export interface PlaybackController {
    * controls never leaves a pending intent to fire behind whatever opened next.
    */
   flushSeek(): void;
-  /** A seek is queued or in flight, so the engine's temporary pause is intentional. */
+  /** A seek is in flight, or a queued replacement is waiting for it. */
   readonly seeking: boolean;
+  readonly seekTarget: number | null;
   goLive(): void;
   selectTrack(
     kind: "audio" | "subtitle",
@@ -316,15 +315,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
      down engine cannot mutate the session that replaced it. */
   const eventToken = useRef(-1);
   const seenPicture = useRef(false);
-  const previewPause = useRef<{ owner: PlaybackTarget; resume: boolean } | null>(null);
-  const previewMounted = useRef(true);
-  // A closing child deck must not resume the decoder during controller teardown.
-  useLayoutEffect(() => {
-    previewMounted.current = true;
-    return () => {
-      previewMounted.current = false;
-    };
-  }, []);
   const holdingPreparation = useRef(false);
   const resumedProgress = useRef(() => {});
   const announced = useRef("");
@@ -349,6 +339,15 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   const ownedClock = useCallback((confirmedOnly = false): PlaybackClock => {
     const target = currentRef.current;
+    if (target?.mode === "finite" && seekInFlight.current) {
+      return {
+        ...EMPTY_CLOCK,
+        position: parts.current.position,
+        duration: parts.current.duration,
+        seekableStart: parts.current.seekRange?.startSeconds ?? null,
+        seekableEnd: parts.current.seekRange?.endSeconds ?? null,
+      };
+    }
     const clock = player.current.getClock();
     if (target?.mode !== "finite") return clock;
     const owned = clockOwner.current === keyOf(target);
@@ -473,17 +472,18 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const applyReadyIntent = useCallback(() => {
+    if (seekSession.current || seekInFlight.current) {
+      readyPausePending.current = !playingIntent.current;
+      readyResumePending.current = playingIntent.current;
+      coordinator.current.paused(!playingIntent.current);
+      return;
+    }
     parts.current.phase = playingIntent.current ? "playing" : "paused";
-    const pause = !playingIntent.current && !seekSession.current && !seekInFlight.current;
+    const pause = !playingIntent.current;
     // Some firmware announces readiness before Pause becomes a legal command.
     readyPausePending.current =
       pause && (decoderSuspended.current || !player.current.canPause());
-    if (
-      playingIntent.current &&
-      readyResumePending.current &&
-      !seekSession.current &&
-      !seekInFlight.current
-    ) {
+    if (playingIntent.current && readyResumePending.current) {
       readyResumePending.current = false;
       if (!resumeDecoder()) {
         readyResumePending.current = true;
@@ -651,8 +651,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           deferredRecovery.current = true;
           return request;
         }
-        const hadPicture = seenPicture.current;
-        const position = ownedClock().position ?? parts.current.position;
+        const position =
+          seekSession.current?.target ??
+          seekInFlight.current?.target ??
+          parts.current.position;
         seenPicture.current = false;
         parts.current.phase = "connecting";
         const target = currentRef.current;
@@ -660,7 +662,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           ...request,
           startSeconds:
             target?.mode === "finite" &&
-            (hadPicture || (position ?? 0) > 0) &&
             position !== null &&
             position !== undefined
               ? position
@@ -776,10 +777,22 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         case "error":
           window.clearTimeout(cueTimer.current);
           setSubtitleCue("");
+          if (currentRef.current?.mode === "finite") {
+            const position =
+              seekSession.current?.target ??
+              seekInFlight.current?.target ??
+              parts.current.position;
+            if (position !== null) {
+              openingStartSeconds.current = position;
+              parts.current.position = position;
+            }
+            seenPicture.current = false;
+          }
           if (!playingIntent.current) {
             deferredRecovery.current = true;
             parts.current.phase = "paused";
-            parts.current.fault = e.code;
+            // Keep deferred recovery out of the terminal fault surface.
+            parts.current.fault = null;
             break;
           }
           coordinator.current.setContinuousReconnect(continuousRef.current);
@@ -837,9 +850,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   const tuneTo = useCallback(
     (target: PlaybackTarget) => {
-      const preview = previewPause.current;
-      previewPause.current = null;
-      if (preview && sameTarget(target, preview.owner)) setPlayingIntent(preview.resume);
       trackPlaybackReady.current = false;
       deferredRecovery.current = false;
       chosenTracks.current = playbackTrackChoices(target);
@@ -1001,7 +1011,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         coordinator.current.stop();
         if (!active) player.current.stop();
       }
-      previewPause.current = null;
       currentRef.current = target;
       setPlayingIntent(true);
       announced.current = "";
@@ -1023,7 +1032,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   );
 
   const stop = useCallback(() => {
-    previewPause.current = null;
     trackPlaybackReady.current = false;
     flushPlaybackTrackChoices();
     const target = currentRef.current;
@@ -1133,11 +1141,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     (play: boolean): boolean => {
       const target = currentRef.current;
       if (!target || !player.current) return false;
-      const preview = previewPause.current;
-      if (preview && sameTarget(target, preview.owner)) {
-        preview.resume = play;
-        return true;
-      }
+      if (parts.current.phase === "failed") return play && retry();
       if (play && deferredRecovery.current) {
         const position = parts.current.position;
         const next =
@@ -1151,7 +1155,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         return true;
       }
       const phase = parts.current.phase;
-      if (phase === "idle" || phase === "failed" || phase === "ended") return false;
+      if (phase === "idle" || phase === "ended") return false;
       const previous = playingIntent.current;
       setPlayingIntent(play);
       if (play) readyPausePending.current = false;
@@ -1230,41 +1234,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       refreshCapabilities,
       setPlayingIntent,
       resumeDecoder,
+      retry,
     ],
   );
 
-  const previewSeek = useCallback(
-    (phase: SeekPreviewPhase, owner: PlaybackTarget | null) => {
-      const target = currentRef.current;
-      if (!previewMounted.current || !owner || !sameTarget(target, owner)) return;
-      const preview = previewPause.current;
-      if (phase === "start") {
-        if (preview) return;
-        const resume = playingIntent.current;
-        setPlaying(false);
-        previewPause.current = { owner, resume };
-        return;
-      }
-      if (!preview || !sameTarget(preview.owner, owner)) return;
-      // The seek queue releases the pause only after accepting the new target.
-      if (phase === "commit") return;
-      previewPause.current = null;
-      if (
-        parts.current.phase === "failed" ||
-        parts.current.phase === "ended" ||
-        parts.current.phase === "idle"
-      ) {
-        setPlayingIntent(preview.resume);
-        publish();
-      } else {
-        setPlaying(preview.resume);
-      }
-    },
-    [publish, setPlaying, setPlayingIntent],
-  );
-
   const togglePlaying = useCallback((): boolean => {
-    return setPlaying(!playingIntent.current);
+    return setPlaying(!!parts.current.fault || !playingIntent.current);
   }, [setPlaying]);
 
   /*
@@ -1283,49 +1258,21 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       const range = parts.current.seekRange;
       if (!range) {
-        /*
-         * The window went away between queue and commit. Release the seek flags and
-         * restore the intent the temporary pause stood in for, rather than leaving the
-         * engine paused and the coordinator seeking for ever.
-         */
         const reopened = coordinator.current.seeking(false, !playingIntent.current);
         setSeeking(false);
-        if (reopened) {
-          publish();
-          return;
-        }
-        if (playingIntent.current) {
-          const resumed = resumeDecoder();
-          if (resumed) {
-            coordinator.current.paused(false);
-            if (!isLoading(parts.current.phase)) parts.current.phase = "playing";
-            reapplyTrackChoices(true);
-            refreshCapabilities();
-          }
-        }
+        if (!reopened) applyReadyIntent();
         publish();
         return;
       }
       const clamped = clampSeekTarget(session.target, range);
-      if (onTizen() && target.mode === "finite") {
-        // Active 4K seeks can block AVPlay's bridge. Seek only on a fresh READY decoder.
-        const next = { ...target, resumeAt: clamped };
-        currentRef.current = next;
-        engine.stop();
-        tuneTo(next);
-        return;
-      }
+      session.target = clamped;
       restoreDecoder();
       seekInFlight.current = session;
-      if (playingIntent.current && parts.current.phase === "playing") {
-        engine.pause();
-        coordinator.current.paused(true);
-        parts.current.phase = "paused";
-      }
       setSeeking(true);
-      const token = tuneToken.current;
       coordinator.current.seeking(true);
+      coordinator.current.paused(!playingIntent.current);
       publish();
+      const token = tuneToken.current;
       const complete = (moved: boolean) => {
         if (tuneToken.current !== token || currentRef.current !== target) return;
         if (seekInFlight.current !== session) return;
@@ -1349,16 +1296,17 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           publish();
           return;
         }
+        if (moved && target.mode === "finite") {
+          openingStartSeconds.current = clamped;
+          parts.current.position = clamped;
+        }
         const reopened = coordinator.current.seeking(false, !playingIntent.current);
         setSeeking(false);
         if (reopened) {
           publish();
           return;
         }
-        if (moved) {
-          if (target.mode === "live") wasAtLiveEdge.current = !!session.goLive;
-          refreshClock();
-        } else {
+        if (!moved) {
           /*
            * A Go live the engine refused falls back to a fresh tune, the same recovery
            * the old direct call used, and the retune resets the seek state itself.
@@ -1368,28 +1316,18 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
             return;
           }
           hooks.current.onMessage("error.seekUnavailable");
-          refreshClock();
-        }
-        if (!moved && isLoading(parts.current.phase)) {
           publish();
           return;
         }
-        if (playingIntent.current) {
-          const resumed = resumeDecoder();
-          if (resumed) {
-            coordinator.current.paused(false);
-            parts.current.phase = "playing";
-            reapplyTrackChoices(true);
-            refreshCapabilities();
-          }
-        } else {
-          engine.pause();
-          coordinator.current.paused(true);
-          parts.current.phase = "paused";
-        }
+        deferredRecovery.current = false;
+        applyReadyIntent();
+        if (target.mode === "live") wasAtLiveEdge.current = !!session.goLive;
+        refreshClock();
+        reapplyTrackChoices(true);
+        refreshCapabilities();
         publish();
       };
-      void engine.seekTo(clamped).then(complete);
+      void engine.seekTo(clamped).then(complete, () => complete(false));
     },
     [
       publish,
@@ -1397,8 +1335,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       tuneTo,
       reapplyTrackChoices,
       refreshCapabilities,
-      resumeDecoder,
       restoreDecoder,
+      applyReadyIntent,
     ],
   );
 
@@ -1415,28 +1353,23 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     pendingDelta.current = 0;
     const pending = seekSession.current;
     if (!pending) return;
-    if (!pending.ready) {
-      setPlayingIntent(true);
-      coordinator.current.paused(false);
-    }
     pending.ready = true;
     if (!offscreen.current && !seekInFlight.current) {
       seekSession.current = null;
       commitSeek(pending);
     } else publish();
-  }, [commitSeek, publish, setPlayingIntent]);
+  }, [commitSeek, publish]);
 
   const queueSeek = useCallback(
     (seconds: number, deltaSeconds = 0, goLive = false, waitForRelease = false) => {
       const target = currentRef.current;
       if (!target) return;
       const range = parts.current.seekRange ?? finiteSeekRange(parts.current.duration);
-      if (!range) {
-        const preview = previewPause.current;
-        if (preview) previewSeek("cancel", preview.owner);
-        return;
-      }
-      previewPause.current = null;
+      if (!range) return;
+      // Request Play now so a later Pause survives debouncing and native loading.
+      setPlayingIntent(true);
+      readyResumePending.current = true;
+      readyPausePending.current = false;
       const next = clampSeekTarget(seconds, range);
       let session = seekSession.current;
       if (!session) {
@@ -1456,15 +1389,14 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       window.clearTimeout(quickSeekTimer.current);
       if (offscreen.current) {
-        setPlayingIntent(true);
-        coordinator.current.paused(false);
+        coordinator.current.paused(!playingIntent.current);
         session.ready = true;
       } else if (!waitForRelease) {
         quickSeekTimer.current = window.setTimeout(flushSeek, SEEK_SETTLE_MS);
       }
       publish();
     },
-    [flushSeek, previewSeek, publish, setPlayingIntent],
+    [flushSeek, publish, setPlayingIntent],
   );
 
   const seekBy = useCallback(
@@ -1737,9 +1669,17 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         flushPlaybackTrackChoices();
         coordinator.current.hidden();
         const target = currentRef.current;
-        if (target && !seenPicture.current) {
+        if (
+          target &&
+          (!seenPicture.current ||
+            (onTizen() && target.mode === "finite" && seekInFlight.current))
+        ) {
           // A preparing decoder cannot be suspended until READY. Cancel it now so its
           // completion cannot start a first picture or a native resume seek off screen.
+          openingStartSeconds.current =
+            seekSession.current?.target ??
+            seekInFlight.current?.target ??
+            openingStartSeconds.current;
           reopenOnVisible.current = target;
           tuneToken.current += 1;
           preparingCompatibility.current = false;
@@ -1757,7 +1697,13 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         if (target && currentRef.current === target && !holdingPreparation.current) {
           const restored =
             target.mode === "finite"
-              ? { ...target, resumeAt: openingStartSeconds.current }
+              ? {
+                  ...target,
+                  resumeAt:
+                    seekSession.current?.target ??
+                    seekInFlight.current?.target ??
+                    openingStartSeconds.current,
+                }
               : target;
           currentRef.current = restored;
           coordinator.current.stop();
@@ -1784,7 +1730,6 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   useEffect(
     () => () => {
-      previewPause.current = null;
       flushPlaybackTrackChoices();
       const target = currentRef.current;
       if (target) hooks.current.onStopped(target, ownedClock(true));
@@ -1842,12 +1787,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     commitStep,
     setPlaying,
     togglePlaying,
-    previewSeek,
     seekBy,
     seekTo,
     settleSeek,
     flushSeek,
     seeking,
+    seekTarget: seekSession.current?.target ?? seekInFlight.current?.target ?? null,
     goLive,
     selectTrack,
     selectQuality,

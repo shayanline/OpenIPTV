@@ -71,7 +71,7 @@ afterEach(() => {
   vi.doUnmock("../src/stores/library");
 });
 
-test("finite terminal errors teach OK to retry and Return to go back", () => {
+test("finite terminal errors teach OK to open controls and Return to go back", () => {
   vi.useFakeTimers();
   render(
     <PictureState
@@ -92,7 +92,7 @@ test("finite terminal errors teach OK to retry and Return to go back", () => {
     "Return",
   ]);
   expect(guide?.textContent).toContain("Back");
-  expect(guide?.textContent).toContain("Retry");
+  expect(guide?.textContent).toContain("Playback controls");
   expect(guide?.textContent).not.toContain("Close the app");
 });
 
@@ -190,18 +190,21 @@ test("a terminal playback error preserves browser navigation without opening con
   expect(document.querySelector(".playback-deck")).toBeNull();
 });
 
-test("Right on a failed picture cannot strand navigation in an invisible deck", async () => {
+test("Right on a failed Live picture opens visible controls without stranding navigation", async () => {
   await mount({ strict: true });
   press(KEY.ENTER);
   await settle(0);
   emitPlayback({ type: "error", code: "PLAYER_ERROR_NOT_SUPPORTED_FILE", warmKind: null });
   await settle(600);
   press(KEY.RIGHT);
-  expect(document.querySelector(".playback-deck")).toBeNull();
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  expect(document.querySelector('[data-control="play-pause"][data-selected]')).toBeTruthy();
   press(KEY.ENTER);
   await settle(1000);
   expect(played).toHaveLength(2);
   expect(panelOpen()).toBe(false);
+  press(KEY.BACK);
+  expect(document.querySelector(".playback-deck")).toBeNull();
   press(KEY.ENTER);
   expect(panelOpen()).toBe(true);
   press(KEY.DOWN);
@@ -976,7 +979,7 @@ test("the blue key does not open playback surfaces", async () => {
   assert.equal(Boolean(document.querySelector(".playback-drawer")), false);
 });
 
-test("a terminal failure closes the deck and keeps Play or Pause inert", async () => {
+test("a terminal failure keeps controls available and Play retries without hiding them", async () => {
   await mount({ faultPicture: true });
   press(KEY.ENTER);
   await settle(600);
@@ -984,8 +987,18 @@ test("a terminal failure closes the deck and keeps Play or Pause inert", async (
   assert.equal(Boolean(document.querySelector(".pb-stack")), false);
   assert.ok(document.querySelector(".picture-state"), "no failure card showed");
   assert.equal(Boolean(document.querySelector(".playback-deck")), false);
+  press(KEY.RIGHT);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  const attempts = played.length;
+  press(KEY.PAUSE);
+  expect(played).toHaveLength(attempts);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
   press(KEY.PLAY_PAUSE);
-  assert.equal(Boolean(document.querySelector(".playback-deck")), false);
+  await settle(600);
+  expect(played).toHaveLength(attempts + 1);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  press(KEY.BACK);
+  expect(document.querySelector(".playback-deck")).toBeNull();
 });
 
 test("no key that leaves you at the picture can strand you there", async () => {
@@ -1497,9 +1510,9 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   expect(seekChanges).toEqual([]);
   await settle(1);
   expect(seekChanges).toEqual([]);
-  press(KEY.BACK);
-  expect(document.querySelector(".playback-deck .seekbar.focused")).toBeTruthy();
-  expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(false);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(seekChanges).toEqual([10]);
   press(KEY.BACK);
   expect(document.querySelector(".playback-deck")).toBeNull();
 
@@ -1509,7 +1522,7 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   press(KEY.CH_UP);
   press(KEY.CH_DOWN);
   await settle(600);
-  expect(seekChanges).toEqual([]);
+  expect(seekChanges).toEqual([10]);
   assert.equal(
     played.length,
     started,
@@ -1522,10 +1535,10 @@ test("finite picture seek opens the deck on its target and Up and Down remain in
   );
 });
 
-test("the finite seek deck previews reversals and sends only the target confirmed with OK", async () => {
+test("the finite seek deck previews reversals and OK confirms without pausing", async () => {
   await startMovie();
   press(KEY.RIGHT);
-  await settle(SEEK_SETTLE_MS);
+  await settle(SEEK_SETTLE_MS - 1);
   expect(seekChanges).toEqual([]);
   const seekbar = screen.getByRole("slider");
   expect(seekbar.getAttribute("aria-valuenow")).toBe("10");
@@ -1554,10 +1567,13 @@ test("the finite seek deck previews reversals and sends only the target confirme
   await settle(0);
   expect(seekChanges).toEqual([20]);
   expect(seekbar.hasAttribute("data-selected")).toBe(true);
+  expect(
+    document.querySelector('[data-control="play-pause"]')?.getAttribute("aria-pressed"),
+  ).toBe("false");
 });
 
 test.each([KEY.RIGHT, KEY.FORWARD])(
-  "holding seek key %s from the hidden finite deck preserves its first step and waits for OK",
+  "holding seek key %s from hidden finite controls waits for OK before moving playback",
   async (code) => {
     await startMovie();
     pressDown(code);
@@ -1957,7 +1973,7 @@ const TRANSITIONS: {
     expected: "deck:next",
   },
 
-  // The delayed Live seek bar, and Go live one step past its edge
+  // Seek boundaries keep timeline focus. Go live stays in the controls row.
   {
     surface: "live deck",
     focus: "seek",
@@ -1993,7 +2009,7 @@ const TRANSITIONS: {
       press(KEY.RIGHT); // toward the edge
       press(KEY.RIGHT); // the clamped end of the window
     },
-    expected: "deck:go-live",
+    expected: "deck:seek",
   },
   {
     surface: "live deck",
@@ -2006,10 +2022,11 @@ const TRANSITIONS: {
       await settle(2_100);
       press(KEY.RIGHT);
       press(KEY.UP);
-      press(KEY.RIGHT);
-      press(KEY.RIGHT); // one step past the end, onto Go live
+      press(KEY.DOWN);
+      press(KEY.LEFT);
+      press(KEY.LEFT);
     },
-    expected: "deck:seek",
+    expected: "deck:go-live",
   },
 
   // Each drawer over the deck, and Back restoring the action that asked

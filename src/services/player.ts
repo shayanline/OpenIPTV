@@ -75,6 +75,7 @@ interface AVPlayListener {
   /** How full the buffer is, 0 to 100, which is the only honest thing to show while waiting. */
   onbufferingprogress?: (percent: number) => void;
   onbufferingcomplete?: () => void;
+  oncurrentplaytime?: (milliseconds: number) => void;
   onstreamcompleted?: () => void;
   onerror?: (code: string) => void;
   /** The same failure with the engine's own sentence attached, where the firmware sends one. */
@@ -598,6 +599,11 @@ export class Player {
   private browserQualitySwitchable = false;
   private browserOpening = false;
   private avPlayPreparing = false;
+  private avPlayStarting = false;
+  private finiteSeek: {
+    complete: (moved: boolean) => void;
+    timer: number;
+  } | null = null;
   private ownsVideo = false;
   private qualityNeedsHandover = false;
   private readonly handover = new PlaybackHandover(() => {
@@ -758,12 +764,18 @@ export class Player {
   }
 
   canChangeTracks(): boolean {
-    return this.trackChangesAllowed && !this.nativeSeek && !this.avPlayPreparing;
+    return (
+      this.trackChangesAllowed &&
+      !this.nativeSeek &&
+      !this.avPlayPreparing &&
+      !this.avPlayStarting
+    );
   }
 
   canPause(): boolean {
     if (this.android) return this.android.isActive();
     if (!onTizen()) return !!this.video;
+    if (this.avPlayStarting) return false;
     if (this.nativeSeek)
       return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
     try {
@@ -785,7 +797,16 @@ export class Player {
   private fail(code: string, warmKind: "network" | "media" | null = null) {
     if (this.failed) return;
     this.failed = true;
+    this.finishFiniteSeek(false);
     this.emit({ type: "error", code, warmKind });
+  }
+
+  private finishFiniteSeek(moved: boolean): void {
+    const pending = this.finiteSeek;
+    this.finiteSeek = null;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pending.complete(moved);
   }
 
   /**
@@ -858,7 +879,7 @@ export class Player {
     return true;
   }
 
-  play(request: PlayerOpenRequest): void {
+  play(request: PlayerOpenRequest, seekComplete?: (moved: boolean) => void): void {
     const { url, browserRepair, bufferSeconds, segmentSeconds, mode, startSeconds } = request;
     /*
      * Wound down, not destroyed.
@@ -872,6 +893,12 @@ export class Player {
      */
     this.teardown(false);
     const generation = this.generation;
+    if (seekComplete) {
+      this.finiteSeek = {
+        complete: seekComplete,
+        timer: window.setTimeout(() => this.fail("SEEK_FAILED"), SEEK_TIMEOUT_MS),
+      };
+    }
     this.failed = false;
     this.androidHidden = false;
     this.held = false;
@@ -1005,7 +1032,8 @@ export class Player {
       return;
     const av = this.avplay()!;
     const attempt = ++this.avPlayAttempt;
-    const current = () => generation === this.generation && attempt === this.avPlayAttempt;
+    const current = () =>
+      generation === this.generation && attempt === this.avPlayAttempt && !this.failed;
     try {
       ensureSurface();
 
@@ -1098,8 +1126,21 @@ export class Player {
       const refreshAudio = () => {
         if (current()) this.queueAvPlayAudio(av, generation);
       };
+      const waitForClock = this.mode === "finite" && !this.options.staging;
 
       av.setListener({
+        oncurrentplaytime: () => {
+          if (!current() || !this.avPlayStarting) return;
+          this.avPlayStarting = false;
+          if (this.held || this.failed) return;
+          this.readAvPlayTracks(av);
+          if (!current() || this.held) return;
+          this.applySubtitleSilence(av);
+          this.emit({ type: "playing" });
+          if (!current()) return;
+          this.finishFiniteSeek(true);
+          refreshAudio();
+        },
         onbufferingstart: () => current() && this.emit({ type: "buffering-start" }),
         onbufferingprogress: (percent) =>
           current() && this.emit({ type: "buffering-progress", percent }),
@@ -1159,96 +1200,134 @@ export class Player {
 
       this.avPlayPreparing = true;
       this.emit({ type: "buffering-start" });
-      av.prepareAsync(
-        // IDLE -> READY
-        () => {
-          if (!current()) return;
-          const completePreparation = () => {
+      const prepare = () =>
+        av.prepareAsync(
+          // IDLE -> READY
+          () => {
             if (!current()) return;
-            if (this.deferAVPlay("quality-prepare", completePreparation)) return;
-            this.avPlayPreparing = false;
-            this.readAvPlayQualities(av);
-            if (this.qualityRenditions.length <= 1) this.requestQualities();
-            const selected = renditionForQuality(
-              this.qualityRenditions,
-              this.effectiveQuality(),
-            );
-            if (
-              (selected?.bitrate ?? 0) !== this.nativeQualityBitrate &&
-              this.qualityRenditions.length > 1
-            ) {
-              // AVPlay accepts bitrate bounds only in IDLE, after discovering its ladder.
-              this.playAVPlay(
-                url,
-                bufferSeconds,
-                startSeconds,
-                generation,
-                selected?.bitrate || undefined,
+            const completePreparation = () => {
+              if (!current()) return;
+              if (this.deferAVPlay("quality-prepare", completePreparation)) return;
+              this.avPlayPreparing = false;
+              this.readAvPlayQualities(av);
+              if (this.qualityRenditions.length <= 1) this.requestQualities();
+              const selected = renditionForQuality(
+                this.qualityRenditions,
+                this.effectiveQuality(),
               );
-              return;
-            }
-            const startPlayback = () => {
-              if (!current() || this.held) return;
-              if (this.deferAVPlay("transport", startPlayback)) return;
-              try {
-                this.refreshFit();
-                this.readAvPlayTracks(av);
-                this.applySubtitleSilence(av);
-                if (!current() || this.held) return;
-                this.failed = false;
-                if (this.options.staging) {
-                  this.emit({ type: "playing" });
-                  return;
-                }
-                if (av.getState() !== "PLAYING") av.play(); // READY -> PLAYING
-                if (!current() || this.held || this.failed) return;
-                if (this.fit === "auto") this.refreshFit();
-                this.emit({ type: "playing" });
-                refreshAudio();
-              } catch (error) {
-                this.fail(codeOf(error));
-              }
-            };
-            let resumeSeconds = this.mode === "finite" ? startSeconds : 0;
-            if (this.mode === "live" && this.qualityLiveOffset !== null) {
-              try {
-                const range = parseAvPlayLiveRange(
-                  av.getStreamingProperty?.("GET_LIVE_DURATION") ?? "",
+              if (
+                (selected?.bitrate ?? 0) !== this.nativeQualityBitrate &&
+                this.qualityRenditions.length > 1
+              ) {
+                // AVPlay accepts bitrate bounds only in IDLE, after discovering its ladder.
+                this.playAVPlay(
+                  url,
+                  bufferSeconds,
+                  startSeconds,
+                  generation,
+                  selected?.bitrate || undefined,
                 );
-                if (range)
-                  resumeSeconds = Math.max(
-                    range.startSeconds,
-                    range.endSeconds - this.qualityLiveOffset,
-                  );
-              } catch {}
-            }
-            if (resumeSeconds > 0 && !this.options.staging) {
-              if (av.seekTo) {
-                void this.seekTo(resumeSeconds).then((moved) => {
-                  if (!current()) return;
-                  if (!moved) this.resumeLimitation = "SEEK_FAILED";
-                  startPlayback();
-                });
                 return;
               }
-              this.resumeLimitation = "SEEK_UNSUPPORTED";
-            }
-            startPlayback();
-          };
-          if (
-            typeof this.qualityChoice === "object" &&
-            !this.manifestProbed &&
-            extensionOf(this.sourceUrl) === "m3u8"
-          ) {
-            void this.probeManifestDynamicRange().then(completePreparation);
-          } else completePreparation();
-        },
-        (e) => {
-          if (!current()) return;
-          this.avPlayPreparing = false;
-          this.fail(codeOf(e));
-        },
-      );
+              const startPlayback = () => {
+                if (!current() || this.held) return;
+                if (this.deferAVPlay("transport", startPlayback)) return;
+                try {
+                  this.refreshFit();
+                  if (!waitForClock) {
+                    this.readAvPlayTracks(av);
+                    this.applySubtitleSilence(av);
+                  }
+                  if (!current() || this.held) return;
+                  if (this.options.staging) {
+                    this.emit({ type: "playing" });
+                    return;
+                  }
+                  // The native clock must start before a queued Pause can reach the decoder.
+                  if (waitForClock) this.avPlayStarting = true;
+                  if (av.getState() !== "PLAYING") av.play(); // READY -> PLAYING
+                  if (!current() || this.held || this.failed) return;
+                  if (this.fit === "auto") this.refreshFit();
+                  if (!waitForClock) {
+                    this.emit({ type: "playing" });
+                    refreshAudio();
+                  }
+                } catch (error) {
+                  this.fail(codeOf(error));
+                }
+              };
+              let resumeSeconds = 0;
+              if (this.mode === "live" && this.qualityLiveOffset !== null) {
+                try {
+                  const range = parseAvPlayLiveRange(
+                    av.getStreamingProperty?.("GET_LIVE_DURATION") ?? "",
+                  );
+                  if (range)
+                    resumeSeconds = Math.max(
+                      range.startSeconds,
+                      range.endSeconds - this.qualityLiveOffset,
+                    );
+                } catch {}
+              }
+              if (resumeSeconds > 0 && !this.options.staging) {
+                if (av.seekTo) {
+                  void this.seekTo(resumeSeconds).then((moved) => {
+                    if (!current()) return;
+                    if (!moved) this.resumeLimitation = "SEEK_FAILED";
+                    startPlayback();
+                  });
+                  return;
+                }
+                this.resumeLimitation = "SEEK_UNSUPPORTED";
+              }
+              startPlayback();
+            };
+            if (
+              typeof this.qualityChoice === "object" &&
+              !this.manifestProbed &&
+              extensionOf(this.sourceUrl) === "m3u8"
+            ) {
+              void this.probeManifestDynamicRange().then(completePreparation);
+            } else completePreparation();
+          },
+          (e) => {
+            if (!current()) return;
+            this.avPlayPreparing = false;
+            this.fail(codeOf(e));
+          },
+        );
+      if (this.mode === "finite" && startSeconds > 0 && !this.options.staging) {
+        if (!av.seekTo) {
+          this.resumeLimitation = "SEEK_UNSUPPORTED";
+          this.fail("SEEK_UNSUPPORTED");
+          return;
+        }
+        // Acknowledge the IDLE position before preparing, and accept only the first callback.
+        let settled = false;
+        const positioned = (moved: boolean) => {
+          if (settled || !current()) return;
+          settled = true;
+          if (!moved) {
+            this.avPlayPreparing = false;
+            this.resumeLimitation = "SEEK_FAILED";
+            this.fail("SEEK_FAILED");
+            return;
+          }
+          try {
+            prepare();
+          } catch (error) {
+            this.avPlayPreparing = false;
+            this.fail(codeOf(error));
+          }
+        };
+        av.seekTo(
+          Math.round(startSeconds * 1000),
+          () => positioned(true),
+          () => positioned(false),
+        );
+      } else {
+        prepare();
+      }
     } catch (e) {
       if (current()) {
         this.avPlayPreparing = false;
@@ -1729,7 +1808,7 @@ export class Player {
   }
 
   private readAvPlayTracks(av: AVPlay): void {
-    if (this.nativeSeek) return;
+    if (this.nativeSeek || this.avPlayPreparing || this.avPlayStarting) return;
     try {
       const state = av.getState();
       if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") return;
@@ -1790,7 +1869,14 @@ export class Player {
   }
 
   private refreshAvPlayAudio(av: AVPlay, generation: number, attempt = 0): void {
-    if (generation !== this.generation || this.held || !this.trackChangesAllowed) return;
+    if (
+      generation !== this.generation ||
+      this.held ||
+      !this.trackChangesAllowed ||
+      this.avPlayPreparing ||
+      this.avPlayStarting
+    )
+      return;
     if (
       this.deferAVPlay("audio-discovery", () =>
         this.refreshAvPlayAudio(av, generation, attempt),
@@ -2821,7 +2907,8 @@ export class Player {
     if (!Number.isFinite(seconds) || seconds < 0) return false;
     const target = seconds;
     const generation = this.generation;
-    const finish = (success: boolean) => success && generation === this.generation;
+    const finish = (success: boolean) =>
+      success && !this.failed && generation === this.generation;
 
     if (this.android) {
       if (!this.android.isActive()) return false;
@@ -2836,6 +2923,20 @@ export class Player {
       } catch {
         return finish(false);
       }
+    }
+
+    if (this.mode === "finite" && !this.options.staging && this.openRequest) {
+      const duration = this.getDuration();
+      const request = {
+        ...this.openRequest,
+        startSeconds:
+          duration !== null && duration > 0
+            ? Math.min(target, Math.max(0, duration - 0.001))
+            : target,
+        quality: this.qualityChoice,
+        defaultQuality: this.defaultQuality,
+      };
+      return new Promise<boolean>((resolve) => this.play(request, resolve));
     }
 
     const av = this.avplay()!;
@@ -2905,7 +3006,6 @@ export class Player {
           return;
         }
         const id = ++attemptId;
-        let invoking = false;
         try {
           const state = av.getState();
           fence.canPause = state === "PLAYING" || state === "PAUSED";
@@ -2916,7 +3016,6 @@ export class Player {
           const duration = this.mode === "finite" ? (av.getDuration?.() ?? 0) : 0;
           const milliseconds = Math.round(target * 1000);
           nativePending = true;
-          invoking = true;
           av.seekTo?.(
             duration > 0 ? Math.min(milliseconds, Math.max(0, duration - 1)) : milliseconds,
             () => {
@@ -2924,16 +3023,8 @@ export class Player {
               nativePending = false;
               done(true);
             },
-            (error) => {
+            () => {
               if (id !== attemptId) return;
-              // The SDK can report a synchronous bridge error, then complete the same seek.
-              if (
-                invoking &&
-                !/not.?supported|unsupported|invalid.?state|invalid.?values|type.?mismatch/i.test(
-                  codeOf(error),
-                )
-              )
-                return;
               nativePending = false;
               done(false);
             },
@@ -2948,8 +3039,6 @@ export class Player {
             nativePending = false;
             done(false);
           }
-        } finally {
-          invoking = false;
         }
       };
       // A timeout may update the UI, but only AVPlay's callback releases its API fence.
@@ -3072,6 +3161,7 @@ export class Player {
    * only a real stop asks for it. Zapping stays one stop away from the next channel.
    */
   private teardown(release: boolean) {
+    this.finishFiniteSeek(false);
     this.handover.cancel();
     this.qualityNeedsHandover = false;
     this.generation += 1;
@@ -3091,6 +3181,7 @@ export class Player {
     this.nativeAttempt += 1;
     this.pausedByViewer = false;
     this.held = false;
+    this.avPlayStarting = false;
     this.ungate();
     this.textTrackCleanup?.();
     this.textTrackCleanup = null;

@@ -753,6 +753,9 @@ test("a failed resume cannot create progress for the next movie from the stale d
   fireEvent.click(screen.getByRole("button", { name: /^Resume/ }));
   await settle(1100);
   press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
+  press(KEY.BACK);
   await settle(300);
   if (document.querySelector(".vod-details")) {
     press(KEY.BACK);
@@ -762,6 +765,8 @@ test("a failed resume cannot create progress for the next movie from the stale d
   await settle(300);
   fireEvent.click(screen.getByRole("button", { name: /^Play/ }));
   await settle(1100);
+  press(KEY.BACK);
+  await settle(0);
   press(KEY.BACK);
   await settle(300);
   expect(view.usePersonal.getState().progressFor(first.itemKey)?.seconds).toBe(2018);
@@ -2667,6 +2672,9 @@ test("a failed episode resume cannot overwrite a sibling or its Series continuat
   await chooseButton("Resume Season 1, Episode 1 from 10:05");
   await settle(1100);
   press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
+  press(KEY.BACK);
   await settle(300);
 
   await chooseButton("Episodes");
@@ -2675,6 +2683,8 @@ test("a failed episode resume cannot overwrite a sibling or its Series continuat
   fireEvent.click(screen.getByRole("option", { name: /Return, exactly/ }));
   await settle(1100);
   expect(playCalls[playCalls.length - 1][4]).toBeUndefined();
+  press(KEY.BACK);
+  await settle(0);
   press(KEY.BACK);
   await settle(300);
 

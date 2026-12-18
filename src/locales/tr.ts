@@ -316,6 +316,12 @@ export default {
   "quality.adaptive": "Uyarlanabilir",
   "quality.highest": "En yüksek",
   "quality.lowest": "En düşük",
+  "quality.adaptiveHint":
+    "Görüntü kalitesini ve veri kullanımını bağlantınıza göre otomatik ayarlar.",
+  "quality.highestHint":
+    "Mevcut en yüksek görüntü kalitesini korur ve daha fazla veri kullanabilir.",
+  "quality.lowestHint":
+    "Veri kullanımını azaltmak için mevcut en düşük görüntü kalitesini korur.",
   "quality.useSettings": "Ayarları Kullan",
   "quality.defaultHint":
     "Kaydedilen seçimler bu ayardan önceliklidir. En yüksek ve En düşük kaliteyi sabit tutar.",

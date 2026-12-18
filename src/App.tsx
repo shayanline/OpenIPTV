@@ -1077,7 +1077,7 @@ function Application({
           ? null
           : appMode !== "live" && !vodPlaybackActive
             ? "vod"
-            : deckOpen && !playback.snapshot.fault
+            : deckOpen
               ? "playback-deck"
               : liveSurface === "panel"
                 ? "panel"
@@ -1090,7 +1090,6 @@ function Application({
       appMode,
       deckOpen,
       guideChannel,
-      playback.snapshot.fault,
       liveSurface,
       modalSurface,
       playbackDrawer,

@@ -303,15 +303,13 @@ export function LiveScreen({
   const railCloseTimer = useRef<number | undefined>(undefined);
   const railCloseCommit = useRef<(() => void) | null>(null);
   const [deckFocus, setDeckFocus] = useState<PlaybackDeckFocus>("play-pause");
-  const [deckSeekPreview, setDeckSeekPreview] = useState<
-    | {
-        owner: PlaybackTarget;
-        seconds: number;
-      }
-    | undefined
-  >(undefined);
+  const [deckSeekTarget, setDeckSeekTarget] = useState<number | undefined>(undefined);
   const deckOpenRef = useRef(deckOpen);
   deckOpenRef.current = deckOpen;
+  useEffect(() => {
+    // A covered deck must not replay the direction that first opened it.
+    if (deckOpen) setDeckSeekTarget(undefined);
+  }, [deckOpen]);
   const surfaceRef = useRef(surface);
   surfaceRef.current = surface;
   const faultRef = useRef(playback.snapshot.fault);
@@ -645,6 +643,7 @@ export function LiveScreen({
     snapshot.phase !== "failed";
   const current = snapshot.target;
   const busy =
+    playback.seekTarget !== null ||
     snapshot.phase === "connecting" ||
     snapshot.phase === "rebuffering" ||
     snapshot.phase === "recovering";
@@ -719,17 +718,6 @@ export function LiveScreen({
     const timer = window.setInterval(() => setWaited((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, [busy, current?.id]);
-
-  /**
-   * The card over the picture says everything when a channel fails, so the banner goes. This
-   * used to arrive as a callback from the tuner; now it is derived from the same snapshot
-   * every other surface reads.
-   */
-  useLayoutEffect(() => {
-    if (!fault) return;
-    onDeckOpenChange(false);
-    if (playbackDrawer !== "details") onPlaybackDrawerChange(null);
-  }, [fault, onDeckOpenChange, onPlaybackDrawerChange, playbackDrawer]);
 
   useEffect(() => {
     if (fault) chrome.lowerBanner();
@@ -1582,13 +1570,11 @@ export function LiveScreen({
    * a focus owning surface and nothing report only may float above it.
    */
   const openDeck = useCallback(
-    (focus?: PlaybackDeckFocus, preview?: number) => {
-      if (!currentRef.current || faultRef.current) return;
+    (focus?: PlaybackDeckFocus, initialSeekTarget?: number) => {
+      if (!currentRef.current) return;
       // The whole deck uses the banner's light entrance, without geometry reads on input.
       chrome.clear();
-      setDeckSeekPreview(
-        preview === undefined ? undefined : { owner: currentRef.current, seconds: preview },
-      );
+      setDeckSeekTarget(initialSeekTarget);
       setDeckFocus(focus ?? (playback.quickSeek ? "seek" : "play-pause"));
       setView("watch");
       onDeckOpenChange(true);
@@ -1611,18 +1597,15 @@ export function LiveScreen({
     },
     [seekFinite],
   );
-  const previewFiniteFromKey = useCallback(
+  const quickSeekFromKey = useCallback(
     (direction: -1 | 1, repeated: boolean) => {
-      const range = snapshot.seekRange;
-      if (!range) return;
       const amount = seekStepFromKey(seekRepeat.current, direction, repeated);
-      if (!amount) return;
-      openDeck(
-        "seek",
-        clampSeekTarget((snapshot.position ?? range.startSeconds) + direction * amount, range),
-      );
+      const range = snapshot.seekRange;
+      if (!amount || !range) return;
+      const base = playback.seekTarget ?? snapshot.position ?? current?.resumeAt ?? 0;
+      openDeck("seek", clampSeekTarget(base + direction * amount, range));
     },
-    [openDeck, snapshot.position, snapshot.seekRange],
+    [openDeck, playback.seekTarget, snapshot.seekRange, snapshot.position, current?.resumeAt],
   );
   useEffect(() => {
     const resetSeekRepeat = (event: KeyboardEvent) => {
@@ -1762,12 +1745,6 @@ export function LiveScreen({
     leaveFinite();
   }, [current, leaveFinite, playbackDrawer]);
 
-  const handleDeckBack = useCallback(() => {
-    // Only confirmed requests reach the controller. The deck owns unconfirmed previews.
-    playback.flushSeek();
-    closeDeck();
-  }, [closeDeck, playback.flushSeek]);
-
   const onDeckAction = useCallback(
     (action: PlaybackDeckAction) => {
       switch (action) {
@@ -1859,20 +1836,11 @@ export function LiveScreen({
         code === KEY.VOL_DOWN;
       if (!transport) return false;
       if (!current) return true;
-      if (
-        fault &&
-        (code === KEY.PLAY_PAUSE ||
-          code === KEY.PLAY ||
-          code === KEY.PAUSE ||
-          code === KEY.SPACE)
-      )
-        return true;
-
       const transportFocus =
         deckOpenRef.current && deckFocus === "seek" ? "seek" : "play-pause";
       if (
         surface === "playback-deck" &&
-        deckFocus === "seek" &&
+        (current.mode === "finite" || snapshot.seekRange) &&
         (code === KEY.REWIND || code === KEY.FORWARD)
       )
         return false;
@@ -1933,7 +1901,7 @@ export function LiveScreen({
         case KEY.REWIND:
           if (current.mode === "finite") {
             if (surface === "picture" || surface === "playback-deck")
-              previewFiniteFromKey(-1, repeated);
+              quickSeekFromKey(-1, repeated);
             else seekFiniteFromKey(-1, repeated);
           } else if (snapshot.seekRange) revealTransport("seek");
           else playback.retune();
@@ -1941,7 +1909,7 @@ export function LiveScreen({
         case KEY.FORWARD:
           if (current.mode === "finite") {
             if (surface === "picture" || surface === "playback-deck")
-              previewFiniteFromKey(1, repeated);
+              quickSeekFromKey(1, repeated);
             else seekFiniteFromKey(1, repeated);
           } else if (snapshot.seekRange) revealTransport("seek");
           else playback.retune();
@@ -1974,7 +1942,7 @@ export function LiveScreen({
       openDeck,
       revealPanel,
       seekFiniteFromKey,
-      previewFiniteFromKey,
+      quickSeekFromKey,
       snapshot.seekRange,
       surface,
       t,
@@ -2192,14 +2160,14 @@ export function LiveScreen({
        * channel changes: up and down deliberately do nothing, and Back returns to the screen
        * the content came from rather than offering to close the app.
        */
-      if (current && fault && code === KEY.ENTER) {
+      if (current?.mode === "live" && fault && code === KEY.ENTER) {
         if (!event.repeat) playback.retry();
         return;
       }
       if (current?.mode === "finite") {
         if (code === inlineStart || code === inlineEnd) {
           if (!seekAvailable) return;
-          previewFiniteFromKey(code === inlineStart ? -1 : 1, event.repeat);
+          quickSeekFromKey(code === inlineStart ? -1 : 1, event.repeat);
         } else if (code === KEY.ENTER) {
           openDeck();
         } else if (code === KEY.BACK || code === KEY.ESC) {
@@ -2268,7 +2236,7 @@ export function LiveScreen({
       revealPanel,
       playback,
       seekAvailable,
-      previewFiniteFromKey,
+      quickSeekFromKey,
       visible,
     ],
   );
@@ -2898,7 +2866,7 @@ export function LiveScreen({
     ],
   );
 
-  const deckVisible = !!current && deckOpen && !fault && surface === "playback-deck";
+  const deckVisible = !!current && deckOpen && surface === "playback-deck";
   const subtitlesVisible =
     !modal &&
     playbackDrawer !== "details" &&
@@ -3068,14 +3036,8 @@ export function LiveScreen({
       {current && deckVisible && (
         <PlaybackDeck
           snapshot={snapshot}
-          seekPreview={
-            deckSeekPreview?.owner.id === current.id &&
-            deckSeekPreview.owner.playlistId === current.playlistId &&
-            deckSeekPreview.owner.url === current.url
-              ? deckSeekPreview.seconds
-              : playback.quickSeek?.targetSeconds
-          }
-          seeking={playback.seeking}
+          pendingSeekTarget={playback.seekTarget ?? undefined}
+          initialSeekTarget={deckSeekTarget}
           metadata={deckMetadata}
           focus={deckFocus}
           canPause={playback.capabilities.canPause}
@@ -3096,9 +3058,8 @@ export function LiveScreen({
           nextEnabled={current.mode === "live" ? visible.length > 1 : finiteStepAvailable(1)}
           onFocus={setDeckFocus}
           onSeek={seekDeck}
-          onSeekPreview={playback.previewSeek}
           onAction={onDeckAction}
-          onClose={handleDeckBack}
+          onClose={closeDeck}
           onInteraction={chrome.clear}
           inputEnabled={inputEnabled}
           targetKey={playback.shown?.id ?? current.id}

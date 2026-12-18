@@ -111,7 +111,7 @@ export function PictureState({
               ...(finite ? [] : [
                 { keys: ["\u2191", "\u2193"], label: t("common.anotherChannel") },
               ]),
-              { keys: ["OK"], label: t("library.retry") },
+              { keys: ["OK"], label: t(finite ? "deck.controls" : "library.retry") },
               { keys: ["Return"], label: t(finite ? "common.back" : "common.closeApp") },
             ]
           }

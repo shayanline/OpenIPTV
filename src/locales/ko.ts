@@ -313,6 +313,12 @@ export default {
   "quality.adaptive": "자동 조정",
   "quality.highest": "최고",
   "quality.lowest": "최저",
+  "quality.adaptiveHint":
+    "연결 상태에 맞춰 화질과 데이터 사용량을 자동으로 조절합니다.",
+  "quality.highestHint":
+    "사용 가능한 최고 화질을 유지하며 데이터 사용량이 늘어날 수 있습니다.",
+  "quality.lowestHint":
+    "데이터 사용량을 줄이기 위해 사용 가능한 최저 화질을 유지합니다.",
   "quality.useSettings": "설정 사용",
   "quality.defaultHint":
     "저장된 선택이 이 설정보다 우선합니다. 최고와 최저는 화질을 고정합니다.",

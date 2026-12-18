@@ -7,6 +7,7 @@ import {
   RecoveryStatus,
 } from "../src/components/playback/RecoveryStatus";
 import { KEY } from "../src/hooks/useRemote";
+import { SEEK_SETTLE_MS } from "../src/services/playbackRange";
 import type { RecoveryState } from "../src/services/playbackRecovery";
 import type { MediaTrack } from "../src/types";
 import {
@@ -52,7 +53,7 @@ const spinnerCount = () =>
   ).length;
 
 test.each([false, true])(
-  "a terminal error offers OK to retry while Return keeps its meaning when finite is %s",
+  "a terminal error describes the mode specific OK action when finite is %s",
   (finite) => {
     render(
       <PictureState
@@ -67,7 +68,7 @@ test.each([false, true])(
     act(() => vi.advanceTimersByTime(500));
     expect(screen.queryByText("Press OK to retry.")).toBeNull();
     const guide = document.querySelector(".picture-state-keys")!;
-    expect(guide.textContent).toContain("Retry");
+    expect(guide.textContent).toContain(finite ? "Playback controls" : "Retry");
     expect(guide.textContent).toContain(finite ? "Back" : "Close the app");
     expect(guide.querySelector('[data-key="OK"]')).toBeTruthy();
     expect(guide.querySelector('[data-key="Return"]')).toBeTruthy();
@@ -607,18 +608,26 @@ test.each([
   },
 );
 
-test("OK retries a failed movie while Return still returns to its origin", async () => {
+test("OK opens a failed movie's controls and Play retries before Return reaches its origin", async () => {
   await mountVod({ faultPicture: true });
   await playMovie();
   await settle(600);
   const failure = document.querySelector(".picture-state.failed");
   expect(failure?.getAttribute("role")).toBe("alert");
-  expect(failure?.textContent).toContain("Retry");
+  expect(failure?.textContent).toContain("Playback controls");
   expect(screen.queryByText("Press OK to retry.")).toBeNull();
   const before = playCalls.filter((call) => call[3] === "finite").length;
   press(KEY.ENTER);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  expect(playCalls.filter((call) => call[3] === "finite")).toHaveLength(before);
+  press(KEY.ENTER);
   await settle(1000);
   expect(playCalls.filter((call) => call[3] === "finite")).toHaveLength(before + 1);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
   press(KEY.BACK);
   await settle(0);
   expect(document.querySelector(".vod-screen")).toBeTruthy();
@@ -808,19 +817,26 @@ test("Live DVR keeps seek focus and Play/Pause available while its buffer refill
   expect(document.activeElement).toBe(slider);
 });
 
-test("clicking Play during a buffered preview cancels the draft and keeps focus on the control", async () => {
+test("clicking Pause during a buffered seek preserves its target and focuses the control", async () => {
   await mountVod();
   await playMovie();
   press(KEY.ENTER);
   press(KEY.UP);
   press(KEY.RIGHT);
+  press(KEY.ENTER);
+  const target = screen.getByRole("slider").getAttribute("aria-valuenow");
   emitPlayback({ type: "buffering-start" });
   const control = document.querySelector<HTMLButtonElement>('[data-control="play-pause"]')!;
   fireEvent.click(control);
-  expect(control.getAttribute("aria-pressed")).toBe("false");
+  expect(control.getAttribute("aria-pressed")).toBe("true");
   expect(control.getAttribute("data-selected")).toBe("true");
   expect(document.activeElement).toBe(control);
   expect(screen.getByRole("slider").hasAttribute("data-selected")).toBe(false);
+  expect(screen.getByRole("slider").getAttribute("aria-valuenow")).toBe(target);
+  expect(document.querySelector(".seekbar-target.visible")).toBeTruthy();
+  await settle(SEEK_SETTLE_MS);
+  expect(seekChanges).toHaveLength(1);
+  expect(control.getAttribute("aria-pressed")).toBe("true");
 });
 
 test.each([
@@ -959,14 +975,17 @@ test("a first Live connection owns the central spinner through the recovery dela
   await expectPlayedRecovery();
 });
 
-const openSeekDeck = async (kind: "movie" | "episode" | "live") => {
+const openSeekDeck = async (
+  kind: "movie" | "episode" | "live",
+  options: Parameters<typeof mountApp>[1] = {},
+) => {
   if (kind === "live") {
-    await mountApp(PLAYLIST, { liveDvr: true });
+    await mountApp(PLAYLIST, { ...options, liveDvr: true });
     press(KEY.ENTER);
     await settle(0);
     press(KEY.RIGHT);
   } else {
-    await mountVod();
+    await mountVod(options);
     if (kind === "movie") await playMovie();
     else await playSeries();
     press(KEY.ENTER);
@@ -1004,10 +1023,9 @@ test.each(
     [false, true].map((paused) => ({ kind, paused })),
   ),
 )(
-  "Return cancels a $kind preview and restores paused $paused before closing the deck",
+  "Return discards an unconfirmed $kind seek and preserves prior paused $paused",
   async ({ kind, paused }) => {
     await openSeekDeck(kind);
-    const slider = screen.getByRole("slider");
     await settle(0);
     if (paused) {
       press(KEY.ENTER);
@@ -1017,27 +1035,17 @@ test.each(
     press(KEY.RIGHT);
     press(KEY.RIGHT);
     await settle(0);
-    expect(pauseCalls).toBe(before + (paused ? 0 : 1));
-    expect(
-      document.querySelector('[data-control="play-pause"]')?.getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(seekChanges).toEqual([]);
-    press(KEY.BACK);
-    await settle(0);
-    expect(document.querySelector(".playback-deck")).toBeTruthy();
-    expect(document.activeElement).toBe(slider);
-    expect(slider.getAttribute("data-selected")).toBe("true");
-    expect(document.querySelector(".playback-deck")?.hasAttribute("data-seek-preview")).toBe(
-      false,
-    );
+    expect(pauseCalls).toBe(before);
     expect(
       document.querySelector('[data-control="play-pause"]')?.getAttribute("aria-pressed"),
     ).toBe(String(paused));
+    expect(seekChanges).toEqual([]);
     press(KEY.BACK);
     await settle(0);
     expect(document.querySelector(".playback-deck")).toBeNull();
     await settle(1000);
-    expect(seekChanges).toEqual([]);
+    expect(seekChanges).toHaveLength(0);
+    expect(pauseCalls).toBe(before);
     press(kind === "live" ? KEY.RIGHT : KEY.ENTER);
     await settle(0);
     expect(
@@ -1046,7 +1054,7 @@ test.each(
   },
 );
 
-test("opening a track drawer discards the unconfirmed seek preview", async () => {
+test("opening a track drawer preserves an accepted seek", async () => {
   const tracks: MediaTrack[] = [
     {
       id: "a0",
@@ -1075,22 +1083,17 @@ test("opening a track drawer discards the unconfirmed seek preview", async () =>
   press(KEY.UP);
   await settle(0);
   press(KEY.RIGHT);
+  press(KEY.ENTER);
   await settle(0);
   fireEvent.click(screen.getByRole("button", { name: "Audio" }));
   await settle(0);
 
   expect(document.querySelector(".playback-drawer")).toBeTruthy();
-  expect(seekChanges).toEqual([]);
   await settle(1000);
-  expect(seekChanges).toEqual([]);
+  expect(seekChanges).toHaveLength(1);
 });
 
-/*
- * While the engine is still answering a confirmed seek the phase reads paused, but that
- * pause belongs to the seek, not the viewer: the central paused card stays away until
- * the seek lands, and then appears only when the viewer actually asked for pause.
- */
-test("a held seek shows no paused card, and a playing intent stays clean after it lands", async () => {
+test("controls reopen during an active seek while only the latest new target waits", async () => {
   const resolvers: Array<(moved: boolean) => void> = [];
   await mountVod({
     seekImplementation: () => new Promise<boolean>((resolve) => resolvers.push(resolve)),
@@ -1102,61 +1105,159 @@ test("a held seek shows no paused card, and a playing intent stays clean after i
   press(KEY.UP);
   await settle(0);
   press(KEY.RIGHT);
-  await settle(0);
   press(KEY.ENTER);
-  await settle(0);
+  await settle(SEEK_SETTLE_MS);
+  const pendingTarget = Number(
+    document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow"),
+  );
   press(KEY.BACK);
   await settle(0);
 
   expect(seekChanges).toHaveLength(1);
   expect(document.querySelector(".playback-deck")).toBeNull();
   expect(document.querySelector(".picture-state.paused")).toBeNull();
+
+  press(KEY.RIGHT);
+  await settle(0);
+  expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe(
+    String(pendingTarget + 10),
+  );
+  expect(document.querySelector(".seekbar-requested")).toBeTruthy();
+  expect(seekChanges).toHaveLength(1);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(document.querySelector(".seekbar-requested")).toBeNull();
+  press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
+  press(KEY.ENTER);
+  await settle(0);
+  expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe(
+    String(pendingTarget + 10),
+  );
+  press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
+  expect(seekChanges).toHaveLength(1);
+  await settle(SEEK_SETTLE_MS);
 
   await act(async () => {
     resolvers[0](true);
     await Promise.resolve();
   });
   await settle(0);
+  expect(seekChanges).toHaveLength(2);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  expect(document.querySelector(".seekbar-track")?.getAttribute("aria-valuenow")).toBe(
+    String(pendingTarget + 10),
+  );
+  await act(async () => resolvers[1](true));
+  await settle(0);
   expect(document.querySelector(".picture-state.paused")).toBeNull();
 });
 
-test("OK toggles pause during a confirmed seek and Return closes the controls immediately", async () => {
-  let finishSeek: ((moved: boolean) => void) | undefined;
-  await mountVod({
-    seekImplementation: () =>
-      new Promise<boolean>((resolve) => {
-        finishSeek = resolve;
-      }),
-  });
-  await playMovie();
+test.each(
+  (["movie", "episode", "live"] as const).flatMap((kind) =>
+    [false, true].map((paused) => ({ kind, paused })),
+  ),
+)(
+  "OK confirms a $kind seek from paused $paused without pausing when controls close during loading",
+  async ({ kind, paused }) => {
+    let finishSeek: ((moved: boolean) => void) | undefined;
+    await openSeekDeck(kind, {
+      seekImplementation: () =>
+        new Promise<boolean>((resolve) => {
+          finishSeek = resolve;
+        }),
+    });
+    if (paused) {
+      press(KEY.ENTER);
+      await settle(0);
+    }
+    const before = pauseCalls;
+    press(KEY.RIGHT);
+    await settle(1000);
+    expect(seekChanges).toHaveLength(0);
+    expect(deckSpinnerVisible()).toBe(false);
+    expect(pauseCalls).toBe(before);
 
-  press(KEY.ENTER);
-  await settle(0);
-  press(KEY.UP);
-  await settle(0);
-  press(KEY.RIGHT);
-  await settle(0);
-  press(KEY.ENTER);
-  await settle(0);
-  expect(seekChanges).toHaveLength(1);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(seekChanges).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Play or pause" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+    press(KEY.ENTER);
+    await settle(0);
+    expect(pauseCalls).toBe(before);
+    press(KEY.BACK);
+    await settle(0);
+    expect(document.querySelector(".playback-deck")).toBeNull();
 
-  press(KEY.ENTER);
-  await settle(0);
-  expect(
-    screen.getByRole("button", { name: "Play or pause" }).getAttribute("aria-pressed"),
-  ).toBe("true");
-  press(KEY.BACK);
-  await settle(0);
-  expect(document.querySelector(".playback-deck")).toBeNull();
+    await act(async () => {
+      finishSeek?.(true);
+      await Promise.resolve();
+    });
+    await settle(0);
+    expect(document.querySelector(".picture-state.paused")).toBeNull();
+    expect(seekChanges).toHaveLength(1);
+    expect(pauseCalls).toBe(before);
+    press(kind === "live" ? KEY.RIGHT : KEY.ENTER);
+    await settle(0);
+    expect(
+      screen.getByRole("button", { name: "Play or pause" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+  },
+);
 
-  await act(async () => {
-    finishSeek?.(true);
-    await Promise.resolve();
-  });
-  await settle(0);
-  expect(document.querySelector(".picture-state.paused")).toBeTruthy();
-  expect(seekChanges).toHaveLength(1);
-});
+test.each([false, true])(
+  "a paused seek error keeps controls available when they were closed before failure %s",
+  async (closedBeforeFailure) => {
+    let finishSeek: ((moved: boolean) => void) | undefined;
+    await mountVod({
+      seekImplementation: () =>
+        new Promise<boolean>((resolve) => {
+          finishSeek = resolve;
+        }),
+    });
+    await playMovie();
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.UP);
+    await settle(0);
+    press(KEY.RIGHT);
+    press(KEY.ENTER);
+    await settle(SEEK_SETTLE_MS);
+    press(KEY.PAUSE);
+    await settle(0);
+    if (closedBeforeFailure) {
+      press(KEY.BACK);
+      await settle(0);
+    }
+    const attempts = playCalls.length;
+    emitPlayback({ type: "error", code: "SEEK_FAILED", warmKind: null });
+    await settle(0);
+    if (!closedBeforeFailure) {
+      expect(document.querySelector(".playback-deck")).toBeTruthy();
+      press(KEY.BACK);
+      await settle(0);
+    }
+    expect(document.querySelector(".playback-deck")).toBeNull();
+    press(KEY.ENTER);
+    await settle(0);
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    expect(playCalls).toHaveLength(attempts);
+
+    await act(async () => {
+      finishSeek?.(false);
+      await Promise.resolve();
+    });
+    await settle(0);
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+  },
+);
 
 test("an explicit pause during a held seek earns the paused card once it lands", async () => {
   const resolvers: Array<(moved: boolean) => void> = [];
@@ -1170,14 +1271,12 @@ test("an explicit pause during a held seek earns the paused card once it lands",
   press(KEY.UP);
   await settle(0);
   press(KEY.RIGHT);
-  await settle(0);
   press(KEY.ENTER);
-  await settle(0);
+  await settle(SEEK_SETTLE_MS);
   press(KEY.BACK);
   await settle(0);
 
-  /* The confirmed seek is still being answered by the engine, so the temporary pause it
-     stands for announces nothing while the deck is gone. */
+  /* Loading owns the picture until the accepted seek finishes. */
   expect(seekChanges).toHaveLength(1);
   expect(document.querySelector(".playback-deck")).toBeNull();
   expect(document.querySelector(".picture-state.paused")).toBeNull();
@@ -1203,12 +1302,7 @@ test("an explicit pause during a held seek earns the paused card once it lands",
   expect(document.querySelector(".picture-state.paused")).toBeTruthy();
 });
 
-/*
- * The details surface is a reading surface above whatever the session is doing, so the
- * deck's fault cleanup must not take it down with the controls: the dialog stays until it
- * is dismissed, its keys still belong to it, and the way out lands on the failed picture
- * the fault card reports rather than restarting playback.
- */
+/* Details retains input through a fault and restores its deck origin when dismissed. */
 test("a terminal fault under Details keeps the dialog until it is dismissed", async () => {
   await mountVod();
   await playMovie();
@@ -1225,8 +1319,7 @@ test("a terminal fault under Details keeps the dialog until it is dismissed", as
   emitPlayback({ type: "error", code: "PLAYER_ERROR_NOT_SUPPORTED_FILE", warmKind: null });
   await settle(0);
 
-  /* The fault closes the deck and suppresses the banner, but the reading surface keeps
-     its place: it is the viewer's information, not part of the transport. */
+  /* Details continues to cover the controls while the fault suppresses the banner. */
   expect(document.querySelector(".playback-details")).toBeTruthy();
   expect(document.querySelector(".playback-deck")).toBeNull();
   expect(document.querySelector(".pb-stack")).toBeNull();
@@ -1244,12 +1337,16 @@ test("a terminal fault under Details keeps the dialog until it is dismissed", as
   press(KEY.BACK);
   await settle(0);
   expect(document.querySelector(".playback-details")).toBeNull();
+  expect(document.querySelector(".playback-deck")).toBeTruthy();
+  expect(document.querySelector('[data-control="details"][data-selected]')).toBeTruthy();
+  const plays = played.length;
+  press(KEY.BACK);
+  await settle(0);
+  expect(document.querySelector(".playback-deck")).toBeNull();
 
-  /* Underneath is the failed picture, which is what Return reaches next: the way back
-     the fault card itself teaches, not a restart of anything. */
   await settle(600);
   expect(document.querySelector(".picture-state.failed")).toBeTruthy();
-  const plays = played.length;
+  expect(played).toHaveLength(plays);
   press(KEY.BACK);
   await settle(0);
   expect(played).toHaveLength(plays);
@@ -1684,7 +1781,8 @@ test("a terminal fault keeps open Details readable and dismissible", async () =>
     press(KEY.BACK);
     await settle(0);
     expect(document.querySelector(".playback-details")).toBeNull();
-    expect(document.querySelector(".vod-screen")).toBeTruthy();
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    expect(document.querySelector('[data-control="details"][data-selected]')).toBeTruthy();
   } finally {
     document.documentElement.style.removeProperty("--t-navigation");
   }

@@ -67,7 +67,6 @@ export interface SeekRange {
   liveEdge: boolean;
 }
 
-export type SeekPreviewPhase = "start" | "cancel" | "commit";
 
 export interface PlaybackSnapshot {
   phase: PlaybackPhase;

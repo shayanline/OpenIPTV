@@ -1052,6 +1052,7 @@ test("a paused playback error cannot trigger recovery playback before Play", asy
   expect(engine.warmRecover).not.toHaveBeenCalled();
   expect(engine.resumePlayback).not.toHaveBeenCalled();
   expect(result.current.snapshot.paused).toBe(true);
+  expect(result.current.snapshot.fault).toBeNull();
   act(() => result.current.setPlaying(true));
   expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({ startSeconds: 27 }));
 });
@@ -1359,8 +1360,8 @@ test("a replacement target accepts Play/Pause while its track capabilities load"
 });
 
 test.each(["failed", "ended"] as const)(
-  "playback controls reject operations while the current phase is %s",
-  (phase) => {
+  "terminal %s playback rejects Pause and retries only when failed",
+  async (phase) => {
     const { result } = mount();
     act(() => result.current.start(movie));
     const engine = playerMock.instances[0];
@@ -1376,10 +1377,14 @@ test.each(["failed", "ended"] as const)(
       }
     });
 
-    expect(result.current.setPlaying(true)).toBe(false);
-    expect(result.current.setPlaying(false)).toBe(false);
+    await act(async () => {
+      expect(result.current.setPlaying(false)).toBe(false);
+      expect(result.current.setPlaying(true)).toBe(phase === "failed");
+      await vi.advanceTimersByTimeAsync(1000);
+    });
     expect(engine.pause).not.toHaveBeenCalled();
     expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(engine.play).toHaveBeenCalledTimes(phase === "failed" ? 2 : 1);
   },
 );
 
@@ -2084,7 +2089,7 @@ test("a terminal finite error can be retried with OK while continuous recovery i
   expect(engine.play).toHaveBeenCalledTimes(2);
 });
 
-test("finite pause resumes in place and seek pauses once before one final commit", async () => {
+test("finite pause resumes in place and a coalesced seek never adds a preview pause", async () => {
   const { result } = mount();
   act(() => result.current.start(movie));
   act(() => playerMock.instances[0].emit({ type: "playing" }));
@@ -2107,7 +2112,7 @@ test("finite pause resumes in place and seek pauses once before one final commit
   expect(playerMock.instances[0].seekTo).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(playerMock.instances[0].seekTo).toHaveBeenCalledWith(20);
-  expect(playerMock.instances[0].pause).toHaveBeenCalledTimes(2);
+  expect(playerMock.instances[0].pause).toHaveBeenCalledTimes(1);
   expect(playerMock.instances[0].resumePlayback).toHaveBeenCalledTimes(2);
   expect(result.current.quickSeek).toBeNull();
 });
@@ -2154,13 +2159,19 @@ test.each([movie, live])(
   },
 );
 
-test("a replacement native finite seek retains its known timeline during preparation", () => {
+test("a native finite seek retains only the latest target and applies Pause after the final move", async () => {
   playerMock.tizen = true;
   const { result } = mount();
   const engine = playerMock.instances[0];
   engine.clock = { ...engine.clock, position: 60, duration: 1200 };
   act(() => result.current.start(movie));
   act(() => engine.emit({ type: "playing" }));
+  engine.play.mockClear();
+  engine.stop.mockClear();
+  const finishes: Array<(moved: boolean) => void> = [];
+  engine.seekTo.mockImplementation(
+    () => new Promise<boolean>((resolve) => finishes.push(resolve)),
+  );
   act(() => {
     result.current.seekTo(300);
     result.current.flushSeek();
@@ -2168,12 +2179,50 @@ test("a replacement native finite seek retains its known timeline during prepara
   engine.clock = { ...engine.clock, position: null, duration: null };
   act(() => engine.emit({ type: "buffering-start" }));
   expect(result.current.snapshot.seekRange?.endSeconds).toBe(1200);
-  expect(result.current.snapshot.position).toBe(300);
+  expect(result.current.snapshot.position).toBe(60);
   act(() => {
     result.current.seekTo(360);
     result.current.flushSeek();
   });
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 360 }));
+  act(() => {
+    result.current.seekTo(400);
+    result.current.flushSeek();
+  });
+  act(() => result.current.setPlaying(false));
+  expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(300);
+  expect(engine.play).not.toHaveBeenCalled();
+  expect(engine.stop).not.toHaveBeenCalled();
+  expect(engine.pause).not.toHaveBeenCalled();
+  expect(result.current.seeking).toBe(true);
+  expect(result.current.seekTarget).toBe(400);
+  engine.clock = { ...engine.clock, position: 300, duration: 1200 };
+  await act(async () => {
+    engine.emit({ type: "buffering-complete" });
+    engine.emit({ type: "playing" });
+    finishes[0](true);
+    await Promise.resolve();
+  });
+  expect(engine.seekTo.mock.calls.map(([position]) => position)).toEqual([300, 400]);
+  expect(result.current.seeking).toBe(true);
+  expect(result.current.seekTarget).toBe(400);
+  expect(result.current.snapshot.paused).toBe(true);
+
+  engine.clock = { ...engine.clock, position: 400 };
+  await act(async () => {
+    engine.emit({ type: "buffering-complete" });
+    engine.emit({ type: "playing" });
+    finishes[1](true);
+    await Promise.resolve();
+  });
+  expect(result.current.seeking).toBe(false);
+  expect(result.current.seekTarget).toBeNull();
+  expect(result.current.snapshot.paused).toBe(true);
+  expect(result.current.snapshot.position).toBe(400);
+  expect(result.current.snapshot.phase).toBe("paused");
+  expect(engine.pause).toHaveBeenCalledOnce();
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  expect(engine.play).not.toHaveBeenCalled();
+  expect(engine.stop).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -2234,14 +2283,14 @@ test.each([
     expect(engine.seekTo).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
-    expect(engine.pause).toHaveBeenCalledOnce();
+    expect(engine.pause).not.toHaveBeenCalled();
     expect(engine.resumePlayback).toHaveBeenCalledOnce();
     expect(result.current.snapshot.phase).toBe("playing");
     expect(result.current.quickSeek).toBeNull();
   },
 );
 
-test("an originally paused seek keeps its preview paused and resumes after settling", async () => {
+test("an originally paused seek resumes after settling", async () => {
   const { result } = mount();
   const engine = playerMock.instances[0];
   engine.clock = { ...engine.clock, position: 60, duration: 1200 };
@@ -2657,112 +2706,135 @@ test.each(
     [false, true].map((paused) => ({ target, kind: target.kind, paused })),
   ),
 )(
-  "cancelling a $kind seek preview restores paused $paused without seeking",
-  ({ target, paused }) => {
+  "an accepted $kind seek autoplays from prior paused $paused without a preview pause",
+  async ({ target, paused }) => {
     const { result, engine } = mountSeekable(target);
     if (paused) act(() => result.current.setPlaying(false));
-    const owner = result.current.snapshot.target;
     engine.pause.mockClear();
     engine.resumePlayback.mockClear();
     engine.play.mockClear();
-    act(() => result.current.previewSeek("start", owner));
-    act(() => result.current.previewSeek("start", owner));
-    expect(result.current.snapshot.paused).toBe(true);
-    expect(engine.pause).toHaveBeenCalledTimes(paused ? 0 : 1);
+    act(() => result.current.seekTo(125));
+    expect(result.current.snapshot.paused).toBe(false);
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
     expect(engine.seekTo).not.toHaveBeenCalled();
-    act(() => result.current.previewSeek("cancel", owner));
-    expect(result.current.snapshot.paused).toBe(paused);
-    expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
+    await act(async () => {
+      result.current.flushSeek();
+      await Promise.resolve();
+    });
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(125);
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(engine.resumePlayback).toHaveBeenCalledOnce();
+    expect(result.current.snapshot.paused).toBe(false);
     expect(engine.play).not.toHaveBeenCalled();
-    expect(engine.seekTo).not.toHaveBeenCalled();
   },
 );
 
-test.each([movie, episode, live])(
-  "a confirmed $kind preview stays paused until its seek commits, then resumes at the target",
-  async (target) => {
+test.each(
+  [movie, episode, live].flatMap((target) =>
+    [false, true].map((paused) => ({ target, kind: target.kind, paused })),
+  ),
+)(
+  "a later Pause survives $kind readiness during a seek from prior paused $paused",
+  async ({ target, paused }) => {
     const { result, engine } = mountSeekable(target);
-    const owner = result.current.snapshot.target;
-    act(() => result.current.previewSeek("start", owner));
-    act(() => result.current.previewSeek("commit", owner));
-    expect(result.current.snapshot.paused).toBe(true);
-    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    if (paused) act(() => result.current.setPlaying(false));
+    engine.pause.mockClear();
+    engine.resumePlayback.mockClear();
+    let finish = (_moved: boolean) => {};
+    engine.seekTo.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
     act(() => {
       result.current.seekTo(125);
       result.current.flushSeek();
     });
-    await act(async () => Promise.resolve());
+    act(() => result.current.setPlaying(false));
+    act(() => {
+      engine.emit({ type: "buffering-complete" });
+      engine.emit({ type: "playing" });
+    });
+    expect(engine.pause).not.toHaveBeenCalled();
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(result.current.snapshot.paused).toBe(true);
+    engine.clock = { ...engine.clock, position: 125 };
+    await act(async () => finish(true));
     expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(125);
     expect(engine.pause).toHaveBeenCalledOnce();
-    expect(engine.resumePlayback).toHaveBeenCalledOnce();
-    expect(result.current.snapshot.paused).toBe(false);
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(result.current.snapshot.paused).toBe(true);
+    expect(result.current.snapshot.position).toBe(125);
   },
 );
 
-test("transport intent cannot resume an active preview and its latest Pause survives cancellation", () => {
-  const { result, engine } = mountSeekable();
-  const owner = result.current.snapshot.target;
-  act(() => result.current.previewSeek("start", owner));
-  act(() => result.current.setPlaying(true));
-  expect(result.current.snapshot.paused).toBe(true);
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
-  act(() => result.current.setPlaying(false));
-  act(() => result.current.previewSeek("cancel", owner));
-  expect(result.current.snapshot.paused).toBe(true);
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
-  expect(engine.seekTo).not.toHaveBeenCalled();
-});
-
-test("a preview rejected without a usable timeline restores playback intent", () => {
+test("a seek rejected without a usable timeline does not change playback intent", () => {
   const { result } = mount();
   act(() => result.current.start(movie));
-  const owner = result.current.snapshot.target;
-  act(() => result.current.previewSeek("start", owner));
+  act(() => result.current.setPlaying(false));
   expect(result.current.snapshot.paused).toBe(true);
   act(() => {
-    result.current.previewSeek("commit", owner);
     result.current.seekTo(125);
     result.current.flushSeek();
   });
-  expect(result.current.snapshot.paused).toBe(false);
+  expect(result.current.snapshot.paused).toBe(true);
   expect(playerMock.instances[0].seekTo).not.toHaveBeenCalled();
 });
 
-test("a discarded preview cannot resume the next playback target", () => {
+test("a completed stale seek cannot resume the next playback target", async () => {
   const { result, engine } = mountSeekable();
-  const owner = result.current.snapshot.target;
-  act(() => result.current.previewSeek("start", owner));
+  let finish = (_moved: boolean) => {};
+  engine.seekTo.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  act(() => {
+    result.current.seekTo(125);
+    result.current.flushSeek();
+  });
   act(() => result.current.start(episode));
   act(() => engine.emit({ type: "playing" }));
   act(() => result.current.setPlaying(false));
   engine.resumePlayback.mockClear();
-  act(() => result.current.previewSeek("cancel", owner));
+  engine.play.mockClear();
+  await act(async () => finish(true));
   expect(result.current.snapshot.target?.id).toBe(episode.id);
   expect(result.current.snapshot.paused).toBe(true);
   expect(engine.resumePlayback).not.toHaveBeenCalled();
-});
-
-test("restarting the same item replaces a preview's previously paused intent", () => {
-  const { result, engine } = mountSeekable();
-  act(() => result.current.setPlaying(false));
-  const owner = result.current.snapshot.target;
-  act(() => result.current.previewSeek("start", owner));
-  act(() => result.current.start(movie, { restart: true }));
-  act(() => result.current.previewSeek("cancel", owner));
-  expect(result.current.snapshot.paused).toBe(false);
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 0 }));
-});
-
-test("preview cleanup after unmount cannot resume or reopen the decoder", () => {
-  const { result, engine, unmount } = mountSeekable();
-  const owner = result.current.snapshot.target;
-  act(() => result.current.previewSeek("start", owner));
-  const finishPreview = result.current.previewSeek;
-  engine.play.mockClear();
-  unmount();
-  act(() => finishPreview("cancel", owner));
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
   expect(engine.play).not.toHaveBeenCalled();
+});
+
+test("a failed decoder clock at zero retains the requested position for paused recovery", async () => {
+  const { result, engine } = mountSeekable();
+  let finish = (_moved: boolean) => {};
+  engine.seekTo.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  act(() => {
+    result.current.seekTo(125);
+    result.current.flushSeek();
+  });
+  act(() => result.current.setPlaying(false));
+  engine.clock = { ...engine.clock, position: 0 };
+  engine.canPause.mockReturnValue(false);
+  await act(async () => {
+    engine.emit({ type: "error", code: "PLAYER_ERROR_CONNECTION_FAILED", warmKind: null });
+    finish(false);
+    await Promise.resolve();
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(result.current.snapshot.position).toBe(125);
+  expect(result.current.snapshot.paused).toBe(true);
+  expect(engine.resumePlayback).not.toHaveBeenCalled();
+  act(() => result.current.setPlaying(true));
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 125 }));
 });
 
 test.each([
@@ -2800,21 +2872,13 @@ test.each([
     engine.clock = clock;
     setHidden(false);
     await act(async () => Promise.resolve());
-    if (tizen) {
-      expect(engine.play).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ startSeconds: 90 }),
-      );
-      expect(engine.seekTo).not.toHaveBeenCalled();
-      act(() => engine.emit({ type: "playing" }));
-    } else {
-      expect(engine.play).not.toHaveBeenCalled();
-      expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(90);
-      expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
-    }
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(90);
+    expect(engine.resumePlayback).toHaveBeenCalledTimes(paused ? 0 : 1);
     expect(result.current.snapshot.paused).toBe(paused);
     setHidden(false);
-    expect(engine.play).toHaveBeenCalledTimes(tizen ? 1 : 0);
-    expect(engine.seekTo).toHaveBeenCalledTimes(tizen ? 0 : 1);
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(engine.seekTo).toHaveBeenCalledOnce();
   },
 );
 
@@ -2856,34 +2920,50 @@ test.each([
   },
 );
 
-test.each([false, true])(
-  "a native finite seek cancels hidden preparation and retains Pause requested after commit: %s",
-  (paused) => {
+test.each(
+  [false, true].flatMap((newer) =>
+    [false, true].map((paused) => ({ newer, paused })),
+  ),
+)(
+  "a hidden native seek cancels preparation and restores newer target $newer with paused $paused",
+  async ({ newer, paused }) => {
     const setHidden = mockPageVisibility();
     playerMock.tizen = true;
     const { result, engine } = mountSeekable();
+    let finish!: (moved: boolean) => void;
+    engine.seekTo.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
     engine.play.mockClear();
     engine.pause.mockClear();
     engine.stop.mockClear();
     act(() => result.current.seekTo(125));
     act(() => result.current.flushSeek());
     if (paused) act(() => result.current.setPlaying(false));
-    expect(engine.play).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ startSeconds: 125 }),
-    );
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(125);
+    expect(engine.play).not.toHaveBeenCalled();
     setHidden(true);
-    expect(engine.stop).toHaveBeenCalledTimes(2);
+    expect(engine.stop).toHaveBeenCalledOnce();
+    if (newer) act(() => result.current.seekTo(175));
+    if (paused) act(() => result.current.setPlaying(false));
+    await act(async () => finish(false));
     act(() => engine.emit({ type: "playing" }));
     act(() => vi.advanceTimersByTime(1000));
-    expect(engine.play).toHaveBeenCalledTimes(1);
+    expect(engine.play).not.toHaveBeenCalled();
     expect(engine.resumePlayback).not.toHaveBeenCalled();
     expect(engine.pause).not.toHaveBeenCalled();
     setHidden(false);
     expect(engine.show).not.toHaveBeenCalled();
-    expect(engine.play).toHaveBeenCalledTimes(2);
+    expect(engine.play).toHaveBeenCalledOnce();
     expect(engine.play).toHaveBeenLastCalledWith(
-      expect.objectContaining({ startSeconds: 125 }),
+      expect.objectContaining({ startSeconds: newer ? 175 : 125 }),
     );
+    expect(result.current.snapshot.target?.resumeAt).toBe(newer ? 175 : 125);
+    expect(result.current.seekTarget).toBeNull();
+    expect(engine.seekTo).toHaveBeenCalledOnce();
     act(() => engine.emit({ type: "playing" }));
     expect(result.current.snapshot.paused).toBe(paused);
     expect(engine.pause).toHaveBeenCalledTimes(paused ? 1 : 0);
@@ -2895,6 +2975,7 @@ test("hiding a finite recovery attempt retains its adjusted resume position", as
   playerMock.tizen = true;
   const { result, engine } = mountSeekable();
   engine.clock.position = 85;
+  act(() => vi.advanceTimersByTime(1000));
   await act(async () => {
     engine.emit({ type: "error", code: "NETWORK_ERROR", warmKind: null });
     await vi.advanceTimersByTimeAsync(4000);
@@ -2906,62 +2987,88 @@ test("hiding a finite recovery attempt retains its adjusted resume position", as
   expect(result.current.snapshot.target?.resumeAt).toBe(85);
 });
 
-test.each([false, true])(
-  "native finite seeking resumes unless Pause is pressed after commit: %s",
-  (pauseAfterCommit) => {
+test.each(
+  [false, true].flatMap((paused) =>
+    [false, true].map((pauseDuringLoad) => ({ paused, pauseDuringLoad })),
+  ),
+)(
+  "native finite seeking starts from paused $paused and honors a Pause during loading $pauseDuringLoad",
+  async ({ paused, pauseDuringLoad }) => {
     playerMock.tizen = true;
     const { result, engine } = mountSeekable();
-    act(() => result.current.setPlaying(false));
+    if (paused) act(() => result.current.setPlaying(false));
     engine.pause.mockClear();
     engine.play.mockClear();
     engine.stop.mockClear();
+    let finish = (_moved: boolean) => {};
+    engine.seekTo.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
     act(() => result.current.seekBy(10));
     act(() => result.current.flushSeek());
-    expect(engine.seekTo).not.toHaveBeenCalled();
+    expect(engine.seekTo).toHaveBeenCalledExactlyOnceWith(70);
     expect(engine.pause).not.toHaveBeenCalled();
-    expect(engine.stop).toHaveBeenCalledExactlyOnceWith();
-    expect(engine.play).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ mode: "finite", startSeconds: 70 }),
-    );
-    expect(engine.stop.mock.invocationCallOrder[0]).toBeLessThan(
-      engine.play.mock.invocationCallOrder[0],
-    );
-    expect(result.current.snapshot.target?.resumeAt).toBe(70);
-    expect(result.current.snapshot.phase).toBe("connecting");
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(result.current.seekTarget).toBe(70);
     expect(result.current.snapshot.paused).toBe(false);
-    if (pauseAfterCommit) act(() => result.current.setPlaying(false));
+    if (pauseDuringLoad) act(() => result.current.setPlaying(false));
     engine.clock.position = 70;
-    act(() => engine.emit({ type: "playing" }));
-    expect(result.current.snapshot.phase).toBe(pauseAfterCommit ? "paused" : "playing");
+    await act(async () => {
+      engine.emit({ type: "playing" });
+      finish(true);
+      await Promise.resolve();
+    });
+    expect(result.current.snapshot.phase).toBe(pauseDuringLoad ? "paused" : "playing");
     expect(result.current.snapshot.position).toBe(70);
-    expect(engine.pause).toHaveBeenCalledTimes(pauseAfterCommit ? 1 : 0);
+    expect(result.current.snapshot.paused).toBe(pauseDuringLoad);
+    expect(engine.pause).toHaveBeenCalledTimes(pauseDuringLoad ? 1 : 0);
+    expect(result.current.seeking).toBe(false);
   },
 );
 
-test("native finite seeking replaces the opening target with the newest committed preview", () => {
-  playerMock.tizen = true;
-  const { result, engine } = mountSeekable();
-  engine.play.mockClear();
-  engine.stop.mockClear();
-  act(() => result.current.seekBy(10));
-  act(() => result.current.seekBy(20));
-  act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ startSeconds: 90 }),
-  );
-  act(() => result.current.seekBy(30));
-  act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenCalledTimes(2);
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 120 }));
-  expect(engine.stop).toHaveBeenCalledTimes(2);
-  expect(engine.seekTo).not.toHaveBeenCalled();
-  engine.clock.position = 120;
-  act(() => engine.emit({ type: "playing" }));
-  act(() => result.current.seekBy(15));
-  act(() => result.current.flushSeek());
-  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ startSeconds: 135 }));
-  expect(engine.play).toHaveBeenCalledTimes(3);
-});
+test.each([false, true])(
+  "a failed native seek with paused %s releases the queue without resuming at zero",
+  async (paused) => {
+    playerMock.tizen = true;
+    const { result, engine } = mountSeekable();
+    engine.resumePlayback.mockClear();
+    let finish = (_moved: boolean) => {};
+    engine.seekTo.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => {
+      result.current.seekTo(300);
+      result.current.flushSeek();
+    });
+    if (paused) act(() => result.current.setPlaying(false));
+    engine.clock.position = 0;
+    engine.canPause.mockReturnValue(false);
+    await act(async () => {
+      engine.emit({ type: "error", code: "SEEK_FAILED", warmKind: null });
+      finish(false);
+      await Promise.resolve();
+    });
+    expect(result.current.seeking).toBe(false);
+    expect(result.current.seekTarget).toBeNull();
+    expect(result.current.snapshot.position).toBe(300);
+    expect(result.current.snapshot.paused).toBe(paused);
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.seekTo(400);
+      result.current.flushSeek();
+    });
+    expect(engine.seekTo).toHaveBeenLastCalledWith(400);
+    expect(result.current.seekTarget).toBe(400);
+  },
+);
 
 test("flushSeek commits a pending seek immediately and clears the overlay", async () => {
   const { result, engine } = mountSeekable();
@@ -2998,18 +3105,28 @@ test("an already paused playback resumes after a flushed seek", async () => {
   expect(result.current.snapshot).toMatchObject({ phase: "playing", paused: false });
 });
 
-test("pausing during a pending seek suppresses the resume when it lands", async () => {
-  const { result, engine } = mountSeekable();
-  act(() => result.current.seekBy(10));
-  act(() => result.current.flushSeek());
-  act(() => result.current.setPlaying(false));
-  expect(result.current.snapshot.paused).toBe(true);
-  await act(async () => vi.advanceTimersByTimeAsync(0));
-  expect(engine.seekTo).toHaveBeenCalledOnce();
-  expect(engine.resumePlayback).not.toHaveBeenCalled();
-  expect(result.current.snapshot.phase).toBe("paused");
-  expect(result.current.snapshot.paused).toBe(true);
-});
+test.each(
+  [false, true].flatMap((paused) =>
+    [false, true].map((afterCommit) => ({ paused, afterCommit })),
+  ),
+)(
+  "a Pause toggle survives seeking from paused $paused when pressed after commit $afterCommit",
+  async ({ paused, afterCommit }) => {
+    const { result, engine } = mountSeekable();
+    if (paused) act(() => result.current.setPlaying(false));
+    engine.resumePlayback.mockClear();
+    act(() => result.current.seekBy(10));
+    if (afterCommit) act(() => result.current.flushSeek());
+    act(() => result.current.togglePlaying());
+    if (!afterCommit) act(() => result.current.flushSeek());
+    expect(result.current.snapshot.paused).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(engine.seekTo).toHaveBeenCalledOnce();
+    expect(engine.resumePlayback).not.toHaveBeenCalled();
+    expect(result.current.snapshot.phase).toBe("paused");
+    expect(result.current.snapshot.paused).toBe(true);
+  },
+);
 
 test("stopping cancels a pending seek and drops the flag", async () => {
   const { result, engine } = mountSeekable();
@@ -3210,6 +3327,7 @@ test("pausing during an active seek and across its queued replacement stays paus
 
   expect(engine.resumePlayback).not.toHaveBeenCalled();
   expect(result.current.snapshot.phase).toBe("paused");
+  expect(result.current.snapshot.paused).toBe(true);
   expect(result.current.seeking).toBe(false);
 });
 
@@ -3232,7 +3350,7 @@ test("a seek finishing before a newer debounce waits without briefly resuming", 
   });
   expect(engine.seekTo).toHaveBeenCalledOnce();
   expect(engine.resumePlayback).not.toHaveBeenCalled();
-  expect(result.current.snapshot.phase).toBe("paused");
+  expect(result.current.snapshot.paused).toBe(false);
   expect(result.current.seeking).toBe(true);
 
   await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS - 1));

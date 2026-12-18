@@ -7624,7 +7624,19 @@ html[dir="rtl"].no-flex-gap .option-picker-text > * + * {
 .seekbar.previewing .seekbar-current {
   opacity: 1;
 }
-html[dir="rtl"] .seekbar-current {
+.seekbar-requested {
+  position: absolute;
+  top: 50%;
+  width: var(--seek-thumb-core);
+  height: var(--seek-thumb-core);
+  border: 2px solid var(--target-bg);
+  border-radius: 50%;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+html[dir="rtl"] .seekbar-current,
+html[dir="rtl"] .seekbar-requested {
   transform: translate(50%, -50%);
 }
 html[dir="rtl"] .seekbar-played,
