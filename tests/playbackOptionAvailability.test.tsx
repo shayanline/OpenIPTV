@@ -91,6 +91,7 @@ test("Quality opens for real alternatives and closes when those alternatives dis
   fireEvent.click(button);
   await settle(0);
   expect(document.querySelector(".quality-picker")).toBeTruthy();
+  expect(document.querySelector(".playback-drawer-subtitle")).toBeNull();
   const options = screen.getAllByRole("option");
   expect(options[0].textContent).toContain("Use Settings");
   expect(options.slice(1).map((option) => option.textContent)).toEqual(["1080p", "720p"]);
@@ -117,7 +118,7 @@ test("a quality switch shows immediate normal buffering while its drawer stays i
 
   emitPlayback({ type: "buffering-start", reason: "quality" });
   emitPlayback({ type: "qualities", renditions: [LOW, HIGH], loading: true });
-  expect(document.querySelector(".top-strip .recovery-status .spinner")).toBeTruthy();
+  expect(document.querySelector(".top-strip.beside-drawer .recovery-status .spinner")).toBeTruthy();
   expect(document.querySelector(".quality-picker .spinner")).toBeNull();
   press(KEY.DOWN);
   expect(document.activeElement).not.toBe(focused);

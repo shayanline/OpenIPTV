@@ -18,6 +18,7 @@ import {
   loadXtreamSeriesDetail,
   searchXtreamCatalogue,
   splitCreditNames,
+  xtreamLiveOrigin,
   XtreamRequestError,
   type XtreamCategory,
   type XtreamContentKind,
@@ -509,12 +510,14 @@ export async function libraryPlaybackTarget(
       ? buildXtreamDirectUrls(playlist.source, item)
       : { url: item.directSource };
   }
-  const session = await sessionFor(playlist);
+  if (playlist.source.kind !== "xtream")
+    throw new Error("This playlist has no on demand library");
+  const origin = sessions.get(selectionKey(playlist)) ?? xtreamLiveOrigin(playlist.source);
   if ("streamId" in item) {
-    return buildXtreamMovieUrls(session, item.streamId, item.extension);
+    return buildXtreamMovieUrls(origin, item.streamId, item.extension);
   }
   if (!item.episodeId) throw new Error("This episode has no playable stream address");
-  return buildXtreamEpisodeUrls(session, item.episodeId, item.extension);
+  return buildXtreamEpisodeUrls(origin, item.episodeId, item.extension);
 }
 
 export async function libraryPlaybackUrl(item: XtreamMovie | XtreamEpisode): Promise<string> {

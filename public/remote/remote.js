@@ -306,6 +306,14 @@
     showNumbers: "Show channel numbers",
     showLogos: "Show channel logos",
     showClock: "Show clock",
+    clock: "Clock",
+    subtitleAppearance: "Subtitle appearance",
+    subtitleAppearanceHint: "Choose how subtitles look across the app.",
+    subtitleTextSize: "Text size",
+    subtitleTextColour: "Text colour",
+    subtitleBackground: "Background",
+    subtitlePosition: "Position",
+    subtitleReset: "Reset appearance",
     playbackInfo: "Playback information",
     lineupOrder: "Channel order",
     orderProvider: "Provider order",
@@ -482,7 +490,8 @@
     ];
     return items
       .map(function (item) {
-        var current = manageView.page === item[0];
+        var current = manageView.page === item[0] ||
+          (item[0] === "playback" && manageView.page === "subtitle-appearance");
         return (
           '<a class="manage-nav-link" href="#' +
           item[0] +
@@ -1954,10 +1963,11 @@
     );
   }
 
-  function settingSelect(key, label, options) {
+  function settingSelect(key, label, options, hint) {
     return (
       '<div class="select-setting"><span>' +
       escape(label) +
+      (hint ? '<small class="setting-hint">' + escape(hint) + "</small>" : "") +
       "</span>" +
       optionPickerMarkup({
         setting: key,
@@ -2276,7 +2286,7 @@
       custom: false,
       membership: "",
     };
-    if (["appearance", "playback", "devices", "about"].indexOf(page) >= 0) {
+    if (["appearance", "playback", "subtitle-appearance", "devices", "about"].indexOf(page) >= 0) {
       route.page = page;
       return route;
     }
@@ -8222,14 +8232,30 @@
 
   function settingsPageMarkup(l, page) {
     var title = page === "appearance" ? l.appearance : l.playback;
+    var clock = current.clockOptions && current.settings.clockMode
+      ? settingSelect(
+          "clockMode",
+          l.clock,
+          current.clockOptions.map(function (option) { return [option.id, option.label]; }),
+          (current.clockOptions.find(function (option) {
+            return option.id === current.settings.clockMode;
+          }) || {}).hint,
+        )
+      : settingToggle("showClock", l.showClock);
+    var subtitles = current.settings.subtitleAppearance && current.subtitleOptions
+      ? '<a class="setting settings-subpage-link" href="#subtitle-appearance" data-focus-key="subtitle-appearance"><span><strong>' +
+        escape(l.subtitleAppearance) + '</strong><small class="setting-hint">' +
+        escape(l.subtitleAppearanceHint) + "</small></span>" + icon("right") + "</a>"
+      : "";
     var body =
       page === "appearance"
         ? settingSelect("locale", l.language, (current.localeOptions || []).map(function (option) { return [option.id, option.label, option.secondary]; })) +
           settingSelect("fontSizeId", l.textSize, [["s", l.small], ["m", l.medium], ["l", l.large], ["xl", l.extraLarge]]) +
           settingToggle("showNumbers", l.showNumbers) + settingToggle("showLogos", l.showLogos) +
-          settingToggle("showClock", l.showClock)
+          clock
         : settingSelect("aspectId", l.screenFit, [["auto", l.auto], ["fit", l.fit], ["fill", l.fill], ["stretch", l.stretch]]) +
           settingSelect("streamQuality", l.streamQuality, [["adaptive", l.adaptiveQuality], ["highest", l.highestQuality], ["lowest", l.lowestQuality]]) +
+          subtitles +
           settingToggle("resumeLast", l.resumeLast) + settingToggle("compatibility", l.compatibility) +
           settingToggle("showPlaybackStats", l.playbackInfo) +
           settingToggle("continuousReconnect", l.continuousReconnect);
@@ -8242,6 +8268,48 @@
       body +
       "</div></section>"
     );
+  }
+
+  function subtitleAppearancePageMarkup(l) {
+    if (!current.settings.subtitleAppearance || !current.subtitleOptions) {
+      return settingsPageMarkup(l, "playback");
+    }
+    var fields = [
+      ["size", l.subtitleTextSize],
+      ["colour", l.subtitleTextColour],
+      ["background", l.subtitleBackground],
+      ["position", l.subtitlePosition],
+    ];
+    var body = fields.map(function (field) {
+      var options = current.subtitleOptions[field[0]] || [];
+      var selected = options.find(function (option) {
+        return option.id === current.settings.subtitleAppearance[field[0]];
+      });
+      return '<div class="select-setting"><span>' + escape(field[1]) +
+        (selected && selected.hint
+          ? '<small class="setting-hint">' + escape(selected.hint) + "</small>"
+          : "") + "</span>" +
+        optionPickerMarkup({
+          name: "subtitle-" + field[0],
+          label: field[1],
+          value: current.settings.subtitleAppearance[field[0]],
+          options: options.map(function (option) { return [option.id, option.label]; }),
+        }) + "</div>";
+    }).join("");
+    return '<section class="manage-page" data-page="subtitle-appearance">' +
+      managementPageHead(
+        l.subtitleAppearance,
+        l.subtitleAppearanceHint,
+        "",
+        undefined,
+        managementBackMarkup(l, "#playback"),
+      ) +
+      '<div class="settings-list">' + body + '</div><div class="subtitle-settings-footer">' +
+      (current.subtitleDefaults
+        ? '<button type="button" class="quiet" data-action="reset-subtitle-appearance" data-focus-key="subtitle-reset">' +
+          escape(l.subtitleReset) + "</button>"
+        : "") +
+      "</div></section>";
   }
 
   function deviceEditOverlayMarkup(l, device) {
@@ -8379,6 +8447,7 @@
   function managePageMarkup(l) {
     if (manageView.page === "appearance") return settingsPageMarkup(l, "appearance");
     if (manageView.page === "playback") return settingsPageMarkup(l, "playback");
+    if (manageView.page === "subtitle-appearance") return subtitleAppearancePageMarkup(l);
     if (manageView.page === "devices") return devicesMarkup(l);
     if (manageView.page === "about") return aboutMarkup(l);
     return playlistsMarkup(l);
@@ -9608,7 +9677,8 @@
       }
     }
     if (manageView.page === "playlists") bindPlaylistsPage();
-    else if (manageView.page === "appearance" || manageView.page === "playback") bindSettingsPage();
+    else if (manageView.page === "appearance" || manageView.page === "playback" ||
+      manageView.page === "subtitle-appearance") bindSettingsPage();
     else if (manageView.page === "devices") bindDevicesPage();
     else if (manageView.page === "about") bindAboutPage();
     restoreCapturedLineupFocus();
@@ -10036,11 +10106,15 @@
   }
 
   function bindSettingsPage() {
-    root.querySelectorAll("[data-setting], select[name=startupPlaylistId]").forEach(function (control) {
+    root.querySelectorAll('[data-setting], select[name=startupPlaylistId], select[name^="subtitle-"]').forEach(function (control) {
       control.addEventListener("change", function () {
         var value = control.type === "checkbox" ? control.checked : control.value;
         var key = control.dataset.setting;
-        if (control.name === "startupPlaylistId") {
+        if (control.name && control.name.indexOf("subtitle-") === 0) {
+          key = "subtitleAppearance";
+          value = Object.assign({}, current.settings.subtitleAppearance);
+          value[control.name.slice("subtitle-".length)] = control.value;
+        } else if (control.name === "startupPlaylistId") {
           key = "startupPlaylist";
           value = { mode: "specific", playlistId: control.value };
         } else if (key === "startupPlaylist") {
@@ -10063,6 +10137,17 @@
         );
       });
     });
+    var resetSubtitles = root.querySelector("[data-action=reset-subtitle-appearance]");
+    if (resetSubtitles) {
+      resetSubtitles.addEventListener("click", function () {
+        if (!current.subtitleDefaults) return;
+        void sendCommand(
+          { type: "setting", key: "subtitleAppearance", value: current.subtitleDefaults },
+          false,
+          resetSubtitles,
+        );
+      });
+    }
   }
 
   function bindOptionPickers() {

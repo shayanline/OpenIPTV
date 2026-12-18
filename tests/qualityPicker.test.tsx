@@ -41,7 +41,7 @@ afterEach(cleanup);
 test("Use Settings is the first choice and clears an item override", () => {
   const select = vi.fn(() => true);
   const view = render(
-    <QualityPicker state={state} defaultQuality="adaptive" kind="live" onSelect={select} />,
+    <QualityPicker state={state} defaultQuality="adaptive" onSelect={select} />,
   );
   const options = view.getAllByRole("option");
   expect(options[0].textContent).toContain("Use Settings");
@@ -70,14 +70,13 @@ test("arriving rendition metadata does not move the cursor away from Use Setting
     <QualityPicker
       state={{ ...state, renditions: [], loading: true }}
       defaultQuality="adaptive"
-      kind="movie"
       onSelect={select}
     />,
   );
   press(KEY.DOWN);
   press(KEY.DOWN);
   view.rerender(
-    <QualityPicker state={state} defaultQuality="adaptive" kind="movie" onSelect={select} />,
+    <QualityPicker state={state} defaultQuality="adaptive" onSelect={select} />,
   );
   press(KEY.ENTER);
   expect(select).toHaveBeenCalledWith(null);
@@ -89,13 +88,12 @@ test("an additional rendition preserves the cursor on an existing stream offer",
     <QualityPicker
       state={{ ...state, renditions: renditions.slice(0, 2) }}
       defaultQuality="highest"
-      kind="movie"
       onSelect={select}
     />,
   );
   press(KEY.DOWN);
   view.rerender(
-    <QualityPicker state={state} defaultQuality="highest" kind="movie" onSelect={select} />,
+    <QualityPicker state={state} defaultQuality="highest" onSelect={select} />,
   );
   press(KEY.ENTER);
   expect(select).toHaveBeenCalledWith({
@@ -118,7 +116,6 @@ test("bitrate only disambiguates resolution labels or identifies an offer with u
         ],
       }}
       defaultQuality="adaptive"
-      kind="live"
       onSelect={() => true}
     />,
   );
@@ -138,7 +135,6 @@ test("a saved resolution remains selected when its advertised bitrate changes", 
         choice: { mode: "fixed", width: 1920, height: 1080, bitrate: 3_000_000 },
       }}
       defaultQuality="adaptive"
-      kind="episode"
       onSelect={() => true}
     />,
   );
@@ -151,7 +147,6 @@ test("an inactive quality drawer leaves keys available to the higher surface", (
     <QualityPicker
       state={state}
       defaultQuality="adaptive"
-      kind="live"
       inputEnabled={false}
       onSelect={select}
     />,
@@ -169,7 +164,6 @@ test.each([
     <QualityPicker
       state={{ ...state, ...feedback }}
       defaultQuality="adaptive"
-      kind="live"
       onSelect={() => true}
     />,
   );

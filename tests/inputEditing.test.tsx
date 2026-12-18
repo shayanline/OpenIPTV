@@ -43,7 +43,7 @@ function SearchHarness({
   autoEdit?: boolean;
 }) {
   const [value, setValue] = useState("News");
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(autoEdit);
   return (
     <SearchField
       value={value}
@@ -51,16 +51,13 @@ function SearchHarness({
       onSubmit={onSubmit}
       focused
       keyboardOpen={keyboardOpen}
-      onFocus={autoEdit ? () => setKeyboardOpen(true) : undefined}
-      onKeyboardChange={autoEdit ? setKeyboardOpen : undefined}
-      shown={1}
-      total={1}
+      onKeyboardChange={setKeyboardOpen}
     />
   );
 }
 
 test.each(["tizen", "android"])(
-  "%s opens the native keyboard on Search focus and commits only when Done is pressed",
+  "%s opens the native keyboard on Search entry and commits only when Done is pressed",
   (target) => {
     selectTV(target);
     const onSubmit = vi.fn();
@@ -76,6 +73,15 @@ test.each(["tizen", "android"])(
     expect(input.readOnly).toBe(true);
     expect(isEditingTextInput(input)).toBe(false);
     expect(document.activeElement === input).toBe(true);
+    act(() => {
+      input.blur();
+      input.focus();
+    });
+    expect(isEditingTextInput(input)).toBe(false);
+    expect(input.readOnly).toBe(true);
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER });
+    expect(isEditingTextInput(input)).toBe(true);
+    expect(onSubmit).toHaveBeenCalledOnce();
   },
 );
 
@@ -137,6 +143,7 @@ test.each([
   const onSubmit = vi.fn();
   render(<SearchHarness onSubmit={onSubmit} />);
   const input = screen.getByRole("textbox") as HTMLInputElement;
+  expect(document.querySelector(".search .count")).toBeNull();
   fireEvent.keyDown(window, { keyCode: direction === "rtl" ? KEY.LEFT : KEY.RIGHT });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Clear" }));
   expect(document.activeElement?.getAttribute("aria-controls")).toBe(input.id);
@@ -169,7 +176,7 @@ test.each(otherTVs)(
 test.each(otherTVs)("%s Search opens its editor automatically and confirms once", (target) => {
   selectTV(target);
   const onSubmit = vi.fn();
-  const props = { value: "Draft", shown: 0, total: 0, onChange: vi.fn(), onSubmit };
+  const props = { value: "Draft", onChange: vi.fn(), onSubmit };
   const view = render(<SearchField {...props} focused />);
   const input = screen.getByRole("textbox") as HTMLInputElement;
   expect(document.activeElement).toBe(input);
@@ -293,8 +300,6 @@ test.each([KEY.ENTER, KEY.IME_DONE])(
       <SearchField
         value="New query"
         focused
-        shown={0}
-        total={0}
         onChange={onChange}
         onSubmit={onSubmit}
       />,
@@ -314,13 +319,11 @@ test.each([KEY.ENTER, KEY.IME_DONE])(
 );
 
 test.each([KEY.BACK, KEY.IME_CANCEL])(
-  "Samsung search closes without submitting with key %s and edits again on reentry",
+  "Samsung search keeps the keyboard closed when refocused after key %s",
   (keyCode) => {
     vi.stubGlobal("webapis", { avplay: {} });
     const props = {
       value: "Query",
-      shown: 0,
-      total: 0,
       onChange: vi.fn(),
       onSubmit: vi.fn(),
     };
@@ -332,6 +335,9 @@ test.each([KEY.BACK, KEY.IME_CANCEL])(
     view.rerender(<SearchField {...props} focused={false} />);
     view.rerender(<SearchField {...props} focused />);
     expect(document.activeElement).toBe(input);
+    expect(input.readOnly).toBe(true);
+    expect(isEditingTextInput(input)).toBe(false);
+    fireEvent.keyDown(window, { keyCode: KEY.ENTER });
     expect(isEditingTextInput(input)).toBe(true);
   },
 );

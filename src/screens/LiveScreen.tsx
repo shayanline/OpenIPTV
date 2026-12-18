@@ -153,6 +153,7 @@ export interface LiveScreenProps {
   onDeckOpenChange: (open: boolean) => void;
   playbackDrawer: PlaybackDrawerSurface | null;
   onPlaybackDrawerChange: (drawer: PlaybackDrawerSurface | null) => void;
+  onDrawerClosingChange: (closing: boolean) => void;
   playback: PlaybackController;
   chrome: Chrome;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -162,6 +163,7 @@ export interface LiveScreenProps {
   onSearchClosed?: (mode: AppMode, requestId: number) => void;
   navigationTransitionActive?: boolean;
   onOpenSettings: () => void;
+  onOpenSubtitleAppearance?: () => void;
   onChoosePlaylist: () => void;
   recoveryContext?: string;
   onRequestExit: () => void;
@@ -210,6 +212,7 @@ export function LiveScreen({
   onDeckOpenChange,
   playbackDrawer,
   onPlaybackDrawerChange,
+  onDrawerClosingChange,
   playback,
   chrome,
   videoRef,
@@ -219,6 +222,7 @@ export function LiveScreen({
   onSearchClosed,
   navigationTransitionActive = false,
   onOpenSettings,
+  onOpenSubtitleAppearance,
   onChoosePlaylist,
   recoveryContext,
   onRequestExit,
@@ -265,6 +269,7 @@ export function LiveScreen({
   const showPlaybackStats = useSettings((state) => state.showPlaybackStats);
   const showNumbers = useSettings((state) => state.showNumbers);
   const streamQuality = useSettings((state) => state.streamQuality);
+  const subtitlesAtTop = useSettings((state) => state.subtitleAppearance.position === "top");
   const hideEmptyCategories = useSettings((state) => state.hideEmptyCategories);
   const { direction, t, number } = useLocale();
   const view: View = liveSurface === "picture" ? "watch" : "panel";
@@ -298,6 +303,11 @@ export function LiveScreen({
   const [closingRail, setClosingRail] = useState<
     "guide" | "audio" | "subtitles" | "quality" | "options" | null
   >(null);
+  // Report before paint so the clock follows the drawer's exit animation.
+  useLayoutEffect(() => {
+    onDrawerClosingChange(closingRail !== null);
+    return () => onDrawerClosingChange(false);
+  }, [closingRail, onDrawerClosingChange]);
   const guideReturnIndex = useRef(0);
   const guideOrigin = useRef<"live-browser" | "deck">("live-browser");
   const railCloseTimer = useRef<number | undefined>(undefined);
@@ -315,6 +325,7 @@ export function LiveScreen({
   const faultRef = useRef(playback.snapshot.fault);
   faultRef.current = playback.snapshot.fault;
   const drawerOrigin = useRef<PlaybackDeckFocus>("audio");
+  const subtitleAppearanceReturn = useRef(false);
   const playbackOptionsFocus = useRef<PlaybackOption>("quality");
   const finishRailClose = useCallback(() => {
     const commit = railCloseCommit.current;
@@ -392,6 +403,7 @@ export function LiveScreen({
    * otherwise search five times, four of them for strings nobody wanted results for.
    */
   const [searching, setSearching] = useState(false);
+  const [searchKeyboardOpen, setSearchKeyboardOpen] = useState(false);
   const [searchCategoryIndex, setSearchCategoryIndex] = useState(0);
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
@@ -438,6 +450,7 @@ export function LiveScreen({
     searchOwnerId.current = 0;
     searchingRef.current = false;
     setSearching(false);
+    setSearchKeyboardOpen(false);
     if (owner) onSearchClosed?.("live", owner);
   }, [onSearchClosed]);
 
@@ -1338,10 +1351,8 @@ export function LiveScreen({
   /**
    * Open search, which means the channel column stops being a category.
    *
-   * The cursor goes to the field, which is index -1: the field is the row above the first
-   * result, so up and down walk the column and the keyboard is reached by pressing up from the
-   * top of the list. That is one path rather than a mode, and it is why nothing here has to
-   * teach the viewer a way back out.
+   * The cursor goes to the field at index -1. Opening Search requests the keyboard,
+   * while returning from results only focuses the field until OK starts editing again.
    *
    * Each application Search request starts fresh for the active content mode, so a previous
    * query or result list never appears in a different destination.
@@ -1357,6 +1368,7 @@ export function LiveScreen({
       setQuery("");
       setApplied("");
       setSearching(true);
+      setSearchKeyboardOpen(true);
       setSearchCategoryIndex(0);
       setPane("list");
       setIndex(FIELD);
@@ -1657,6 +1669,7 @@ export function LiveScreen({
     (drawer: PlaybackDrawerSurface, origin: PlaybackDeckFocus) => {
       if ((drawer === "quality" && !hasQuality) || (drawer === "audio" && !hasAudio)) return;
       cancelRailClose();
+      subtitleAppearanceReturn.current = false;
       drawerOrigin.current = origin;
       onPlaybackDrawerChange(drawer);
     },
@@ -1669,6 +1682,7 @@ export function LiveScreen({
    */
   const closePlaybackDrawer = useCallback(
     (origin: PlaybackDeckFocus | "live-browser") => {
+      subtitleAppearanceReturn.current = false;
       const returnToOptions =
         drawerOrigin.current === "options" && playbackDrawer !== "options";
       const commit = () => {
@@ -2519,6 +2533,7 @@ export function LiveScreen({
       if (!inputEnabled) return;
       if (
         surface === "settings" ||
+        surface === "subtitle-preview" ||
         surface === "onboarding" ||
         surface === "exit" ||
         surface === "update" ||
@@ -2582,6 +2597,7 @@ export function LiveScreen({
   const modal =
     surface === "confirmation" ||
     surface === "settings" ||
+    surface === "subtitle-preview" ||
     surface === "exit" ||
     surface === "update" ||
     surface === "onboarding"; // layer 4
@@ -3051,7 +3067,7 @@ export function LiveScreen({
           hasAudio={hasAudio}
           hasQuality={hasQuality}
           hasSubtitles={playback.capabilities.subtitleTracks.length > 0}
-          subtitleCue={subtitlesVisible ? playback.subtitleCue : ""}
+          subtitleCue={subtitlesVisible && !subtitlesAtTop ? playback.subtitleCue : ""}
           previousEnabled={
             current.mode === "live" ? visible.length > 1 : finiteStepAvailable(-1)
           }
@@ -3089,6 +3105,11 @@ export function LiveScreen({
                     : "subtitles"
             }
             origin={drawerOrigin.current}
+            subtitle={
+              playbackDrawer === "quality" && playback.quality?.queued && snapshot.paused
+                ? t("quality.queued")
+                : undefined
+            }
             closing={closingRail === playbackDrawer}
             onClosed={finishRailClose}
             footer={
@@ -3127,7 +3148,6 @@ export function LiveScreen({
                   }
                 }
                 defaultQuality={streamQuality}
-                kind={playback.snapshot.target?.kind ?? "live"}
                 inputEnabled={inputEnabled && !closingRail}
                 onSelect={(choice) => {
                   const moved = playback.selectQuality?.(choice) ?? false;
@@ -3163,6 +3183,11 @@ export function LiveScreen({
                 }
                 selectedTrackId={playback.trackChoices?.subtitle?.trackId}
                 automaticSelected={playback.trackChoices?.subtitle?.automatic === true}
+                initialAppearanceFocus={subtitleAppearanceReturn.current}
+                onAppearance={onOpenSubtitleAppearance ? () => {
+                  subtitleAppearanceReturn.current = true;
+                  onOpenSubtitleAppearance();
+                } : undefined}
                 queuedSelection={playback.queuedTrackChoices?.subtitle}
                 deviceLanguage={navigator.language}
                 inputEnabled={inputEnabled && !closingRail}
@@ -3191,10 +3216,13 @@ export function LiveScreen({
       )}
 
       {/*
-       * Open controls own the cue so CSS can anchor it above their complete height.
-       * Other picture surfaces use the normal safe area position.
+       * Bottom cues belong to open controls so CSS can anchor above their complete height.
+       * Top cues keep their normal picture position.
        */}
-      <SubtitleLayer cue={playback.subtitleCue} hidden={!subtitlesVisible || deckVisible} />
+      <SubtitleLayer
+        cue={playback.subtitleCue}
+        hidden={!subtitlesVisible || (deckVisible && !subtitlesAtTop)}
+      />
 
       {guideChannel && !modal && (
         <PlaybackDrawer
@@ -3257,8 +3285,8 @@ export function LiveScreen({
                 <SearchField
                   value={panelQuery}
                   focused={searchOnField}
-                  shown={panelChannels.length + panelSearchCategories.length}
-                  total={panelResultCount + panelCategoryTotal}
+                  keyboardOpen={searchKeyboardOpen}
+                  onKeyboardChange={setSearchKeyboardOpen}
                   placeholder={t("common.search")}
                   ariaLabel={t("search.ariaLabel")}
                   onChange={setQuery}

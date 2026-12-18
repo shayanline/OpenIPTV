@@ -360,7 +360,7 @@ test("the channel keys still change channel with the deck open", async () => {
   assert.ok(played.length > started, "channel up did not tune with the deck open");
 });
 
-test("the clock remains visible everywhere except Settings", async () => {
+test("clock modes distinguish quiet playback, menus and full screen Settings", async () => {
   await mount();
   expect(document.querySelector(".clock")).toBeTruthy();
 
@@ -368,11 +368,25 @@ test("the clock remains visible everywhere except Settings", async () => {
   await settle();
   expect(document.querySelector(".clock")).toBeTruthy();
 
+  press(KEY.BACK);
+  expect(document.querySelector(".clock")).toBeNull();
+  const { useSettings } = await import("../src/stores/settings");
+  act(() => useSettings.getState().set("clockMode", "always"));
+  expect(document.querySelector(".clock")).toBeTruthy();
   press(KEY.YELLOW);
+  await finishPageEntry();
   expect(document.querySelector(".clock")).toBeNull();
 
   press(KEY.BACK);
+  await finishPageEntry();
   expect(document.querySelector(".clock")).toBeTruthy();
+  act(() => useSettings.getState().set("clockMode", "off"));
+  press(KEY.RIGHT);
+  expect(document.querySelector(".clock")).toBeNull();
+  act(() => useSettings.getState().set("clockMode", "menus"));
+  expect(document.querySelector(".clock")).toBeTruthy();
+  press(KEY.BACK);
+  expect(document.querySelector(".clock")).toBeNull();
 });
 
 test("law 4: RETURN clears the screen before it offers to close the app", async () => {

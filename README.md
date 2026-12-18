@@ -27,6 +27,8 @@ Screenshots use a user supplied catalogue. The labelled OpenIPTV Demo channel an
 - Resume movies and episodes from Continue watching, or return to your last channel.
 - Choose Adaptive, Highest or Lowest in Settings > Playback, or remember a quality choice for an individual channel, movie or episode when the stream and player support it.
 - Use programme guides, catchup, audio tracks and subtitles when your provider and device support them.
+- Customise subtitle text size, colour, background and position from your TV or a paired phone. TV Settings include an image preview that does not interrupt playback.
+- Choose whether the clock stays visible during playback, appears with menus or remains hidden.
 - Manage playlists and control playback from a paired phone on Samsung and Android TV.
 - Choose an interface language, with right to left layouts for Arabic and Persian.
 

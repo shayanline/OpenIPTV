@@ -309,6 +309,24 @@ test("channel management uses static identities with explicit labelled actions",
   expect(screen.getByLabelText("Name")).toBeTruthy();
 });
 
+test("Back from subtitle appearance returns to Playback when opened from Settings", async () => {
+  await mountApp(PLAYLIST);
+  press(KEY.YELLOW);
+  await finishPageEntry();
+  mockBodyRects();
+  fireEvent.click(screen.getByRole("button", { name: "Playback", exact: true }));
+  press(KEY.RIGHT);
+  fireEvent.click(screen.getByRole("button", { name: "Open, Subtitle appearance" }));
+  await finishPageEntry();
+  expect(screen.getByRole("heading", { name: "Subtitle appearance" })).toBeTruthy();
+  press(KEY.BACK);
+  await finishPageEntry();
+  expect(screen.getByRole("heading", { level: 3, name: "Playback" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Open, Subtitle appearance" }),
+  );
+});
+
 test("settings uses clear sections and concise labels", async () => {
   await mountApp(PLAYLIST);
   press(KEY.YELLOW);
@@ -322,7 +340,10 @@ test("settings uses clear sections and concise labels", async () => {
   expect(Boolean(screen.queryByRole("button", { name: "Watching" }))).toBe(false);
   expect(screen.getByRole("button", { name: "Show channel numbers" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Show channel logos" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Show clock" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Clock, Always" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Clock, With menus" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Clock, Off" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Preview", exact: true })).toBeNull();
   expect(screen.getByRole("button", { name: "Text size, Medium" })).toBeTruthy();
   expect(Boolean(screen.queryByText("Hide the channel list after"))).toBe(false);
 

@@ -644,9 +644,9 @@ test.each(["Movies", "Series"] as const)(
     press(KEY.ENTER);
     expect(document.querySelector(".playback-deck")).toBeTruthy();
     expect(clock()).toBeTruthy();
-    act(() => useSettings.getState().set("showClock", false));
+    act(() => useSettings.getState().set("clockMode", "off"));
     expect(clock()).toBeNull();
-    act(() => useSettings.getState().set("showClock", true));
+    act(() => useSettings.getState().set("clockMode", "menus"));
     expect(clock()).toBeTruthy();
     press(KEY.BACK);
     expect(document.querySelector(".playback-deck")).toBeNull();

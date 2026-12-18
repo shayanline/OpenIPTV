@@ -1,4 +1,5 @@
-import { createElement, Fragment, useMemo, type ReactNode } from "react";
+import { createElement, Fragment, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useSettings } from "../../stores/settings";
 
 const FORMATTING = new Set(["b", "strong", "i", "em", "u", "ruby", "rt", "br"]);
 const OMITTED = new Set(["script", "style", "iframe", "object", "svg", "math", "template"]);
@@ -34,10 +35,25 @@ export interface SubtitleLayerProps {
 }
 
 export function SubtitleLayer({ cue, hidden }: SubtitleLayerProps) {
+  const appearance = useSettings((state) => state.subtitleAppearance);
   const content = useMemo(() => (hidden || !cue ? null : subtitleContent(cue)), [cue, hidden]);
   if (hidden || !cue) return null;
+  const style = {
+    "--subtitle-size": `${{ small: 24, medium: 28, large: 36, xl: 44 }[appearance.size]}px`,
+    "--subtitle-colour": appearance.colour === "yellow" ? "#ffe45e" : "#fff",
+    "--subtitle-background": {
+      dark: "rgba(0, 0, 0, 0.72)",
+      translucent: "rgba(0, 0, 0, 0.35)",
+      none: "transparent",
+    }[appearance.background],
+  } as CSSProperties;
   return (
-    <div className="subtitle-layer" aria-live="off">
+    <div
+      className={`subtitle-layer ${appearance.position === "top" ? "subtitle-top" : ""}`.trim()}
+      data-background={appearance.background}
+      style={style}
+      aria-live="off"
+    >
       <p className="subtitle-cue">{content}</p>
     </div>
   );

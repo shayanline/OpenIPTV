@@ -1,11 +1,22 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import assert from "node:assert/strict";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { KEY } from "../src/hooks/useRemote";
 import { SubtitleLayer } from "../src/components/playback/SubtitleLayer";
 import { TrackPicker } from "../src/components/playback/TrackPicker";
 import type { MediaTrack } from "../src/types";
-import { emitPlayback, emitSubtitle, mountApp, press, settle } from "./support/app";
+import {
+  emitPlayback,
+  emitSubtitle,
+  finishPageEntry,
+  mountApp,
+  pauseCalls,
+  playCalls,
+  press,
+  seekChanges,
+  settle,
+  stopCalls,
+} from "./support/app";
 
 /**
  * Subtitle text and the track drawers behind it.
@@ -136,6 +147,78 @@ test("modal settings take visual ownership from an active subtitle cue", async (
   press(KEY.YELLOW);
   expect(document.querySelector(".sheet")).toBeTruthy();
   expect(document.querySelector(".subtitle-layer")).toBeNull();
+});
+
+test("top subtitles keep their screen position while playback controls are open", async () => {
+  await mountApp(PLAYLIST, { playerTracks: subtitleOn });
+  press(KEY.ENTER);
+  const { useSettings } = await import("../src/stores/settings");
+  act(() => useSettings.getState().set("subtitleAppearance", {
+    size: "xl",
+    colour: "yellow",
+    background: "none",
+    position: "top",
+  }));
+  emitSubtitle("A caption at the top", 0);
+  press(KEY.RIGHT);
+  const layer = document.querySelector<HTMLElement>(".subtitle-layer");
+  expect(layer?.classList.contains("subtitle-top")).toBe(true);
+  expect(layer?.closest(".playback-deck")).toBeNull();
+  expect(layer?.style.getPropertyValue("--subtitle-size")).toBe("44px");
+  expect(layer?.getAttribute("data-background")).toBe("none");
+  expect(document.querySelectorAll(".subtitle-layer")).toHaveLength(1);
+  expect(subtitleText()).toBe("A caption at the top");
+});
+
+test("appearance and its image preview preserve playback, subtitle Off and drawer focus", async () => {
+  await mountApp(PLAYLIST, { playerTracks: subtitleOn.map((track) => ({ ...track })) });
+  press(KEY.ENTER);
+  press(KEY.RIGHT);
+  fireEvent.click(screen.getByRole("button", { name: "Subtitles", exact: true }));
+  fireEvent.click(screen.getByRole("option", { name: "Off", exact: true }));
+  const before = {
+    plays: playCalls.length,
+    stops: stopCalls,
+    pauses: pauseCalls,
+    seeks: [...seekChanges],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Subtitle appearance", exact: true }));
+  await finishPageEntry();
+  expect(screen.getByRole("heading", { name: "Subtitle appearance" })).toBeTruthy();
+  const preview = screen.getByRole("button", { name: "Preview", exact: true });
+  const inline = screen.getByRole("region", { name: "Subtitle preview" });
+  expect(inline.contains(preview)).toBe(true);
+  expect(inline.querySelectorAll("button")).toHaveLength(1);
+  expect(document.activeElement).toBe(preview);
+  fireEvent.click(screen.getByRole("button", { name: "Text size, Extra large" }));
+  fireEvent.click(screen.getByRole("button", { name: "Position, Top" }));
+  const sample = document.querySelector<HTMLElement>(".subtitle-style-sample .subtitle-layer");
+  expect(sample?.style.getPropertyValue("--subtitle-size")).toBe("44px");
+  expect(sample?.classList.contains("subtitle-top")).toBe(true);
+
+  act(() => preview.focus());
+  press(KEY.ENTER);
+  const dialog = screen.getByRole("dialog", { name: "Subtitle preview" });
+  expect(dialog.querySelector("video")).toBeNull();
+  expect(dialog.querySelector(".subtitle-top")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  press(KEY.BACK);
+  expect(screen.queryByRole("dialog", { name: "Subtitle preview" })).toBeNull();
+  expect(document.activeElement).toBe(preview);
+
+  press(KEY.BACK);
+  await finishPageEntry();
+  expect(screen.getByRole("complementary", { name: "Subtitles" })).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Subtitle appearance", exact: true }),
+  );
+  expect(screen.getByRole("option", { name: "Off", exact: true }).getAttribute("aria-selected")).toBe("true");
+  expect({
+    plays: playCalls.length,
+    stops: stopCalls,
+    pauses: pauseCalls,
+    seeks: [...seekChanges],
+  }).toEqual(before);
 });
 
 test("a new cue replaces the old and clears on target change", async () => {
@@ -276,6 +359,78 @@ test("queued Off excludes the active manual subtitle until playback resumes", ()
     .toBe("true");
 });
 
+test.each(["audio", "subtitle", "automatic", "off"] as const)(
+  "the selected %s row stays focusable without repeating its selection",
+  (mode) => {
+    const kind = mode === "audio" ? "audio" : "subtitle";
+    const onSelect = vi.fn(() => true);
+    renderPicker({
+      kind,
+      automaticSelected: mode === "automatic",
+      onSelect,
+    }, [
+      track(kind, 2, "en", "English", mode !== "off"),
+      track(kind, 3, "de", "Deutsch"),
+    ]);
+    const selected = screen.getByRole("option", { selected: true });
+    expect(document.activeElement).toBe(selected);
+    fireEvent.click(selected);
+    press(KEY.ENTER);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(selected);
+  },
+);
+
+test.each(["off", "subtitle"] as const)(
+  "the queued %s row does not submit the same pending choice again",
+  (mode) => {
+    const tracks = [
+      track("subtitle", 2, "en", "English", true),
+      track("subtitle", 3, "de", "Deutsch"),
+    ];
+    const onSelect = vi.fn(() => true);
+    renderPicker({
+      kind: "subtitle",
+      queuedSelection: { identity: mode === "off" ? null : tracks[1].identity },
+      onSelect,
+    }, tracks);
+    const selected = screen.getByRole("option", { selected: true });
+    fireEvent.click(selected);
+    press(KEY.ENTER);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(selected);
+  },
+);
+
+test("Automatic and its active language remain separate selectable choices", () => {
+  const english = track("subtitle", 2, "en", "English", true);
+  const onSelect = vi.fn(() => true);
+  const props = {
+    kind: "subtitle" as const,
+    tracks: [english],
+    selectedIdentity: english.identity,
+    deviceLanguage: "en",
+    onSelect,
+  };
+  const { rerender } = render(<TrackPicker {...props} automaticSelected />);
+  fireEvent.click(screen.getByRole("option", { name: "English" }));
+  expect(onSelect).toHaveBeenCalledOnce();
+  rerender(<TrackPicker {...props} automaticSelected={false} />);
+  fireEvent.click(screen.getByRole("option", { name: "Automatic" }));
+  expect(onSelect).toHaveBeenCalledTimes(2);
+});
+
+test("Off can replace Automatic when its language is unavailable", () => {
+  const onSelect = vi.fn(() => true);
+  renderPicker({
+    kind: "subtitle",
+    automaticSelected: true,
+    onSelect,
+  }, [track("subtitle", 3, "de", "Deutsch")]);
+  fireEvent.click(screen.getByRole("option", { name: "Off", selected: true }));
+  expect(onSelect).toHaveBeenCalledOnce();
+});
+
 test("Automatic is omitted when the device language matches twice or not at all", () => {
   render(
     <TrackPicker
@@ -317,6 +472,20 @@ test("direction keys clamp inside the drawer and Enter selects immediately", () 
   press(KEY.ENTER);
   assert.equal(onSelect.mock.calls.length, 1);
   assert.equal(onSelect.mock.calls[0][0], 1);
+});
+
+test("the appearance shortcut is a separate keyboard action when subtitles are Off", () => {
+  const appearance = vi.fn();
+  const select = vi.fn(() => true);
+  renderPicker({ kind: "subtitle", onAppearance: appearance, onSelect: select }, []);
+  press(KEY.DOWN);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Subtitle appearance" }),
+  );
+  press(KEY.ENTER);
+  expect(appearance).toHaveBeenCalledOnce();
+  expect(select).not.toHaveBeenCalled();
+  expect(screen.getByRole("option", { name: "Off" }).getAttribute("aria-selected")).toBe("true");
 });
 
 test("a refused selection keeps the previous row marked", () => {
@@ -411,6 +580,8 @@ test.each([
         track("subtitle", 3, "de", "Deutsch"),
       ],
     });
+    const { useSettings } = await import("../src/stores/settings");
+    act(() => useSettings.getState().set("clockMode", "always"));
     press(KEY.ENTER);
     press(KEY.RIGHT);
     document.documentElement.style.setProperty("--t-panel", "180ms");
@@ -418,6 +589,7 @@ test.each([
       fireEvent.click(screen.getByRole("button", { name: label }));
       const drawer = screen.getByRole("complementary", { name: label });
       expect(screen.getByRole("listbox", { name: label })).toBeTruthy();
+      expect(document.querySelector(".top-strip.beside-drawer .clock")).toBeTruthy();
       expect(drawer.querySelector(".playback-drawer-footer")).toBeTruthy();
       expect(document.querySelector(".playback-deck")).toBeNull();
       const choice = screen.getByRole("option", { name: "German (Deutsch)" });
@@ -427,6 +599,8 @@ test.each([
 
       press(closeKey);
       expect(drawer.classList.contains("closing")).toBe(true);
+      expect(document.querySelector(".top-strip.beside-drawer")).toBeNull();
+      expect(document.querySelector(".top-strip .clock")).toBeTruthy();
       expect(document.querySelector(".playback-deck")).toBeNull();
       press(KEY.UP);
       press(KEY.ENTER);
@@ -441,6 +615,7 @@ test.each([
       expect(document.querySelector(".playback-drawer")).toBe(drawer);
       end("playback-drawer-out");
       expect(document.querySelector(".playback-drawer")).toBeNull();
+      expect(document.querySelector(".top-strip.beside-drawer")).toBeNull();
       expect(document.querySelector(".playback-deck")).toBeTruthy();
       expect(document.querySelector(`[data-control="${kind}"][data-selected]`)).toBeTruthy();
       await settle(250);

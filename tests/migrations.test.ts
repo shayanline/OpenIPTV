@@ -150,7 +150,7 @@ test("migrates the complete previous state matrix into final owned schemas", asy
       assert.deepEqual(state.playlists, []);
       assert.equal(state.activePlaylistId, "");
       assert.equal(state.locale, "system");
-      assert.equal(state.showClock, true);
+      assert.equal(state.clockMode, "menus");
     }
     if ("sortAlphabetically" in saved) {
       assert.equal(

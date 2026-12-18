@@ -1409,6 +1409,46 @@ test("generated movie and episode targets retain their alternate upstream", asyn
   });
 });
 
+test("movie and episode playback addresses do not wait for a provider login", async () => {
+  const fetchMock = vi.fn(async () => {
+    throw new TypeError("The provider is unavailable");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { libraryPlaybackTarget, useLibrary } = await loadStore();
+  useLibrary.getState().selectPlaylist({
+    ...playlist(),
+    source: { ...source, server: "http://provider.example/portal" },
+  });
+  await expect(libraryPlaybackTarget({
+    key: "xtream:pl-1:movie:100",
+    streamId: "100",
+    categoryKey: "movie:10",
+    name: "Cached movie",
+    logo: "",
+    extension: "mp4",
+    directSource: "",
+    year: "",
+    rating: "",
+  })).resolves.toEqual({
+    url: "http://provider.example/portal/movie/viewer/secret/100.mp4",
+  });
+  await expect(libraryPlaybackTarget({
+    key: "xtream:pl-1:episode:200:201",
+    episodeIdentity: "201",
+    episodeId: "201",
+    directSource: "",
+    seriesKey: "xtream:pl-1:series:200",
+    seasonKey: 1,
+    name: "Cached episode",
+    extension: "mkv",
+    providerOrder: 0,
+    metadata: { rating: "", plot: "", releaseDate: "", image: "" },
+  })).resolves.toEqual({
+    url: "http://provider.example/portal/series/viewer/secret/201.mkv",
+  });
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test("cached direct sources keep a configured fallback without authentication work", async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);

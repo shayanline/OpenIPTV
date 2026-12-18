@@ -1,13 +1,37 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { ASPECTS, useSettings } from "../../stores/settings";
 import { useLocale } from "../../hooks/useLocale";
 import { Choice, PageHeader, Row, Toggle } from "./Field";
 import { stopRepair } from "../../services/repair";
 import { onAndroid } from "../../services/android";
 import { STREAM_QUALITY_MODES } from "../../services/playbackQuality";
+import type { SettingsDetailNavigation } from "../Settings";
+import { SubtitleAppearance } from "./SubtitleAppearance";
+import { Icon } from "../Icon";
 
-export function Playback() {
+export function Playback({
+  navigation,
+  initialSubtitleAppearance = false,
+  onPreviewSubtitles,
+}: {
+  navigation: SettingsDetailNavigation;
+  initialSubtitleAppearance?: boolean;
+  onPreviewSubtitles: () => void;
+}) {
   const s = useSettings();
   const { t } = useLocale();
+  const [showSubtitles, setShowSubtitles] = useState(initialSubtitleAppearance);
+  const initialSubtitles = useRef(initialSubtitleAppearance);
+  useLayoutEffect(() => {
+    if (!initialSubtitles.current) return;
+    initialSubtitles.current = false;
+    navigation.open(
+      "subtitle-appearance",
+      t("subtitles.appearance"),
+      "subtitle-appearance",
+      () => setShowSubtitles(false),
+    );
+  }, [navigation.open, t]);
   const aspects = ASPECTS.map((aspect) => ({
     ...aspect,
     label: t(
@@ -30,6 +54,7 @@ export function Playback() {
     ),
   }));
 
+  if (showSubtitles) return <SubtitleAppearance onPreview={onPreviewSubtitles} />;
   return (
     <>
       <PageHeader title={t("settings.playback")} />
@@ -51,6 +76,27 @@ export function Playback() {
           value={s.streamQuality}
           onChange={(id) => s.set("streamQuality", id)}
         />
+      </Row>
+      <Row label={t("subtitles.appearance")} hint={t("subtitles.appearanceHint")}>
+        <button
+          type="button"
+          className="btn tonal"
+          data-settings-focus="subtitle-appearance"
+          data-ok-guide={t("common.open")}
+          aria-label={`${t("common.open")}, ${t("subtitles.appearance")}`}
+          onClick={() => navigation.transition(() => {
+            setShowSubtitles(true);
+            navigation.open(
+              "subtitle-appearance",
+              t("subtitles.appearance"),
+              "subtitle-appearance",
+              () => setShowSubtitles(false),
+            );
+          })}
+        >
+          <Icon name="sliders" />
+          <span>{t("common.open")}</span>
+        </button>
       </Row>
       <Row label={t("settings.resumeLast")} hint={t("settings.resumeLastHint")}>
         <Toggle

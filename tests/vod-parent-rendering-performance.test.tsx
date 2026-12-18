@@ -62,12 +62,12 @@ test("an unrelated app update does not render the VOD screen again", async () =>
 
   observed.renders = 0;
   const { useSettings } = await import("../src/stores/settings");
-  act(() => useSettings.getState().set("showClock", false));
+  act(() => useSettings.getState().set("clockMode", "off"));
   await settle(0);
 
   expect(document.querySelector(".top-strip .clock")).toBeNull();
   expect(observed.renders).toBe(0);
-  act(() => useSettings.getState().set("showClock", true));
+  act(() => useSettings.getState().set("clockMode", "menus"));
   await settle(0);
   expect(document.querySelector(".top-strip .clock")).toBeNull();
   expect(observed.renders).toBe(0);

@@ -13,7 +13,7 @@ import {
   rememberPlaybackQuality,
   rememberPlaybackTrackChoice,
 } from "../src/services/playbackTrackChoices";
-import type { StreamQualityMode } from "../src/services/playbackQuality";
+import { fixedStreamQuality, type StreamQualityMode } from "../src/services/playbackQuality";
 import type { MediaTrack, PlaybackTarget } from "../src/types";
 
 const playerMock = vi.hoisted(() => ({
@@ -2156,6 +2156,125 @@ test.each([movie, live])(
     act(() => result.current.seekTo(120));
     await act(async () => vi.advanceTimersByTimeAsync(SEEK_SETTLE_MS));
     expect(engine.seekTo.mock.calls.map(([seconds]) => seconds)).toEqual([90, 120]);
+  },
+);
+
+test.each(["ready", "empty"] as const)(
+  "known playback options survive a native seek until %s metadata settles",
+  async (discovery) => {
+    playerMock.tizen = true;
+    const { result } = mount();
+    const engine = playerMock.instances[0];
+    const track = (
+      kind: "audio" | "subtitle",
+      engineIndex: number,
+      language: string,
+      selected = false,
+    ): MediaTrack => ({
+      id: `${kind}-${language}`,
+      identity: `${kind}|${language}`,
+      kind,
+      engineIndex,
+      language,
+      label: language,
+      selected,
+    });
+    const knownTracks = [
+      track("audio", 0, "en", true),
+      track("audio", 1, "fr"),
+      track("subtitle", 2, "en", true),
+      track("subtitle", 3, "de"),
+    ];
+    const knownRenditions = [
+      { id: "720", engineIndex: 0, width: 1280, height: 720, bitrate: 2_000_000 },
+      { id: "1080", engineIndex: 1, width: 1920, height: 1080, bitrate: 6_000_000 },
+    ];
+    const quality = fixedStreamQuality(knownRenditions[1]);
+    let tracks = knownTracks;
+    let renditions = knownRenditions;
+    engine.getTracks.mockImplementation(() => tracks);
+    engine.getQualityRenditions.mockImplementation(() => renditions);
+    engine.selectTrack.mockImplementation((kind: "audio" | "subtitle", index: number | null) => {
+      tracks = tracks.map((item) => ({
+        ...item,
+        selected: item.kind === kind ? item.engineIndex === index : item.selected,
+      }));
+      return true;
+    });
+    engine.selectQuality.mockReturnValue(discovery === "ready");
+    engine.clock = { ...engine.clock, position: 60, duration: 1200 };
+    act(() => result.current.start(movie));
+    act(() => {
+      engine.emit({ type: "tracks", tracks });
+      engine.emit({ type: "qualities", renditions, loading: false });
+      engine.emit({ type: "playing" });
+    });
+    engine.selectTrack.mockClear();
+    engine.selectQuality.mockClear();
+    let finish!: (moved: boolean) => void;
+    engine.seekTo.mockImplementation(() => new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }));
+    act(() => {
+      result.current.seekTo(300);
+      result.current.flushSeek();
+      tracks = [];
+      renditions = [];
+      engine.emit({ type: "tracks", tracks });
+      engine.emit({ type: "qualities", renditions, loading: true });
+      engine.emit({ type: "buffering-start" });
+    });
+    expect(result.current.capabilities.audioTracks).toHaveLength(2);
+    expect(result.current.capabilities.subtitleTracks).toHaveLength(2);
+    expect(result.current.quality?.renditions).toEqual(knownRenditions);
+    act(() => {
+      expect(result.current.selectTrack("audio", 1, {
+        identity: knownTracks[1].identity,
+      })).toBe(true);
+      expect(result.current.selectTrack("subtitle", 3, {
+        identity: knownTracks[3].identity,
+      })).toBe(true);
+      expect(result.current.selectQuality?.(quality)).toBe(true);
+    });
+    expect(engine.selectTrack).not.toHaveBeenCalled();
+    expect(engine.selectQuality).not.toHaveBeenCalled();
+    expect(result.current.queuedTrackChoices?.audio?.identity).toBe(knownTracks[1].identity);
+    expect(result.current.queuedTrackChoices?.subtitle?.identity).toBe(knownTracks[3].identity);
+    expect(result.current.quality?.queued).toBe(true);
+    tracks = discovery === "ready"
+      ? knownTracks.map((item) => ({
+        ...item,
+        id: `refreshed-${item.id}`,
+        engineIndex: item.engineIndex + 10,
+      }))
+      : [];
+    renditions = discovery === "ready" ? knownRenditions : [];
+    act(() => {
+      engine.emit({ type: "tracks", tracks });
+      engine.emit({ type: "qualities", renditions, loading: false });
+    });
+    expect(engine.selectTrack).not.toHaveBeenCalled();
+    expect(engine.selectQuality).not.toHaveBeenCalled();
+    engine.clock = { ...engine.clock, position: 300 };
+    await act(async () => {
+      engine.emit({ type: "playing" });
+      finish(true);
+      await Promise.resolve();
+    });
+    expect(result.current.seeking).toBe(false);
+    if (discovery === "ready") {
+      expect(engine.selectTrack).toHaveBeenCalledWith("audio", 11);
+      expect(engine.selectTrack).toHaveBeenCalledWith("subtitle", 13);
+      expect(engine.selectQuality).toHaveBeenCalledWith(quality, expect.any(String));
+      expect(result.current.queuedTrackChoices?.audio).toBeNull();
+      expect(result.current.queuedTrackChoices?.subtitle).toBeNull();
+      expect(result.current.quality?.queued).toBe(false);
+    } else {
+      expect(engine.selectTrack).not.toHaveBeenCalled();
+      expect(result.current.capabilities.audioTracks).toHaveLength(0);
+      expect(result.current.capabilities.subtitleTracks).toHaveLength(0);
+      expect(result.current.quality?.renditions).toHaveLength(0);
+    }
   },
 );
 

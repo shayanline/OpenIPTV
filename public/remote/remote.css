@@ -289,6 +289,11 @@ form { display: grid; gap: 18px; margin-top: 28px; }
 .setting, .select-setting { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 64px; border-bottom: 1px solid var(--line); color: var(--text); font-size: 16px; }
 .setting-text { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; }
 .setting-hint { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.45; }
+.settings-subpage-link { padding: 16px 0; text-decoration: none; }
+.settings-subpage-link > span { flex: 1; min-width: 0; }
+.settings-subpage-link strong { font-weight: 500; }
+[dir="rtl"] .settings-subpage-link > .remote-icon { transform: rotate(180deg); }
+.subtitle-settings-footer { display: grid; justify-items: start; gap: 12px; max-width: 680px; margin-top: 24px; }
 .setting:last-child, .select-setting:last-child { border-bottom: 0; }
 .setting input[type="checkbox"] { position: relative; flex: 0 0 40px; width: 40px; height: 24px; min-height: 24px; padding: 3px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.2); transition: background 140ms ease; }
 .setting input[type="checkbox"]::before { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; content: ""; transition: transform 140ms ease; }

@@ -26,6 +26,7 @@ import { PlaylistShortcut } from "./components/PlaylistShortcut";
 import { PointerPad } from "./components/PointerPad";
 import { isRecoveryStatusVisible, RecoveryStatus } from "./components/playback/RecoveryStatus";
 import { Settings, type SettingsEntry, type SettingsSection } from "./components/Settings";
+import { SubtitlePreview } from "./components/playback/SubtitlePreview";
 import { remoteVisible, SmartRemote } from "./components/SmartRemote";
 import { StartupPlaylists } from "./components/StartupPlaylists";
 import { ToastHost } from "./components/ToastHost";
@@ -169,7 +170,7 @@ function Application({
   const compatibility = useSettings((state) => state.compatibility);
   const continuousReconnect = useSettings((state) => state.continuousReconnect);
   const scale = useSettings((state) => state.scale());
-  const showClock = useSettings((state) => state.showClock);
+  const clockMode = useSettings((state) => state.clockMode);
   const showLive = useSettings((state) => state.showLive);
   const showMovies = useSettings((state) => state.showMovies);
   const showSeries = useSettings((state) => state.showSeries);
@@ -234,7 +235,9 @@ function Application({
   const [guideChannelId, setGuideChannelId] = useState("");
   const [deckOpen, setDeckOpen] = useState(false);
   const [playbackDrawer, setPlaybackDrawer] = useState<PlaybackDrawerSurface | null>(null);
+  const [drawerClosing, setDrawerClosing] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [subtitlePreviewOpen, setSubtitlePreviewOpen] = useState(false);
   const [settingsEntry, setSettingsEntry] = useState<SettingsEntry>({
     session: 0,
     section: "appearance",
@@ -282,8 +285,10 @@ function Application({
       playlistId?: string;
       loadError?: string;
       savedPlaylists?: boolean;
+      subtitleAppearance?: boolean;
     }) => {
       setPlaylistShortcutOpen(false);
+      setSubtitlePreviewOpen(false);
       vodToken.current += 1;
       setVodPhase((phase) =>
         phase === "resolving" || phase === "starting" ? "browsing" : phase,
@@ -297,6 +302,7 @@ function Application({
         ...(destination?.playlistId ? { playlistId: destination.playlistId } : {}),
         ...(destination?.loadError ? { loadError: destination.loadError } : {}),
         ...(destination?.savedPlaylists ? { savedPlaylists: true } : {}),
+        ...(destination?.subtitleAppearance ? { subtitleAppearance: true } : {}),
       }));
       setShowSettings(true);
     },
@@ -1060,7 +1066,9 @@ function Application({
   const showUpdate = updatePrompt && !!updateVersion && !showSettings && !showExit;
   const dialogOpen = showExit || showUpdate;
   const modalSurface = showSettings
-    ? "settings"
+    ? subtitlePreviewOpen
+      ? "subtitle-preview"
+      : "settings"
     : showExit
       ? "exit"
       : showUpdate
@@ -1256,10 +1264,15 @@ function Application({
     !showSettings &&
     !playlistShortcutOpen;
   const clockVisible =
-    showClock &&
+    clockMode !== "off" &&
     !initialPlaylistLoading &&
     !loadingSplashVisible &&
-    ((appMode === "live" && surface === "panel") ||
+    ((clockMode === "always" &&
+      !!playback.snapshot.target &&
+      !showSettings &&
+      surface !== "vod" &&
+      surface !== "playlists") ||
+      (appMode === "live" && surface === "panel") ||
       (surface === "playback-deck" && !!playback.snapshot.target) ||
       (surface === "picture" &&
         playback.shown?.mode === "live" &&
@@ -1456,6 +1469,7 @@ function Application({
               onDeckOpenChange={setDeckOpen}
               playbackDrawer={playbackDrawer}
               onPlaybackDrawerChange={setPlaybackDrawer}
+              onDrawerClosingChange={setDrawerClosing}
               playback={playback}
               chrome={chrome}
               videoRef={videoRef}
@@ -1465,6 +1479,10 @@ function Application({
               onSearchClosed={onSearchClosed}
               navigationTransitionActive={pageTransitionPhase !== "idle"}
               onOpenSettings={requestSettings}
+              onOpenSubtitleAppearance={() => requestSettings({
+                section: "playback",
+                subtitleAppearance: true,
+              })}
               onChoosePlaylist={() =>
                 requestSettings({
                   section: "playlists",
@@ -1595,7 +1613,9 @@ function Application({
           />
         )}
       </div>
-      <div className="top-strip">
+      <div
+        className={`top-strip ${surfaceStack.drawer && !drawerClosing ? "beside-drawer" : ""}`.trim()}
+      >
         <RecoveryStatus state={playback.recovery} hidden={recoveryHidden} />
         {clockVisible && <Clock />}
       </div>
@@ -1635,8 +1655,8 @@ function Application({
 
       {configured && (
         <div
-          className={`settings-host ${showSettings ? "" : "hidden"}`.trim()}
-          aria-hidden={!showSettings}
+          className={`settings-host ${showSettings && !subtitlePreviewOpen ? "" : "hidden"}`.trim()}
+          aria-hidden={!showSettings || subtitlePreviewOpen}
         >
           <Settings
             key={settingsEntry.session}
@@ -1644,14 +1664,24 @@ function Application({
             onClose={() => requestContentTransition(() => setShowSettings(false), appMode)}
             onPageTransition={requestContentTransition}
             onPopupChange={setSettingsPopupOpen}
+            onPreviewSubtitles={() => {
+              setAppNavigationFocused(false);
+              setSubtitlePreviewOpen(true);
+            }}
             remoteAccess={remoteAccess}
             showRemoteAccess={remoteAccessSupported}
             showUpdates={updatesSupported()}
             inputEnabled={
-              showSettings && !appNavigationFocused && pageTransitionPhase !== "leaving"
+              showSettings &&
+              !subtitlePreviewOpen &&
+              !appNavigationFocused &&
+              pageTransitionPhase !== "leaving"
             }
           />
         </div>
+      )}
+      {configured && showSettings && subtitlePreviewOpen && (
+        <SubtitlePreview onClose={() => setSubtitlePreviewOpen(false)} />
       )}
       {configured && (
         <div

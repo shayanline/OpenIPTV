@@ -134,6 +134,29 @@ In the running emulator, check the following:
 
 The debug APK enables WebView inspection through [Chrome remote debugging](https://developer.chrome.com/docs/devtools/remote-debugging/webviews). Playlist addresses and provider credentials can appear in network requests, so redact them before sharing screenshots or logs.
 
+### Text input and Fire TV
+
+After final verification approval, run the native text input regression on an Android TV emulator. It uses temporary fields in the bundled page, preserving saved playlists and settings. It checks that navigation focus leaves the keyboard closed, editable URL, text, password and search fields connect to Android input and receive characters, and cancelling a pending request does not reopen the keyboard. The shared `tests/android.test.ts` and `tests/inputEditing.test.tsx` cover remote OK activation and Done or Back handling.
+
+With the debug app installed, run these commands from `android/`. Replace the example emulator serial only after checking `adb devices`. Wake and unlock the emulator before running the tests, because a sleeping TV pauses WebView.
+
+```bash
+./gradlew :app:assembleDebugAndroidTest
+adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+adb -s emulator-5554 shell wm dismiss-keyguard
+adb -s emulator-5554 shell am instrument -w -e class dev.openiptv.tv.TextEditingTest apk.shayanline.openiptv.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+An emulator result does not establish Fire TV compatibility. For [issue #94](https://github.com/shayanline/OpenIPTV/issues/94), repeat these checks on the reported Fire TV model with Amazon's keyboard after installing an APK signed with the same certificate as the existing installation. Use `adb install -r` to preserve app data. Do not uninstall the app to work around a signing mismatch.
+
+1. In Xtream setup, focus Server address, Username and Password in turn. Confirm that focus alone leaves the keyboard closed, OK opens it, and entered characters reach the correct field. Check password masking and visibility.
+2. Open Live Search with Blue or its visible Search action. Confirm that the keyboard opens, enter a draft and press Done to apply it. Change the draft, dismiss with Back and confirm that the previous results stay unchanged.
+3. Reopen the keyboard after Done and Back. Dismiss it and use the D-pad to leave the field. Press Home while editing, return to the app and confirm that no delayed request reopens the keyboard. Verify that a new OK press can open it again.
+4. Repeat text entry in Movie and Series search when an authorised catalogue is available. Confirm that the on screen Search action still submits the query.
+
+Record the APK commit and checksum, device model, Fire OS version, WebView version, selected keyboard and each observed result. While a harmless test field is active, `adb -s <device-serial> shell dumpsys input_method` can help confirm that Android has a served editor and an active show request. Field highlighting or a successful show request alone does not prove that the keyboard is visible or can enter text. Do not share unredacted provider addresses, usernames or passwords.
+
 ## Implementation
 
 `android/app/` contains the Kotlin host, native playback adapter and resource client. Its Gradle tasks build the existing Vite application and copy the result into generated Android assets. The Android packaging step removes the fixed initial zoom from the HTML viewport so WebView can fit the existing 1920 pixel layout to the emulator's density. The React entry point and UI remain shared. The launcher icon is copied from `public/icon.png`.

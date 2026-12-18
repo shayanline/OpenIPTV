@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private var reply: JavaScriptReplyProxy? = null
     @Volatile private var editing = false
     private var keyboardVisible = false
+    private var keyboardRequest = 0
     private var foreground = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -72,6 +73,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         browser = web
+        web.isFocusable = true
+        web.isFocusableInTouchMode = true
         ViewCompat.setOnApplyWindowInsetsListener(web) { _, insets ->
             val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
             if (keyboardVisible && !visible && editing) finishEditing(false)
@@ -208,17 +211,38 @@ class MainActivity : ComponentActivity() {
     private fun setEditing(value: Boolean) {
         if (editing == value) return
         editing = value
+        val request = ++keyboardRequest
         val web = browser ?: return
         val keyboard = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         if (value) {
             web.post {
-                if (editing && foreground) {
-                    web.requestFocus()
-                    keyboard.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT)
+                if (editing && foreground && request == keyboardRequest) {
+                    // Re-requesting WebView focus can move DOM focus back to its first control.
+                    if (!web.hasFocus()) web.requestFocus()
+                    keyboard.restartInput(web)
+                    showKeyboard(web, keyboard, request)
                 }
             }
         } else {
             keyboard.hideSoftInputFromWindow(web.windowToken, 0)
+        }
+    }
+
+    private fun showKeyboard(
+        web: WebView,
+        keyboard: InputMethodManager,
+        request: Int,
+        attempt: Int = 0,
+    ) {
+        if (!editing || !foreground || request != keyboardRequest || browser !== web) return
+        if (web.hasWindowFocus() && web.hasFocus()) {
+            if (keyboard.isActive(web) && keyboard.isAcceptingText) {
+                // OK and Search explicitly request editing, so a TV IME must not treat it as implicit.
+                if (keyboard.showSoftInput(web, 0)) return
+            }
+        }
+        if (attempt < 10) {
+            web.postDelayed({ showKeyboard(web, keyboard, request, attempt + 1) }, 100)
         }
     }
 

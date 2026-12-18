@@ -82,7 +82,7 @@ test("a file written by an older version keeps working, and gains the new defaul
   const { useSettings } = await load();
   const s = useSettings.getState();
 
-  assert.equal(s.showClock, false, "what was saved is kept");
+  assert.equal(s.clockMode, "off", "the old clock preference is kept");
   assert.equal(s.resumeLast, false);
   assert.equal(s.aspectId, "auto", "new preferences use Auto framing");
   assert.equal(s.continuousReconnect, false, "continuous reconnect stays opt in");
@@ -94,6 +94,52 @@ test("a file written by an older version keeps working, and gains the new defaul
   assert.equal(s.showMovies, true);
   assert.equal(s.showSeries, true);
   assert.equal("panelTimeout" in s, false, "the removed setting does not return");
+});
+
+test.each([
+  [{ showClock: true }, "menus"],
+  [{ showClock: false }, "off"],
+  [{ clockMode: "always", showClock: false }, "always"],
+  [{ clockMode: "menus", showClock: false }, "menus"],
+  [{ clockMode: "off", showClock: true }, "off"],
+  [{ clockMode: "invalid", showClock: false }, "off"],
+] as const)("clock migration normalises %j to %s", async (saved, expected) => {
+  localStorage.setItem(KEY, JSON.stringify(saved));
+  const { useSettings } = await load();
+  expect(useSettings.getState().clockMode).toBe(expected);
+  const written = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+  expect(written.clockMode).toBe(expected);
+  expect("showClock" in written).toBe(false);
+});
+
+test("subtitle appearance persists without changing the interface text size", async () => {
+  const { useSettings } = await load();
+  const appearance = {
+    size: "xl",
+    colour: "yellow",
+    background: "none",
+    position: "top",
+  } as const;
+  useSettings.getState().set("subtitleAppearance", appearance);
+  const restored = await load();
+  expect(restored.useSettings.getState().subtitleAppearance).toEqual(appearance);
+  expect(restored.useSettings.getState().fontSizeId).toBe("m");
+});
+
+test("invalid subtitle fields recover without discarding valid saved choices", async () => {
+  localStorage.setItem(KEY, JSON.stringify({
+    subtitleAppearance: {
+      size: "huge",
+      colour: "yellow",
+      background: "url(unwanted)",
+      position: "top",
+      providerStyle: "ignored",
+    },
+  }));
+  const { useSettings } = await load();
+  const appearance = { size: "large", colour: "yellow", background: "none", position: "top" };
+  expect(useSettings.getState().subtitleAppearance).toEqual(appearance);
+  expect(JSON.parse(localStorage.getItem(KEY) ?? "{}").subtitleAppearance).toEqual(appearance);
 });
 
 test("appearance preferences hydrate booleans and keep saved values", async () => {
@@ -280,7 +326,7 @@ test("keeps legacy order until every playlist record commits in settings", async
   );
   const { completeOrderModeMigration, useSettings } = await load();
   completeOrderModeMigration("one");
-  useSettings.getState().set("showClock", false);
+  useSettings.getState().set("clockMode", "off");
   assert.equal(JSON.parse(localStorage.getItem(KEY) ?? "{}").sortAlphabetically, true);
   completeOrderModeMigration("one");
   assert.equal(JSON.parse(localStorage.getItem(KEY) ?? "{}").sortAlphabetically, true);
@@ -330,12 +376,12 @@ test("a setting that no longer exists is dropped rather than carried for ever", 
 
   assert.equal("fontId" in useSettings.getState(), false, "a dead setting came back to life");
   assert.equal(
-    useSettings.getState().showClock,
-    false,
+    useSettings.getState().clockMode,
+    "off",
     "the rest of the file was thrown away with it",
   );
 
-  useSettings.getState().set("showClock", true);
+  useSettings.getState().set("clockMode", "menus");
   const written = JSON.parse(localStorage.getItem(KEY) ?? "{}");
   assert.equal("fontId" in written, false, "it was written back out again");
 });
@@ -345,11 +391,11 @@ test("a removed setting is ignored rather than persisted", async () => {
   const { useSettings } = await load();
 
   assert.equal("panelTimeout" in useSettings.getState(), false);
-  assert.equal(useSettings.getState().showClock, false);
+  assert.equal(useSettings.getState().clockMode, "off");
   const writtenOnLoad = JSON.parse(localStorage.getItem(KEY) ?? "{}");
   assert.equal("panelTimeout" in writtenOnLoad, false);
 
-  useSettings.getState().set("showClock", true);
+  useSettings.getState().set("clockMode", "menus");
   const written = JSON.parse(localStorage.getItem(KEY) ?? "{}");
   assert.equal("panelTimeout" in written, false);
 });
@@ -357,13 +403,13 @@ test("a removed setting is ignored rather than persisted", async () => {
 test("nonsense in the store falls back to defaults rather than throwing", async () => {
   localStorage.setItem(KEY, "{not json");
   const { useSettings } = await load();
-  assert.equal(useSettings.getState().showClock, true);
+  assert.equal(useSettings.getState().clockMode, "menus");
 });
 
 test("a primitive saved value falls back to defaults rather than throwing", async () => {
   localStorage.setItem(KEY, "null");
   const { useSettings } = await load();
-  assert.equal(useSettings.getState().showClock, true);
+  assert.equal(useSettings.getState().clockMode, "menus");
 });
 
 test("malformed playlist visibility falls back without breaking settings", async () => {
@@ -390,10 +436,11 @@ test("malformed playlist visibility falls back without breaking settings", async
 
 test("what is written back is data, never the actions", async () => {
   const { useSettings } = await load();
-  useSettings.getState().set("showClock", false);
+  useSettings.getState().set("clockMode", "off");
 
   const saved = JSON.parse(localStorage.getItem(KEY) as string);
-  assert.equal(saved.showClock, false);
+  assert.equal(saved.clockMode, "off");
+  assert.equal("showClock" in saved, false);
   for (const action of [
     "set",
     "addPlaylist",
@@ -546,8 +593,8 @@ test("a store that refuses to save does not take the app down with it", async ()
   });
   // A setting that did not save is a smaller problem than a channel that stopped playing
   // to say so, which is the whole reason services/store swallows this.
-  assert.doesNotThrow(() => useSettings.getState().set("showClock", false));
-  expect(useSettings.getState().showClock).toBe(false);
+  assert.doesNotThrow(() => useSettings.getState().set("clockMode", "off"));
+  expect(useSettings.getState().clockMode).toBe("off");
 });
 
 test("the active playlist falls back to the first when the saved id is stale", async () => {

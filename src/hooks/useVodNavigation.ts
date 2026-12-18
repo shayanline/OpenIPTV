@@ -680,7 +680,7 @@ export function reduceVodNavigation(
     };
   }
   if (action.type === "search-control-focus" && state.search) {
-    const keyboardOpen = action.control === "search-field";
+    const keyboardOpen = action.control === "search-field" && state.search.keyboardOpen;
     if (
       state.zone === action.control &&
       state.search.control === action.control &&
@@ -1007,7 +1007,7 @@ export function reduceVodNavigation(
         ...state,
         zone,
         ...(zone === "search-field" && state.search
-          ? { search: { ...state.search, keyboardOpen: true } }
+          ? { search: { ...state.search, keyboardOpen: false } }
           : {}),
       };
     }
@@ -1160,7 +1160,7 @@ export function reduceVodNavigation(
         ...state,
         zone,
         search: state.search
-          ? { ...state.search, keyboardOpen: zone === "search-field" }
+          ? { ...state.search, keyboardOpen: false }
           : null,
       };
     };
@@ -1215,7 +1215,7 @@ export function reduceVodNavigation(
       return {
         ...state,
         zone: "search-field",
-        search: { ...state.search, keyboardOpen: true },
+        search: { ...state.search, keyboardOpen: false },
       };
     }
     if (
