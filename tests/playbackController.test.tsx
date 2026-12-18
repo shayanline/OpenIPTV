@@ -927,7 +927,7 @@ test("clearing a queued override returns to the already applied policy without r
 });
 
 test("an unsupported queued quality stops waiting once playback is ready", () => {
-  const { result } = mount();
+  const { result, options } = mount();
   const engine = playerMock.instances[0];
   act(() => result.current.start(movie));
   act(() => engine.emit({ type: "playing" }));
@@ -941,6 +941,30 @@ test("an unsupported queued quality stops waiting once playback is ready", () =>
     queued: false,
     unavailable: true,
   });
+  expect(options.onMessage).toHaveBeenCalledWith("quality.savedUnavailable");
+});
+
+test("an asynchronous quality failure sends one toast while the current picture remains available", () => {
+  const { result, options } = mount();
+  const engine = playerMock.instances[0];
+  act(() => result.current.start(movie));
+  act(() => engine.emit({ type: "playing" }));
+  const failure = {
+    type: "qualities" as const,
+    renditions: [],
+    loading: false,
+    unavailable: true,
+  };
+
+  act(() => engine.emit(failure));
+  act(() => engine.emit(failure));
+  expect(options.onMessage).toHaveBeenCalledExactlyOnceWith("quality.savedUnavailable");
+  expect(result.current.snapshot.phase).toBe("playing");
+  expect(result.current.snapshot.fault).toBeNull();
+
+  act(() => engine.emit({ ...failure, loading: true, unavailable: false }));
+  act(() => engine.emit(failure));
+  expect(options.onMessage).toHaveBeenCalledTimes(2);
 });
 
 test("a remembered item policy reaches the initial decoder request", () => {

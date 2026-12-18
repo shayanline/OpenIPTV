@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pixelAspectRatio, resolveFit } from "../src/services/playbackFit";
+import { autoLiveVideoRect, pixelAspectRatio, resolveFit } from "../src/services/playbackFit";
 
 test("Auto expands legacy Live pictures without choosing a cropping mode", () => {
   for (const shape of [
@@ -34,6 +34,22 @@ test("Auto responds to the actual screen shape and tolerates rounded widescreen 
 test("missing and invalid geometry cannot cause Auto to crop", () => {
   for (const shape of [{}, { width: 0, height: 480 }, { width: 640, height: NaN }]) {
     expect(resolveFit("auto", "live", shape)).toBe("fit");
+    expect(autoLiveVideoRect(shape)).toBeNull();
+  }
+});
+
+test("the 576p Auto rectangle fills the native plane width while preserving its aspect", () => {
+  expect(autoLiveVideoRect({ width: 1047, height: 576 })).toEqual({
+    x: 0, y: 12, width: 1920, height: 1056,
+  });
+  for (const shape of [
+    { width: 640, height: 480 },
+    { width: 720, height: 576, pixelAspectRatio: 64 / 45 },
+    { width: 1920, height: 1080 },
+  ]) {
+    expect(autoLiveVideoRect(shape)).toEqual({
+      x: 0, y: 0, width: 1920, height: 1080,
+    });
   }
 });
 

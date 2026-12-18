@@ -11,6 +11,7 @@ import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
 import { isTV } from "../services/tvPlatform";
 import { clampSeekTarget, type SeekHold, seekStepFromKey } from "../services/playbackRange";
+import { hasQualityAlternatives } from "../services/playbackQuality";
 import { warmChain } from "../services/logos";
 import { cssMs } from "../services/metrics";
 import {
@@ -635,6 +636,8 @@ export function LiveScreen({
   }, [query, searching]);
 
   const snapshot = playback.snapshot;
+  const hasQuality = hasQualityAlternatives(playback.quality?.renditions ?? []);
+  const hasAudio = playback.capabilities.audioTracks.length > 1;
   const seekAvailable =
     !!snapshot.seekRange &&
     snapshot.phase !== "idle" &&
@@ -1669,11 +1672,12 @@ export function LiveScreen({
   /** Open a playback drawer over the deck, remembering which action asked for it. */
   const openPlaybackDrawer = useCallback(
     (drawer: PlaybackDrawerSurface, origin: PlaybackDeckFocus) => {
+      if ((drawer === "quality" && !hasQuality) || (drawer === "audio" && !hasAudio)) return;
       cancelRailClose();
       drawerOrigin.current = origin;
       onPlaybackDrawerChange(drawer);
     },
-    [cancelRailClose, onPlaybackDrawerChange],
+    [cancelRailClose, hasAudio, hasQuality, onPlaybackDrawerChange],
   );
 
   /**
@@ -1698,6 +1702,15 @@ export function LiveScreen({
     () => closePlaybackDrawer("details"),
     [closePlaybackDrawer],
   );
+
+  useEffect(() => {
+    if (
+      (playbackDrawer === "quality" && !hasQuality && !playback.quality?.loading) ||
+      (playbackDrawer === "audio" && !hasAudio)
+    ) {
+      closePlaybackDrawer(drawerOrigin.current);
+    }
+  }, [closePlaybackDrawer, hasAudio, hasQuality, playback.quality?.loading, playbackDrawer]);
 
   /**
    * Leave a finite picture, and land on the screen the content came from.
@@ -3073,13 +3086,8 @@ export function LiveScreen({
             bannerGuide?.state === "loaded" &&
             bannerGuide.items.length > 0
           }
-          hasAudio={playback.capabilities.audioTracks.length > 0}
-          hasQuality={
-            playback.quality?.renditions.some(
-              (rendition) =>
-                rendition.bitrate > 0 || (rendition.width > 0 && rendition.height > 0),
-            ) ?? false
-          }
+          hasAudio={hasAudio}
+          hasQuality={hasQuality}
           hasSubtitles={playback.capabilities.subtitleTracks.length > 0}
           subtitleCue={subtitlesVisible ? playback.subtitleCue : ""}
           previousEnabled={
@@ -3137,19 +3145,14 @@ export function LiveScreen({
               <PlaybackOptions
                 initialFocus={playbackOptionsFocus.current}
                 available={{
-                  quality:
-                    playback.quality?.renditions.some(
-                      (rendition) =>
-                        rendition.bitrate > 0 || (rendition.width > 0 && rendition.height > 0),
-                    ) ?? false,
-                  audio: playback.capabilities.audioTracks.length > 0,
+                  quality: hasQuality,
+                  audio: hasAudio,
                   subtitles: playback.capabilities.subtitleTracks.length > 0,
                 }}
                 inputEnabled={inputEnabled && !closingRail}
                 onSelect={(option) => {
                   playbackOptionsFocus.current = option;
-                  cancelRailClose();
-                  onPlaybackDrawerChange(option);
+                  openPlaybackDrawer(option, "options");
                 }}
               />
             ) : playbackDrawer === "quality" ? (

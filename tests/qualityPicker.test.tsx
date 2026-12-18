@@ -160,3 +160,20 @@ test("an inactive quality drawer leaves keys available to the higher surface", (
   expect(press(KEY.ENTER).defaultPrevented).toBe(false);
   expect(select).not.toHaveBeenCalled();
 });
+
+test.each([
+  { loading: true, unavailable: false },
+  { loading: false, unavailable: true },
+])("the quality list does not render loading or failure feedback for %j", (feedback) => {
+  const view = render(
+    <QualityPicker
+      state={{ ...state, ...feedback }}
+      defaultQuality="adaptive"
+      kind="live"
+      onSelect={() => true}
+    />,
+  );
+  expect(view.queryByRole("status")).toBeNull();
+  expect(view.queryByText("The selected quality could not be applied.")).toBeNull();
+  expect(view.getAllByRole("option")).toHaveLength(4);
+});

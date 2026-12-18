@@ -1246,13 +1246,10 @@ function Application({
     ),
   );
 
-  /*
-   * The compact status belongs to an uncovered picture with something already shown: the
-   * deck, a drawer, the browser and every modal cover it, connecting, paused and failed
-   * own the middle of the picture, and a target that has never played gets the full
-   * panel instead of a corner note.
-   */
-  const recoveryHidden = surface !== "picture" || !playback.recovery.hasPlayed;
+  // Quality changes keep compact buffering feedback visible over their own drawer.
+  const qualitySwitchVisible = surface === "quality" && !!playback.quality?.loading;
+  const recoveryHidden =
+    (surface !== "picture" && !qualitySwitchVisible) || !playback.recovery.hasPlayed;
   const compactRecoveryVisible = isRecoveryStatusVisible(playback.recovery, recoveryHidden);
   const loadingSplashVisible =
     loading &&

@@ -206,19 +206,6 @@ export function QualityPicker({
           </Fragment>
         ))}
       </div>
-      {state.loading ? (
-        <p className="quality-note" role="status">
-          {t("library.loading")}
-        </p>
-      ) : state.unavailable ? (
-        <p className="quality-note">{t("quality.savedUnavailable")}</p>
-      ) : (
-        state.renditions.length <= 1 && (
-          <p className="quality-note">
-            {t(state.renditions.length ? "quality.single" : "quality.unavailable")}
-          </p>
-        )
-      )}
     </div>
   );
 }

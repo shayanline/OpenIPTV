@@ -30,6 +30,19 @@ export interface PlaybackQualityState {
   unavailable?: boolean;
 }
 
+export function hasQualityAlternatives(renditions: readonly StreamRendition[]): boolean {
+  const available = renditions.filter(
+    (rendition) => rendition.bitrate > 0 || (rendition.width > 0 && rendition.height > 0),
+  );
+  const first = available[0];
+  return available.some(
+    (rendition) =>
+      rendition.width !== first.width ||
+      rendition.height !== first.height ||
+      rendition.bitrate !== first.bitrate,
+  );
+}
+
 export function isStreamQualityMode(value: unknown): value is StreamQualityMode {
   return (
     typeof value === "string" && (STREAM_QUALITY_MODES as readonly string[]).includes(value)
