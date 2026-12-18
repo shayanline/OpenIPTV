@@ -483,6 +483,31 @@ const playSeries = async () => {
 };
 
 test.each([
+  ["movie", "Movies", /Film/],
+  ["episode", "Series", /^Show$/],
+] as const)(
+  "Stop cancels %s playback before its target starts",
+  async (_kind, mode, name) => {
+    await mountVod();
+    await chooseMode(mode);
+    await chooseButton(name);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^(Play|Resume|Continue)\b/ }));
+      await import("../src/stores/library");
+      await Promise.resolve();
+    });
+    expect(document.querySelector(".vod-host.hidden")).toBeTruthy();
+    expect(playCalls.some((call) => call[3] === "finite")).toBe(false);
+
+    press(KEY.STOP);
+    expect(document.querySelector(".vod-host:not(.hidden)")).toBeTruthy();
+    await settle(0);
+    expect(document.querySelector(".vod-host:not(.hidden)")).toBeTruthy();
+    expect(playCalls.some((call) => call[3] === "finite")).toBe(false);
+  },
+);
+
+test.each([
   ["movie", playMovie],
   ["episode", playSeries],
 ] as const)(

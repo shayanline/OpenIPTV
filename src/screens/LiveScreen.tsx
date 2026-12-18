@@ -1849,6 +1849,11 @@ export function LiveScreen({
         code === KEY.VOL_UP ||
         code === KEY.VOL_DOWN;
       if (!transport) return false;
+      // The finite surface owns Stop before its deferred target exists.
+      if (code === KEY.STOP && onFiniteReturn) {
+        leaveFinite();
+        return true;
+      }
       if (!current) return true;
       const transportFocus =
         deckOpenRef.current && deckFocus === "seek" ? "seek" : "play-pause";
@@ -1952,6 +1957,7 @@ export function LiveScreen({
       chrome.lowerBanner,
       closeDeck,
       leaveFinite,
+      onFiniteReturn,
       onFiniteStep,
       openDeck,
       revealPanel,

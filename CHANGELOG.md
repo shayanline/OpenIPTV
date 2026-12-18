@@ -7,7 +7,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 - The clock can stay visible during playback, appear with menus or remain hidden.
 - [Subtitle size, colour, background and position](https://github.com/shayanline/OpenIPTV/issues/93) can be customised from the TV or a paired phone. The image preview in TV Settings does not interrupt playback.
 - Audio, subtitle and quality menus remain available during seeking. Selecting the current audio or subtitle choice leaves playback undisturbed.
-- Movie and episode playback from cached catalogues no longer waits for provider login. Catalogue errors hide sorting until loading succeeds.
+- Movie and episode playback from cached catalogues no longer waits for provider login, while Stop cancels pending playback. Catalogue errors hide sorting until loading succeeds.
 - TV Search opens the keyboard on entry without reopening it when focus returns, and provides clearer actions for clearing queries.
 - Android TV correctly opens the [on screen keyboard](https://github.com/shayanline/OpenIPTV/issues/94) when entering playlist details or searching.
 
