@@ -285,7 +285,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
             <button
               ref={action}
               type="button"
-              className="btn flat text-input-action"
+              className={password ? "btn text-input-action" : "btn search-clear-action"}
               data-text-input-action
               aria-label={actionLabel}
               aria-controls={inputId}
@@ -296,7 +296,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
               }
               onClick={activateAction}
             >
-              <Icon name={password ? (revealed ? "hidden" : "visible") : "close"} />
+              {password ? <Icon name={revealed ? "hidden" : "visible"} /> : actionLabel}
             </button>
           )}
         </div>

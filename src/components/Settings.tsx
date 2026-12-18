@@ -56,6 +56,7 @@ export interface SettingsEntry {
   playlistId?: string;
   loadError?: string;
   savedPlaylists?: boolean;
+  subtitleAppearance?: boolean;
 }
 
 /**
@@ -160,6 +161,7 @@ export function Settings({
   onPageTransition,
   onAppNavigationFocus,
   onPopupChange,
+  onPreviewSubtitles = () => {},
   remoteAccess,
   entry,
   showRemoteAccess = false,
@@ -170,6 +172,7 @@ export function Settings({
   onPageTransition?: (commit: () => void) => void;
   onAppNavigationFocus?: () => void;
   onPopupChange?: (open: boolean) => void;
+  onPreviewSubtitles?: () => void;
   remoteAccess: RemoteAccessControl;
   entry: SettingsEntry;
   showRemoteAccess?: boolean;
@@ -199,6 +202,7 @@ export function Settings({
   const sectionRefs = useRef<Partial<Record<SettingsSection, HTMLButtonElement>>>({});
   const [details, setDetails] = useState<DetailEntry[]>([]);
   const detailsRef = useRef(details);
+  const subtitleAppearanceEntry = useRef(entry.subtitleAppearance === true);
   detailsRef.current = details;
   const pendingDetailFocus = useRef<string | null>(null);
   const pendingDetailReturn = useRef<{
@@ -413,8 +417,16 @@ export function Settings({
   );
   const backDetail = useCallback(() => {
     if (!inputEnabledRef.current || askingRef.current) return;
+    if (
+      subtitleAppearanceEntry.current &&
+      detailsRef.current.length === 1 &&
+      detailsRef.current[0].id === "subtitle-appearance"
+    ) {
+      onClose();
+      return;
+    }
     transitionDetail(backDetailNow);
-  }, [backDetailNow, transitionDetail]);
+  }, [backDetailNow, onClose, transitionDetail]);
 
   const openDetail = useCallback(
     (id: string, label: string, returnFocus: string, close: () => void) => {
@@ -607,6 +619,7 @@ export function Settings({
   const activateSection = useCallback(
     (nextSection: SettingsSection, enterWhenCommitted = false) => {
       if (!inputEnabledRef.current || askingRef.current) return;
+      subtitleAppearanceEntry.current = false;
       leaveBody();
       sectionFocusRef.current = nextSection;
       setSectionFocus(nextSection);
@@ -969,14 +982,22 @@ export function Settings({
           {detail &&
             !details.some(
               (entry) =>
-                entry.id.startsWith("playlist-lineup-") || entry.id === "playlist-list",
+                entry.id.startsWith("playlist-lineup-") ||
+                entry.id === "playlist-list" ||
+                entry.id === "subtitle-appearance",
             ) && (
               <header className="settings-detail-appbar">
                 <h3>{detail.label}</h3>
               </header>
             )}
           {section === "appearance" && <Appearance />}
-          {section === "playback" && <Playback />}
+          {section === "playback" && (
+            <Playback
+              navigation={detailNavigation}
+              initialSubtitleAppearance={subtitleAppearanceEntry.current}
+              onPreviewSubtitles={onPreviewSubtitles}
+            />
+          )}
           {section === "playlists" && (
             <Playlists
               onAsking={ask}

@@ -367,7 +367,7 @@ test("a Red hold survives state updates during the press", async () => {
   const { useSettings } = await import("../src/stores/settings");
 
   pressDown(KEY.RED);
-  act(() => useSettings.getState().set("showClock", false));
+  act(() => useSettings.getState().set("clockMode", "off"));
   await settle(600);
   release(KEY.RED);
 

@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { translate } from "../src/services/locale";
+import {
+  CLOCK_OPTIONS,
+  DEFAULT_SUBTITLE_APPEARANCE,
+  SUBTITLE_OPTIONS,
+} from "../src/services/playbackPreferences";
 
 interface RemoteApp {
   start(): Promise<void>;
@@ -646,7 +652,7 @@ test("matches the player settings menu order", async () => {
   expect(railLinks()[2].hasAttribute("aria-current")).toBe(false);
 });
 
-test("appearance and playback list their controls and options in the player order", async () => {
+test("older TVs retain their appearance and playback controls in the usual order", async () => {
   localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
   vi.stubGlobal(
     "fetch",
@@ -705,6 +711,93 @@ test("appearance and playback list their controls and options in the player orde
   expect(optionLabels("aspectId")).toEqual(["Auto", "Fit", "Fill", "Stretch"]);
   expect(optionValues("streamQuality")).toEqual(["adaptive", "highest", "lowest"]);
   expect(optionLabels("streamQuality")).toEqual(["Adaptive", "Highest", "Lowest"]);
+});
+
+test("phone settings edit clock modes and subtitle appearance without offering a preview", async () => {
+  localStorage.setItem("openiptv.remote", JSON.stringify({ deviceId: "p", credential: "c" }));
+  const base = snapshot();
+  let state = {
+    ...base,
+    clockOptions: CLOCK_OPTIONS.map((option) => ({
+      id: option.id,
+      label: translate("en", option.label),
+      hint: translate("en", option.hint),
+    })),
+    subtitleOptions: Object.fromEntries(
+      Object.entries(SUBTITLE_OPTIONS).map(([key, options]) => [
+        key,
+        options.map((option) => ({ id: option.id, label: translate("en", option.label) })),
+      ]),
+    ),
+    subtitleDefaults: { ...DEFAULT_SUBTITLE_APPEARANCE },
+    settings: {
+      ...base.settings,
+      clockMode: "menus",
+      subtitleAppearance: { ...DEFAULT_SUBTITLE_APPEARANCE },
+    },
+  };
+  const commands: { type: string; key: string; value: unknown }[] = [];
+  vi.stubGlobal("fetch", vi.fn((_url: unknown, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const request = JSON.parse(String(init.body));
+      commands.push(request.command);
+      state = {
+        ...state,
+        revision: state.revision + 1,
+        settings: { ...state.settings, [request.command.key]: request.command.value },
+      };
+      return reply(200, { ok: true, snapshot: state });
+    }
+    return reply(200, state);
+  }));
+  await loadApp().start();
+  document.querySelector<HTMLAnchorElement>('.manage-rail a[href="#appearance"]')!.click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-page="appearance"]')).toBeTruthy(),
+  );
+  const clock = document.querySelector<HTMLSelectElement>('[data-setting="clockMode"]')!;
+  expect([...clock.options].map((option) => option.value)).toEqual(["always", "menus", "off"]);
+  clock.value = "always";
+  clock.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain(translate("en", "clock.alwaysHint")),
+  );
+  expect(commands).toEqual([{ type: "setting", key: "clockMode", value: "always" }]);
+
+  document.querySelector<HTMLAnchorElement>('.manage-rail a[href="#playback"]')!.click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-page="playback"]')).toBeTruthy(),
+  );
+  document.querySelector<HTMLAnchorElement>('a[href="#subtitle-appearance"]')!.click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-page="subtitle-appearance"]')).toBeTruthy(),
+  );
+  const page = document.querySelector('[data-page="subtitle-appearance"]')!;
+  expect([...page.querySelectorAll<HTMLSelectElement>("select")].map((control) => control.name)).toEqual([
+    "subtitle-size", "subtitle-colour", "subtitle-background", "subtitle-position",
+  ]);
+  expect(page.querySelector("img, video, canvas")).toBeNull();
+  expect([...page.querySelectorAll("button")].some((button) => button.textContent === "Preview")).toBe(false);
+  const position = page.querySelector<HTMLSelectElement>('[name="subtitle-position"]')!;
+  position.value = "top";
+  position.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(commands).toHaveLength(2));
+  expect(commands[1]).toEqual({
+    type: "setting",
+    key: "subtitleAppearance",
+    value: { ...DEFAULT_SUBTITLE_APPEARANCE, position: "top" },
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLSelectElement>('[name="subtitle-position"]')?.value).toBe("top"),
+  );
+  document.querySelector<HTMLButtonElement>("[data-action=reset-subtitle-appearance]")!.click();
+  await vi.waitFor(() => expect(commands).toHaveLength(3));
+  expect(commands[2]).toEqual({
+    type: "setting", key: "subtitleAppearance", value: DEFAULT_SUBTITLE_APPEARANCE,
+  });
+  await vi.waitFor(() =>
+    expect(document.querySelector<HTMLSelectElement>('[name="subtitle-position"]')?.value).toBe("bottom"),
+  );
 });
 
 test("labels playlist fields and actions with their context", async () => {

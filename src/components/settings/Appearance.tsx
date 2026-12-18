@@ -4,6 +4,7 @@ import { resolveLocale } from "../../services/locale";
 import { rematerialise } from "../../stores/lineup";
 import { Choice, PageHeader, Row, Toggle } from "./Field";
 import { LanguagePicker } from "../LanguagePicker";
+import { CLOCK_OPTIONS } from "../../services/playbackPreferences";
 
 export function Appearance() {
   const s = useSettings();
@@ -62,11 +63,15 @@ export function Appearance() {
           onChange={(v) => s.set("showLogos", v)}
         />
       </Row>
-      <Row label={t("settings.showClock")} hint={t("settings.showClockHint")}>
-        <Toggle
-          label={t("settings.showClock")}
-          value={s.showClock}
-          onChange={(v) => s.set("showClock", v)}
+      <Row
+        label={t("clock.title")}
+        hint={t(CLOCK_OPTIONS.find((option) => option.id === s.clockMode)?.hint ?? "clock.menusHint")}
+      >
+        <Choice
+          label={t("clock.title")}
+          options={CLOCK_OPTIONS.map((option) => ({ id: option.id, label: t(option.label) }))}
+          value={s.clockMode}
+          onChange={(value) => s.set("clockMode", value)}
         />
       </Row>
     </>

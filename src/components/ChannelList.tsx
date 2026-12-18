@@ -320,22 +320,14 @@ export const ChannelList = memo(function ChannelList({
       style={{ "--ch-digits": numberDigits } as React.CSSProperties}
     >
       {/*
-       * Same header height as the rail, so the two lists start on the same line, and the same
-       * shape: what the column is, and how many are in it.
-       *
-       * The name rather than "Channels", which said nothing a column full of channels was not
-       * already saying: "users should always know exactly where they are within an
-       * application". The count is back, and it is no longer a repetition of the rail's: while
-       * a search is showing, the rail's counts describe categories nobody is looking at, and
-       * this one describes the list actually on screen.
+       * Match the rail's header height so both lists start on the same line.
+       * With an external search field, the heading keeps the filtered list's own count.
        */}
       <div className="pane-head">
         {search && !search.externalField ? (
           <SearchField
             value={search.query}
             focused={search.onField}
-            shown={channels.length}
-            total={search.total}
             onChange={search.onQuery}
             onExitUp={search.onExitUp}
             onExitDown={search.onExitDown}

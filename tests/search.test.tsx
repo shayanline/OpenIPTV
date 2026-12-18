@@ -89,7 +89,7 @@ test("submitting Live Search applies the query without waiting for its debounce"
   expect(rows()).toEqual(["Gamma Sport"]);
 });
 
-test("TV Live Search keeps the draft unapplied until the keyboard confirms it", async () => {
+test("TV Live Search confirms drafts and keeps its keyboard closed during later navigation", async () => {
   await mountApp(PLAYLIST);
   const meta = document.createElement("meta");
   meta.name = "openiptv-platform";
@@ -97,6 +97,7 @@ test("TV Live Search keeps the draft unapplied until the keyboard confirms it", 
   document.head.appendChild(meta);
   try {
     await openSearch();
+    expect(field()!.readOnly).toBe(false);
     const previous = rows();
     fireEvent.change(field()!, { target: { value: "Gamma" } });
     await settle(1_000);
@@ -104,6 +105,13 @@ test("TV Live Search keeps the draft unapplied until the keyboard confirms it", 
     fieldKey(KEY.IME_DONE);
     await settle(0);
     expect(rows()).toEqual(["Gamma Sport"]);
+    expect(field()!.readOnly).toBe(true);
+    press(KEY.DOWN);
+    press(KEY.UP);
+    expect(document.activeElement).toBe(field());
+    expect(field()!.readOnly).toBe(true);
+    fieldKey(KEY.ENTER);
+    expect(field()!.readOnly).toBe(false);
   } finally {
     meta.remove();
   }
@@ -487,10 +495,8 @@ test("digits are text in the field rather than a channel number", async () => {
 
 test("RETURN goes back by one thing at a time: the query, then the search", async () => {
   /*
-   * Two presses, and it was three until the middle one was found to be undoing the next one:
-   * dismissing the keyboard was a press of its own, and clearing the query puts the cursor back
-   * on the field, which raises the keyboard again. Pressing down is what puts the keyboard away,
-   * on the way to the results, which is where somebody who has finished typing is going.
+   * After editing ends, Back clears the query before leaving Search.
+   * Returning focus to the field does not reopen the keyboard.
    */
   await mountApp(PLAYLIST, { resume: "a" });
   await openSearch();

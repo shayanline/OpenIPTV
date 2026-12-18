@@ -12,6 +12,13 @@ import {
 } from "../services/playlistUrl";
 import { readJSON, write } from "../services/store";
 import { isStreamQualityMode, type StreamQualityMode } from "../services/playbackQuality";
+import {
+  DEFAULT_SUBTITLE_APPEARANCE,
+  isClockMode,
+  normaliseSubtitleAppearance,
+  type ClockMode,
+  type SubtitleAppearance,
+} from "../services/playbackPreferences";
 import { usePersonal } from "./personal";
 import { removePlaylistLineup, resetLineups } from "./lineup";
 import type { LineupOrderMode } from "../services/lineup";
@@ -108,7 +115,8 @@ interface Settings extends ContentSectionVisibility {
   /** How a picture that is not the shape of the screen should be fitted to it. */
   aspectId: AspectId;
   streamQuality: StreamQualityMode;
-  showClock: boolean;
+  clockMode: ClockMode;
+  subtitleAppearance: SubtitleAppearance;
   showPlaybackStats: boolean;
   hideEmptyCategories: boolean;
   playlistShortcut: boolean;
@@ -164,7 +172,8 @@ const DEFAULTS = {
   showLogos: true,
   aspectId: "auto" as AspectId,
   streamQuality: "adaptive" as StreamQualityMode,
-  showClock: true,
+  clockMode: "menus" as ClockMode,
+  subtitleAppearance: { ...DEFAULT_SUBTITLE_APPEARANCE },
   showPlaybackStats: false,
   hideEmptyCategories: true,
   playlistShortcut: true,
@@ -281,6 +290,9 @@ function load(): typeof DEFAULTS {
     if (key in saved) merged[key] = saved[key];
   }
   if (!isLocalePreference(merged.locale)) merged.locale = DEFAULTS.locale;
+  if (!isClockMode(merged.clockMode)) merged.clockMode = DEFAULTS.clockMode;
+  if (!isClockMode(saved.clockMode) && saved.showClock === false) merged.clockMode = "off";
+  merged.subtitleAppearance = normaliseSubtitleAppearance(merged.subtitleAppearance);
   if (!isStreamQualityMode(merged.streamQuality)) {
     merged.streamQuality = DEFAULTS.streamQuality;
   }

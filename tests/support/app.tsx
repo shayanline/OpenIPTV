@@ -28,6 +28,7 @@ export let playCalls: unknown[][] = [];
 export let seekChanges: number[] = [];
 export let muted = false;
 export let pauseCalls = 0;
+export let stopCalls = 0;
 export let volumeChanges: number[] = [];
 let playbackPosition = 0;
 let playbackDuration = 120;
@@ -253,6 +254,7 @@ export async function mountApp(
   seekChanges = [];
   muted = false;
   pauseCalls = 0;
+  stopCalls = 0;
   volumeChanges = [];
   playbackPosition = 0;
   playbackDuration = liveDvr ? 3600 : 120;
@@ -289,7 +291,9 @@ export async function mountApp(
       }
       attach() {}
       detach() {}
-      stop() {}
+      stop() {
+        stopCalls += 1;
+      }
       confirmPlayback() {}
       setTrackChangesAllowed() {}
       holdPreparation() {}

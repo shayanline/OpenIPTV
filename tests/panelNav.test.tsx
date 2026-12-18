@@ -60,9 +60,9 @@ test("the clock follows the enabled setting across the Live list and playback ov
   expect(panelOpen()).toBe(true);
   expect(clock()).toBeTruthy();
 
-  act(() => useSettings.getState().set("showClock", false));
+  act(() => useSettings.getState().set("clockMode", "off"));
   expect(clock()).toBeNull();
-  act(() => useSettings.getState().set("showClock", true));
+  act(() => useSettings.getState().set("clockMode", "menus"));
   expect(clock()).toBeTruthy();
 
   press(KEY.ENTER);
@@ -71,9 +71,9 @@ test("the clock follows the enabled setting across the Live list and playback ov
   press(KEY.RIGHT);
   expect(document.querySelector(".playback-deck")).toBeTruthy();
   expect(clock()).toBeTruthy();
-  act(() => useSettings.getState().set("showClock", false));
+  act(() => useSettings.getState().set("clockMode", "off"));
   expect(clock()).toBeNull();
-  act(() => useSettings.getState().set("showClock", true));
+  act(() => useSettings.getState().set("clockMode", "menus"));
   expect(clock()).toBeTruthy();
   press(KEY.BACK);
   expect(clock()).toBeNull();
@@ -87,7 +87,7 @@ test("the clock follows the enabled setting across the Live list and playback ov
   press(KEY.BACK);
   expect(clock()).toBeTruthy();
 
-  act(() => useSettings.getState().set("showClock", false));
+  act(() => useSettings.getState().set("clockMode", "off"));
   press(KEY.BACK);
   press(KEY.LEFT);
   expect(panelOpen()).toBe(true);

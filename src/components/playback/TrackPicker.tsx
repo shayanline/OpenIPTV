@@ -27,6 +27,8 @@ export interface TrackPickerProps {
   queuedSelection?: TrackSelection | null;
   deviceLanguage: string;
   inputEnabled?: boolean;
+  initialAppearanceFocus?: boolean;
+  onAppearance?: () => void;
   /**
    * Accept a choice for immediate application or for the next resume. `automatic` marks the
    * device language row so the choice can follow the language rather than pinning a track.
@@ -49,12 +51,16 @@ export function TrackPicker({
   queuedSelection,
   deviceLanguage,
   inputEnabled = true,
+  initialAppearanceFocus = false,
+  onAppearance,
   onSelect,
 }: TrackPickerProps) {
   const { t } = useLocale();
   const listStep = useListAcceleration(inputEnabled);
   const list = useRef<HTMLDivElement>(null);
   const prepared = useRef(false);
+  const appearanceButton = useRef<HTMLButtonElement>(null);
+  const hasAppearance = kind === "subtitle" && !!onAppearance;
 
   const options = useMemo<TrackPickerOption[]>(() => {
     const rows: TrackPickerOption[] = [];
@@ -110,6 +116,7 @@ export function TrackPicker({
   }, [kind, tracks, selectedIdentity, selectedTrackId, automaticSelected, queuedSelection, deviceLanguage, t]);
 
   const [focus, setFocus] = useState(() => {
+    if (hasAppearance && initialAppearanceFocus) return options.length;
     const at = options.findIndex((option) => option.selected);
     return at === -1 ? 0 : at;
   });
@@ -123,12 +130,19 @@ export function TrackPicker({
       options.every((option, index) => option.id === previous[index].id)
     )
       return;
-    const at = options.findIndex((option) => option.selected);
-    setFocus(at === -1 ? 0 : at);
-  }, [options]);
+    setFocus((current) => {
+      if (hasAppearance && current === previous.length) return options.length;
+      const at = options.findIndex((option) => option.selected);
+      return at === -1 ? 0 : at;
+    });
+  }, [hasAppearance, options]);
 
   useLayoutEffect(() => {
     if (!inputEnabled) return;
+    if (hasAppearance && focus === options.length) {
+      appearanceButton.current?.focus({ preventScroll: true });
+      return;
+    }
     const root = list.current;
     const target = root?.querySelectorAll<HTMLButtonElement>('[role="option"]')[focus];
     if (!root || !target) return;
@@ -141,11 +155,14 @@ export function TrackPicker({
     if (top < root.scrollTop) root.scrollTop = top;
     else if (bottom > root.scrollTop + root.clientHeight)
       root.scrollTop = bottom - root.clientHeight;
-  }, [focus, inputEnabled, options]);
+  }, [focus, hasAppearance, inputEnabled, options]);
 
   const choose = useCallback(
     (option: TrackPickerOption) => {
-      if (!inputEnabled) return;
+      // Off can replace a dormant Automatic choice that has no matching track.
+      const unchanged = option.selected &&
+        (option.id !== "off" || !automaticSelected || !!queuedSelection);
+      if (!inputEnabled || unchanged) return;
       onSelect(
         option.engineIndex,
         option.automatic
@@ -156,61 +173,91 @@ export function TrackPicker({
         option.automatic,
       );
     },
-    [inputEnabled, onSelect, tracks],
+    [inputEnabled, automaticSelected, queuedSelection, onSelect, tracks],
   );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || !inputEnabled) return;
       const code = remoteKeyCode(event);
       if (![KEY.UP, KEY.DOWN, KEY.ENTER].includes(code as never)) return;
       event.preventDefault();
-      if (!inputEnabled) return;
       if (code === KEY.UP) {
         const amount = listStep(code, event.repeat, `tracks:${kind}`);
         if (amount) setFocus((at) => Math.max(0, at - amount));
       } else if (code === KEY.DOWN) {
         const amount = listStep(code, event.repeat, `tracks:${kind}`);
-        if (amount) setFocus((at) => Math.min(options.length - 1, at + amount));
+        if (amount) setFocus((at) => Math.min(options.length - 1 + Number(hasAppearance), at + amount));
       } else if (code === KEY.ENTER) {
+        if (hasAppearance && focus === options.length) {
+          onAppearance?.();
+          return;
+        }
         const option = options[focus];
         if (option) choose(option);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [options, focus, choose, inputEnabled, listStep, kind]);
+  }, [options, focus, choose, hasAppearance, onAppearance, inputEnabled, listStep, kind]);
 
   return (
-    <div
-      className="track-picker"
-      ref={list}
-      role="listbox"
-      aria-disabled={!inputEnabled || undefined}
-      aria-label={t(kind === "audio" ? "deck.audio" : "deck.subtitles")}
-    >
-      {options.map((option, at) => (
+    <div className="track-picker-content">
+      <div
+        className="track-picker"
+        ref={list}
+        role="listbox"
+        aria-disabled={!inputEnabled || undefined}
+        aria-label={t(kind === "audio" ? "deck.audio" : "deck.subtitles")}
+      >
+        {options.map((option, at) => (
+          <button
+            key={option.id}
+            type="button"
+            role="option"
+            tabIndex={-1}
+            aria-selected={option.selected}
+            data-selected={focus === at || undefined}
+            className={option.selected ? "track-option selected" : "track-option"}
+            onPointerEnter={() => pointerOnly(() => setFocus(at))}
+            onClick={() => {
+              if (!inputEnabled) return;
+              setFocus(at);
+              choose(option);
+            }}
+          >
+            <span className="track-option-label">{option.label}</span>
+            <span className="track-option-check" aria-hidden="true">
+              {option.selected && <Icon name={queuedSelection ? "play" : "check"} />}
+            </span>
+          </button>
+        ))}
+      </div>
+      {hasAppearance && (
         <button
-          key={option.id}
           type="button"
-          role="option"
+          className="subtitle-appearance-shortcut"
+          ref={appearanceButton}
           tabIndex={-1}
-          aria-selected={option.selected}
-          data-selected={focus === at || undefined}
-          className={option.selected ? "track-option selected" : "track-option"}
-          onPointerEnter={() => pointerOnly(() => setFocus(at))}
+          data-selected={focus === options.length || undefined}
+          aria-label={t("subtitles.appearance")}
+          onPointerEnter={() => pointerOnly(() => {
+            if (inputEnabled) setFocus(options.length);
+          })}
           onClick={() => {
             if (!inputEnabled) return;
-            setFocus(at);
-            choose(option);
+            setFocus(options.length);
+            onAppearance?.();
           }}
         >
-          <span className="track-option-label">{option.label}</span>
-          <span className="track-option-check" aria-hidden="true">
-            {option.selected && <Icon name={queuedSelection ? "play" : "check"} />}
+          <Icon name="sliders" />
+          <span>
+            {t("subtitles.shortcut")}
+            <small>{t("subtitles.shortcutHint")}</small>
           </span>
+          <Icon name="chevronRight" />
         </button>
-      ))}
+      )}
     </div>
   );
 }

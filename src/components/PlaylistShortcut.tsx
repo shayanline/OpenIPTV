@@ -414,7 +414,7 @@ export function PlaylistShortcut({
             <button
               ref={clear}
               type="button"
-              className="btn tonal playlist-shortcut-clear"
+              className="btn search-clear-action playlist-shortcut-clear"
               tabIndex={inputEnabled ? 0 : -1}
               onFocus={() => focusControl("clear")}
               onPointerEnter={() => pointAtControl("clear")}

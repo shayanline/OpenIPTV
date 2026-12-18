@@ -90,7 +90,37 @@ test.each(["ltr", "rtl"] as const)(
     expect(state.search?.itemKey).toBe("movie:9");
     state = move(move(move(state, start), KEY.UP), KEY.UP);
     expect(state.zone).toBe("search-field");
-    expect(state.search?.keyboardOpen).toBe(true);
+    expect(state.search?.keyboardOpen).toBe(false);
+  },
+);
+
+test.each(["ltr", "rtl"] as const)(
+  "VOD field focus and navigation preserve a dismissed keyboard in %s",
+  (direction) => {
+    const options = context({ direction });
+    const reduce = (state: VodNavigationState, action: Parameters<typeof reduceVodNavigation>[1]) =>
+      reduceVodNavigation(state, action, options);
+    const opened = reduce(root(), { type: "search-open" });
+    expect(opened.search?.keyboardOpen).toBe(true);
+    const typed = reduce(opened, { type: "query", value: "Film" });
+    const dismissed = reduce(typed, { type: "keyboard", open: false });
+    const focused = reduce(dismissed, { type: "search-control-focus", control: "search-field" });
+    expect(focused.search?.keyboardOpen).toBe(false);
+    const submit = reduce(focused, { type: "search-control-focus", control: "search-submit" });
+    const returned = reduce(submit, {
+      type: "key",
+      code: direction === "rtl" ? KEY.RIGHT : KEY.LEFT,
+    });
+    expect(returned.zone).toBe("search-field");
+    expect(returned.search?.keyboardOpen).toBe(false);
+    const header: VodNavigationState = {
+      ...focused,
+      zone: "header",
+      headerReturnZone: "search-field",
+    };
+    const fromHeader = reduce(header, { type: "key", code: KEY.DOWN });
+    expect(fromHeader.zone).toBe("search-field");
+    expect(fromHeader.search?.keyboardOpen).toBe(false);
   },
 );
 

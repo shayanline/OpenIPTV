@@ -122,9 +122,6 @@ export function VodSearch({
           value={query}
           focused={fieldFocused}
           keyboardOpen={keyboardOpen}
-          shown={items.length + categories.length}
-          total={total + categoryTotal}
-          showCount={submitted && !loading && !failed && appliedQuery === query}
           placeholder={t("common.search")}
           ariaLabel={`${t("common.search")} ${scope}`}
           onChange={onQuery}

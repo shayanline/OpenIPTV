@@ -1018,6 +1018,17 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
   const categoryLoading =
     categoryResource.state === "loading" || categoryResource.state === "idle";
   useLayoutEffect(() => {
+    if (categoryResource.state === "failed") {
+      setCataloguePopup(false);
+      if (
+        active &&
+        !navigation.state.search &&
+        !navigation.state.details &&
+        (navigation.state.zone === "grid" || navigation.state.zone === "catalogue-actions")
+      )
+        navigation.focusRetry();
+      return;
+    }
     if (
       !active ||
       navigation.state.search ||
@@ -1025,10 +1036,6 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
       navigation.state.zone !== "grid"
     )
       return;
-    if (categoryResource.state === "failed") {
-      navigation.focusRetry();
-      return;
-    }
     if (
       cards.length ||
       (categoryResource.state !== "loaded" && categoryResource.state !== "empty")
@@ -1207,7 +1214,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
         return;
       }
       if (navigation.state.zone === "catalogue-actions" && code === KEY.ENTER) {
-        if (!categoryLoading) {
+        if (!categoryLoading && categoryResource.state !== "failed") {
           setCataloguePopup(true);
           setPopupIndex(Math.max(0, sortOptions.indexOf(effectiveSort)));
         }
@@ -1271,6 +1278,7 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
       toggleCurrentFavourite,
       onContentFocus,
       categoryLoading,
+      categoryResource.state,
       choosePopupOption,
       detailKey,
       detailResource.state,
@@ -1597,63 +1605,65 @@ export const VodScreen = forwardRef<VodScreenHandle, VodScreenProps>(function Vo
                   {number(categoryCount ?? 0)}
                 </span>
               </div>
-              <div ref={catalogueActionsRef} className="vod-catalogue-actions">
-                <button
-                  type="button"
-                  className={`vod-catalogue-action ${categoryLoading ? "vod-catalogue-action-skeleton" : active && navigation.state.zone === "catalogue-actions" && navigation.state.catalogueActionIndex === 0 ? "cursor" : ""}`}
-                  disabled={categoryLoading}
-                  aria-haspopup="menu"
-                  aria-expanded={!categoryLoading && cataloguePopup}
-                  onPointerEnter={() =>
-                    !categoryLoading && pointerOnly(() => navigation.focusCatalogueAction(0))
-                  }
-                  onClick={() => {
-                    navigation.focusCatalogueAction(0);
-                    setPopupIndex(Math.max(0, sortOptions.indexOf(effectiveSort)));
-                    setCataloguePopup((open) => !open);
-                  }}
-                >
-                  <Icon name="sort" />
-                  <span className="vod-sort-label">
-                    <span>{`${t("vod.sort")}: ${sortLabel(effectiveSort)}`}</span>
-                    {(Object.keys(VOD_SORT_LABELS) as VodSort[]).map(
-                      (option) => (
-                        <span
-                          key={option}
-                          className="vod-sort-size"
-                          aria-hidden="true"
-                        >{`${t("vod.sort")}: ${sortLabel(option)}`}</span>
-                      ),
-                    )}
-                  </span>
-                </button>
-                {!categoryLoading && cataloguePopup && (
-                  <div className="vod-catalogue-popup" role="menu" aria-label={t("vod.sort")}>
-                    {sortOptions.map((option, index) => {
-                      const selected = effectiveSort === option;
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={selected}
-                          className={index === popupIndex ? "cursor" : ""}
-                          onPointerEnter={() => pointerOnly(() => setPopupIndex(index))}
-                          onClick={() => {
-                            setPopupIndex(index);
-                            choosePopupOption(index);
-                          }}
-                        >
-                          <span>{sortLabel(option)}</span>
-                          <span className="vod-popup-selection" aria-hidden="true">
-                            {selected ? "✓" : ""}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              {categoryResource.state !== "failed" && (
+                <div ref={catalogueActionsRef} className="vod-catalogue-actions">
+                  <button
+                    type="button"
+                    className={`vod-catalogue-action ${categoryLoading ? "vod-catalogue-action-skeleton" : active && navigation.state.zone === "catalogue-actions" && navigation.state.catalogueActionIndex === 0 ? "cursor" : ""}`}
+                    disabled={categoryLoading}
+                    aria-haspopup="menu"
+                    aria-expanded={!categoryLoading && cataloguePopup}
+                    onPointerEnter={() =>
+                      !categoryLoading && pointerOnly(() => navigation.focusCatalogueAction(0))
+                    }
+                    onClick={() => {
+                      navigation.focusCatalogueAction(0);
+                      setPopupIndex(Math.max(0, sortOptions.indexOf(effectiveSort)));
+                      setCataloguePopup((open) => !open);
+                    }}
+                  >
+                    <Icon name="sort" />
+                    <span className="vod-sort-label">
+                      <span>{`${t("vod.sort")}: ${sortLabel(effectiveSort)}`}</span>
+                      {(Object.keys(VOD_SORT_LABELS) as VodSort[]).map(
+                        (option) => (
+                          <span
+                            key={option}
+                            className="vod-sort-size"
+                            aria-hidden="true"
+                          >{`${t("vod.sort")}: ${sortLabel(option)}`}</span>
+                        ),
+                      )}
+                    </span>
+                  </button>
+                  {!categoryLoading && cataloguePopup && (
+                    <div className="vod-catalogue-popup" role="menu" aria-label={t("vod.sort")}>
+                      {sortOptions.map((option, index) => {
+                        const selected = effectiveSort === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={selected}
+                            className={index === popupIndex ? "cursor" : ""}
+                            onPointerEnter={() => pointerOnly(() => setPopupIndex(index))}
+                            onClick={() => {
+                              setPopupIndex(index);
+                              choosePopupOption(index);
+                            }}
+                          >
+                            <span>{sortLabel(option)}</span>
+                            <span className="vod-popup-selection" aria-hidden="true">
+                              {selected ? "✓" : ""}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </header>
             <div className="vod-category-divider" aria-hidden="true" />
             <PosterGrid

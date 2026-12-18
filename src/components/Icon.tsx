@@ -19,6 +19,7 @@ const paths: Record<string, React.ReactNode> = {
       <circle cx="8" cy="18" r="2" />
     </>
   ),
+  expand: <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" />,
   pause: (
     <>
       <rect x="14" y="3" width="5" height="18" rx="1" />

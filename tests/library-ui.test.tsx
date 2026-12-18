@@ -59,6 +59,7 @@ function libraryFetch(
     failSeriesDetailOnce?: boolean;
     emptyDetailOnce?: "movie" | "series";
     failIndexCount?: number;
+    failCategoryOnce?: "movie" | "series";
     unplayableEpisode?: boolean;
     movieInfo?: unknown;
     seriesInfo?: unknown;
@@ -68,9 +69,18 @@ function libraryFetch(
   let failSeriesDetail = options.failSeriesDetailOnce ?? false;
   let emptyDetail = options.emptyDetailOnce;
   let failIndexCount = options.failIndexCount ?? 0;
+  let failCategory = options.failCategoryOnce;
   return vi.fn(async (input: string | URL) => {
     const url = new URL(String(input));
     const action = url.searchParams.get("action") ?? "authenticate";
+    if (
+      url.searchParams.has("category_id") &&
+      ((action === "get_vod_streams" && failCategory === "movie") ||
+        (action === "get_series" && failCategory === "series"))
+    ) {
+      failCategory = undefined;
+      return response({ error: "fixture failure" }, 503);
+    }
     if (
       (action === "get_vod_info" && emptyDetail === "movie") ||
       (action === "get_series_info" && emptyDetail === "series")
@@ -616,6 +626,24 @@ test("VOD sorting is local, immutable, and stable by item key", () => {
   expect(applyVodView(items, "release-date").map((item) => item.key)).toEqual(["a", "b", "c"]);
   expect(items).toEqual(original);
 });
+
+test.each(["movie", "series"] as const)(
+  "a failed %s grid hides Sort and keeps Retry usable from the remote",
+  async (kind) => {
+    await mountLibrary({ failCategoryOnce: kind });
+    await chooseMode(kind === "movie" ? "Movies" : "Series");
+    expect(screen.queryByRole("button", { name: /Sort:/ })).toBeNull();
+    expect(screen.queryByRole("menu", { name: "Sort" })).toBeNull();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    press(KEY.RIGHT);
+    expect(document.activeElement).toBe(retry);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Sort:/ })).toBeTruthy();
+    expect(document.querySelectorAll(".poster-card").length).toBeGreaterThan(0);
+  },
+);
 
 test("VOD Sort owns Back and persists the shared category order without provider requests", async () => {
   const view = await mountLibrary({
@@ -2013,7 +2041,7 @@ test("empty VOD Search keeps its real disabled submit outside navigation", async
   expect(document.querySelector(".vod-search")).toBeTruthy();
 });
 
-test("VOD Search leaves the keyboard before leaving the search surface", async () => {
+test("VOD Search dismisses the keyboard without moving focus or closing Search", async () => {
   await mountLibrary();
   await chooseMode("Movies");
   fireEvent.click(screen.getByRole("button", { name: /^Search/ }));
@@ -2023,7 +2051,7 @@ test("VOD Search leaves the keyboard before leaving the search surface", async (
   fireEvent.keyDown(field, { keyCode: KEY.BACK });
   await settle(0);
   expect(document.querySelector(".vod-search")).toBeTruthy();
-  expect(document.activeElement).not.toBe(field);
+  expect(document.activeElement).toBe(field);
 
   fireEvent.keyDown(field, { keyCode: KEY.BACK });
   await settle(0);

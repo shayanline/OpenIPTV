@@ -148,7 +148,7 @@ html[data-input-mode="pointer"] .text-input-control:not(.embedded):not(.invalid)
   border-radius: 0;
   background: transparent;
 }
-/* Form button spacing must not enlarge inline field actions. */
+/* Password visibility keeps a circular action without inheriting form button spacing. */
 .text-input-control .btn.text-input-action {
   align-self: center;
   width: 48px;
@@ -158,6 +158,8 @@ html[data-input-mode="pointer"] .text-input-control:not(.embedded):not(.invalid)
   padding: 0;
   margin: 8px;
   border-radius: 50%;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--text-2);
 }
 .text-input-control .text-input-action .icon {
@@ -172,8 +174,33 @@ html[data-input-mode="pointer"] .text-input-control:not(.embedded):not(.invalid)
   min-height: 48px;
   margin: 0;
 }
-.text-input-control .text-input-action:focus {
-  color: var(--accent);
+html[data-input-mode="pointer"] .text-input-control .text-input-action:hover:not(:disabled),
+html[data-input-mode="remote"] .text-input-control .text-input-action:focus {
+  background: var(--target-bg);
+  box-shadow: inset 0 0 0 2px var(--target-text);
+  color: var(--target-text);
+}
+.btn.search-clear-action,
+.text-input-control .btn.search-clear-action,
+html[data-input-mode="pointer"] .btn.search-clear-action:hover:not(:focus) {
+  align-self: center;
+  min-width: 0;
+  min-height: var(--s5);
+  flex: 0 0 auto;
+  margin: 0;
+  margin-inline-start: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-pill);
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font-size: var(--t-caption);
+}
+/* Tonal fill needs its own gray base when the surrounding field turns white. */
+html[data-input-mode="pointer"] .btn.search-clear-action:focus,
+html[data-input-mode="remote"] .btn.search-clear-action:focus {
+  background: linear-gradient(var(--tonal), var(--tonal)), var(--surface-3);
+  color: var(--text);
 }
 .text-input-control input::-ms-reveal {
   display: none;
@@ -1843,12 +1870,6 @@ html[data-input-mode="pointer"] .search:hover .search-field::placeholder,
 html[data-input-mode="pointer"] .search:focus-within .search-field::placeholder {
   color: var(--target-subtle);
 }
-html[data-input-mode="remote"] .search.focused .count,
-html[data-input-mode="pointer"] .search:hover .count,
-html[data-input-mode="pointer"] .search:focus-within .count {
-  background: var(--target-badge);
-  color: var(--target-muted);
-}
 
 /* ---------------------------------------------------------------------- channel ---- */
 /*
@@ -2041,10 +2062,18 @@ html[data-input-mode="remote"] .cursor *::-webkit-scrollbar-thumb {
   display: flex;
   align-items: center;
   gap: var(--s1);
+  transition: transform var(--t-panel) var(--ease-exit);
+}
+.top-strip.beside-drawer {
+  transform: translateX(calc(0px - var(--list-w) - var(--s2)));
+  transition-timing-function: var(--ease-enter);
 }
 html[dir="rtl"] .top-strip {
   right: auto;
   left: var(--safe-x);
+}
+html[dir="rtl"] .top-strip.beside-drawer {
+  transform: none;
 }
 .clock {
   display: flex;
@@ -7957,7 +7986,6 @@ html[dir="rtl"] .playback-drawer-head > .icon {
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
-  padding-top: var(--s2);
 }
 .playback-drawer-footer {
   min-width: 0;
@@ -8007,18 +8035,59 @@ html[data-input-mode="remote"] .playback-drawer.guide-drawer .media-state .btn.c
   list-style: none;
   overflow-y: auto;
 }
+.track-picker-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.subtitle-appearance-shortcut {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 0 0 auto;
+  width: 100%;
+  margin: var(--s2) 0;
+  padding: var(--s3);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  font: inherit;
+}
+.subtitle-appearance-shortcut > span {
+  flex: 1;
+  min-width: 0;
+}
+.subtitle-appearance-shortcut small {
+  display: block;
+  margin-top: 4px;
+  opacity: 0.7;
+  font-size: var(--t-caption);
+}
+.subtitle-appearance-shortcut[data-selected="true"],
+.subtitle-appearance-shortcut:focus {
+  outline: none;
+  background: var(--text);
+  color: var(--bg);
+}
+.no-flex-gap .subtitle-appearance-shortcut > * + * {
+  margin-left: var(--s2);
+}
+html.no-flex-gap[dir="rtl"] .subtitle-appearance-shortcut > * + * {
+  margin-right: var(--s2);
+  margin-left: 0;
+}
+html[dir="rtl"] .subtitle-appearance-shortcut > svg:last-child {
+  transform: rotate(180deg);
+}
 .quality-picker {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-}
-.quality-note {
-  flex: 0 0 auto;
-  margin: 0 var(--s3) var(--s1);
-  color: var(--text-2);
-  font-size: var(--t-caption);
-  line-height: 1.5;
 }
 .quality-choice-divider {
   flex: 0 0 1px;
@@ -8409,11 +8478,15 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
   position: absolute;
   z-index: var(--z-panel);
   right: var(--safe-x);
-  bottom: calc(var(--safe-y) + var(--s2));
+  bottom: var(--safe-y);
   left: var(--safe-x);
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+.subtitle-layer.subtitle-top {
+  top: calc((var(--safe-y) + var(--s2)) / 2);
+  bottom: auto;
 }
 .playback-deck > .subtitle-layer {
   right: 0;
@@ -8422,15 +8495,160 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
 }
 .subtitle-cue {
   margin: 0;
-  max-width: 70%;
+  max-width: 80vw;
   padding: var(--s1) var(--s3);
   border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.72);
-  color: #fff;
-  font-size: var(--t-section);
-  line-height: 1.4;
+  background: var(--subtitle-background, transparent);
+  color: var(--subtitle-colour, #fff);
+  font-size: calc(var(--subtitle-size, 36px) * var(--scale));
+  line-height: 1.05;
   text-align: center;
   white-space: pre-line;
+}
+.subtitle-layer[data-background="none"] .subtitle-cue {
+  text-shadow:
+    -1px -1px 1px rgba(0, 0, 0, 0.55),
+    1px -1px 1px rgba(0, 0, 0, 0.55),
+    -1px 1px 1px rgba(0, 0, 0, 0.55),
+    1px 1px 1px rgba(0, 0, 0, 0.55);
+}
+.subtitle-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.subtitle-settings-header .settings-page-header {
+  min-width: 0;
+}
+.subtitle-settings-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: var(--s3);
+}
+html[dir="rtl"] .subtitle-settings-actions {
+  margin-right: var(--s3);
+  margin-left: 0;
+}
+.subtitle-sample-scene,
+.subtitle-full-preview {
+  background: #527f73 url("/subtitle-preview.jpg") center / cover;
+}
+.subtitle-style-sample {
+  --subtitle-preview-border: 8px;
+  --subtitle-preview-fill: linear-gradient(var(--tonal), var(--tonal)), var(--sheet);
+  --subtitle-preview-text: var(--text);
+  position: relative;
+  z-index: 0;
+  height: 246px;
+  margin: 0 0 var(--s2);
+  border: var(--subtitle-preview-border) solid transparent;
+  border-radius: var(--r-sm);
+  /* Composite the tonal fill over the page colour so the image cannot tint it. */
+  background: var(--subtitle-preview-fill);
+}
+.subtitle-sample-scene {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: calc(var(--r-sm) - var(--subtitle-preview-border));
+}
+.subtitle-style-sample .subtitle-layer {
+  right: var(--s3);
+  bottom: var(--s3);
+  left: var(--s3);
+}
+.subtitle-style-sample .subtitle-layer.subtitle-top {
+  top: calc(var(--s3) / 2);
+  bottom: auto;
+}
+.subtitle-style-sample .subtitle-cue {
+  max-width: 80%;
+}
+.subtitle-sample-action {
+  position: absolute;
+  z-index: 1;
+  top: calc(0px - var(--subtitle-preview-border));
+  right: calc(0px - var(--subtitle-preview-border));
+  bottom: calc(0px - var(--subtitle-preview-border));
+  left: calc(0px - var(--subtitle-preview-border));
+  width: calc(100% + var(--subtitle-preview-border) + var(--subtitle-preview-border));
+  height: calc(100% + var(--subtitle-preview-border) + var(--subtitle-preview-border));
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  background: transparent;
+  cursor: pointer;
+}
+.subtitle-sample-cta {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding: var(--subtitle-preview-border);
+  border-radius: var(--r-sm) 0 var(--r-sm) 0;
+  background: var(--subtitle-preview-fill);
+  color: var(--subtitle-preview-text);
+  font-size: var(--t-label);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.subtitle-sample-cta > .icon {
+  width: var(--s3);
+  height: var(--s3);
+  margin-inline-end: var(--s1);
+}
+.subtitle-style-sample:focus-within,
+html[data-input-mode="pointer"] .subtitle-style-sample:hover {
+  --subtitle-preview-fill: var(--target-bg);
+  --subtitle-preview-text: var(--target-text);
+}
+html[dir="rtl"] .subtitle-sample-cta {
+  right: auto;
+  left: 0;
+  border-radius: 0 var(--r-sm) 0 var(--r-sm);
+}
+.subtitle-full-preview {
+  position: absolute;
+  z-index: var(--z-playback);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+.subtitle-preview-header {
+  position: absolute;
+  top: var(--safe-y);
+  right: var(--safe-x);
+  left: var(--safe-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.subtitle-preview-header > span,
+.subtitle-preview-header .btn {
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+.subtitle-preview-header > span {
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-pill);
+  font-size: var(--t-caption);
+}
+.subtitle-preview-header .btn:hover,
+.subtitle-preview-header .btn:focus {
+  background: var(--text);
+  color: var(--bg);
+}
+html[dir="rtl"] .subtitle-preview-header .btn svg {
+  transform: rotate(180deg);
 }
 
 /* The painted surface and captions sit outside the deck's content flow. */
@@ -8802,14 +9020,6 @@ html[dir="rtl"] .playlist-shortcut > .sheet-edge-back {
 .playlist-shortcut-search .text-input::placeholder {
   color: inherit;
   opacity: 0.7;
-}
-.playlist-shortcut-search .playlist-shortcut-clear {
-  min-width: 0;
-  min-height: var(--s5);
-  flex: 0 0 auto;
-  margin-inline-start: var(--s1);
-  padding: var(--s1) var(--s2);
-  font-size: var(--t-caption);
 }
 html[data-input-mode="pointer"] .playlist-shortcut-search:hover,
 html[data-input-mode="remote"] .playlist-shortcut-search:focus-within {

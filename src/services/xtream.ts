@@ -786,7 +786,7 @@ export const buildXtreamLiveUrl = (session: XtreamSession, streamId: string): st
   buildXtreamLiveUrls(session, streamId).url;
 
 export const buildXtreamMovieUrls = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   streamId: string,
   extension?: string,
 ): XtreamStreamUrls =>
@@ -796,13 +796,13 @@ export const buildXtreamMovieUrls = (
   );
 
 export const buildXtreamMovieUrl = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   streamId: string,
   extension?: string,
 ): string => buildXtreamMovieUrls(session, streamId, extension).url;
 
 export const buildXtreamEpisodeUrls = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   episodeId: string,
   extension?: string,
 ): XtreamStreamUrls =>
@@ -812,7 +812,7 @@ export const buildXtreamEpisodeUrls = (
   );
 
 export const buildXtreamEpisodeUrl = (
-  session: XtreamSession,
+  session: XtreamLiveOrigin,
   episodeId: string,
   extension?: string,
 ): string => buildXtreamEpisodeUrls(session, episodeId, extension).url;

@@ -6,6 +6,8 @@ This file lives in `public/` because Vite copies it and the licence texts into `
 
 ## Shipped inside the application
 
+**Subtitle preview image** is a cropped still from [Big Buck Bunny](https://peach.blender.org/), copyright 2008 Blender Foundation, licensed under [Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/). The bundled image is used only to preview subtitle appearance. No demo channel or stream is included.
+
 **Language names** come from the IANA Language Subtag Registry under the Creative Commons CC0 1.0 dedication, with ISO 639-2 aliases from the Library of Congress. The complete lookup ships with the shared application so every TV can display the same English reference names without contacting a registry. Its sources and terms are in [licenses/language-registry.md](licenses/language-registry.md), with the dedication in [licenses/CC0-1.0.txt](licenses/CC0-1.0.txt).
 
 **hls.js**, version 1.7.4, Apache License 2.0, Copyright 2017 Dailymotion. The shared build ships its separate UMD script and loads it on demand when HTML video needs MSE or compatibility repair. Samsung AVPlay and preferred native HLS avoid loading it. Parts derive from videojs-contrib-hls, Copyright 2013 to 2015 Brightcove, under the same licence. Both notices are in [licenses/hls.js.txt](licenses/hls.js.txt) exactly as published, with the full licence in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).

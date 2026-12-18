@@ -15,6 +15,15 @@ import {
 import { useStartup } from "../stores/startup";
 import { isStreamQualityMode, type StreamQualityMode } from "./playbackQuality";
 import {
+  CLOCK_OPTIONS,
+  DEFAULT_SUBTITLE_APPEARANCE,
+  isClockMode,
+  isSubtitleAppearance,
+  SUBTITLE_OPTIONS,
+  type ClockMode,
+  type SubtitleAppearance,
+} from "./playbackPreferences";
+import {
   directionFor,
   isLocalePreference,
   localeLabelKey,
@@ -57,13 +66,15 @@ type BooleanSetting =
   | "showLive"
   | "showMovies"
   | "showSeries";
-type ChoiceSetting = "locale" | "fontSizeId" | "aspectId" | "streamQuality";
+type ChoiceSetting = "locale" | "fontSizeId" | "aspectId" | "streamQuality" | "clockMode";
 type SettingCommand =
   | { type: "setting"; key: BooleanSetting; value: boolean }
   | { type: "setting"; key: "locale"; value: LocalePreference }
   | { type: "setting"; key: "fontSizeId"; value: string }
   | { type: "setting"; key: "aspectId"; value: AspectId }
   | { type: "setting"; key: "streamQuality"; value: StreamQualityMode }
+  | { type: "setting"; key: "clockMode"; value: ClockMode }
+  | { type: "setting"; key: "subtitleAppearance"; value: SubtitleAppearance }
   | { type: "setting"; key: "startupPlaylist"; value: StartupPlaylist };
 
 type RemoteXtreamSource = Omit<XtreamSource, "password"> & { hasPassword: boolean };
@@ -104,6 +115,15 @@ export interface RemoteSnapshot {
   startupPending: boolean;
   labels: Record<string, string>;
   localeOptions: { id: LocalePreference; label: string; secondary?: string }[];
+  clockOptions: { id: ClockMode; label: string; hint: string }[];
+  subtitleOptions: {
+    [Key in keyof SubtitleAppearance]: {
+      id: SubtitleAppearance[Key];
+      label: string;
+      hint?: string;
+    }[];
+  };
+  subtitleDefaults: SubtitleAppearance;
   settings: {
     locale: LocalePreference;
     fontSizeId: string;
@@ -112,6 +132,8 @@ export interface RemoteSnapshot {
     aspectId: AspectId;
     streamQuality: StreamQualityMode;
     showClock: boolean;
+    clockMode: ClockMode;
+    subtitleAppearance: SubtitleAppearance;
     showPlaybackStats: boolean;
     resumeLast: boolean;
     compatibility: boolean;
@@ -167,6 +189,7 @@ const CHOICE_SETTINGS = new Set<ChoiceSetting>([
   "fontSizeId",
   "aspectId",
   "streamQuality",
+  "clockMode",
 ]);
 const REMOTE_KEYS = new Set([
   13, 37, 38, 39, 40, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 403, 404, 405, 406, 412, 413, 415,
@@ -310,6 +333,9 @@ export function queryRemotePlaylistSource(
 
 function validSetting(key: unknown, value: unknown): SettingCommand | null {
   if (!text(key)) return null;
+  if (key === "subtitleAppearance" && isSubtitleAppearance(value)) {
+    return { type: "setting", key, value };
+  }
   if (key === "startupPlaylist" && isStartupPlaylist(value)) {
     return { type: "setting", key, value };
   }
@@ -327,6 +353,7 @@ function validSetting(key: unknown, value: unknown): SettingCommand | null {
   if (key === "streamQuality" && isStreamQualityMode(value)) {
     return { type: "setting", key, value };
   }
+  if (key === "clockMode" && isClockMode(value)) return { type: "setting", key, value };
   return null;
 }
 
@@ -644,6 +671,14 @@ export function remoteSnapshot(): RemoteSnapshot {
       showNumbers: t("settings.showNumbers"),
       showLogos: t("settings.showLogos"),
       showClock: t("settings.showClock"),
+      clock: t("clock.title"),
+      subtitleAppearance: t("subtitles.appearance"),
+      subtitleAppearanceHint: t("subtitles.appearanceHint"),
+      subtitleTextSize: t("subtitles.textSize"),
+      subtitleTextColour: t("subtitles.textColour"),
+      subtitleBackground: t("subtitles.background"),
+      subtitlePosition: t("subtitles.position"),
+      subtitleReset: t("subtitles.reset"),
       playbackInfo: t("settings.playbackInfo"),
       lineupOrder: t("lineup.order" as MessageKey),
       orderProvider: t("lineup.orderProvider" as MessageKey),
@@ -740,6 +775,26 @@ export function remoteSnapshot(): RemoteSnapshot {
       label: option.nativeLabel,
       secondary: t(localeLabelKey(option.id)),
     })),
+    clockOptions: CLOCK_OPTIONS.map((option) => ({
+      id: option.id,
+      label: t(option.label),
+      hint: t(option.hint),
+    })),
+    subtitleOptions: {
+      size: SUBTITLE_OPTIONS.size.map((option) => ({ id: option.id, label: t(option.label) })),
+      colour: SUBTITLE_OPTIONS.colour.map((option) => ({ id: option.id, label: t(option.label) })),
+      background: SUBTITLE_OPTIONS.background.map((option) => ({
+        id: option.id,
+        label: t(option.label),
+        hint: t(`subtitles.${option.id}Hint`),
+      })),
+      position: SUBTITLE_OPTIONS.position.map((option) => ({
+        id: option.id,
+        label: t(option.label),
+        hint: t(`subtitles.${option.id}Hint`),
+      })),
+    },
+    subtitleDefaults: { ...DEFAULT_SUBTITLE_APPEARANCE },
     settings: {
       locale: settings.locale,
       fontSizeId: settings.fontSizeId,
@@ -747,7 +802,9 @@ export function remoteSnapshot(): RemoteSnapshot {
       showLogos: settings.showLogos,
       aspectId: settings.aspectId,
       streamQuality: settings.streamQuality,
-      showClock: settings.showClock,
+      showClock: settings.clockMode !== "off",
+      clockMode: settings.clockMode,
+      subtitleAppearance: { ...settings.subtitleAppearance },
       showPlaybackStats: settings.showPlaybackStats,
       resumeLast: settings.resumeLast,
       compatibility: settings.compatibility,
@@ -816,6 +873,9 @@ async function applySetting(
     settings.set("locale", command.value);
     rematerialise(resolveLocale(command.value));
   } else if (command.key === "fontSizeId") settings.set("fontSizeId", command.value);
+  else if (command.key === "showClock") settings.set("clockMode", command.value ? "menus" : "off");
+  else if (command.key === "clockMode") settings.set("clockMode", command.value);
+  else if (command.key === "subtitleAppearance") settings.set("subtitleAppearance", command.value);
   else if (command.key === "aspectId") settings.set("aspectId", command.value);
   else if (command.key === "streamQuality") settings.set("streamQuality", command.value);
   else if (command.key === "startupPlaylist") {

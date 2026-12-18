@@ -278,6 +278,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     null as unknown as PlaybackRecoveryCoordinator,
   );
   const currentRef = useRef<PlaybackTarget | null>(null);
+  const knownTrackMetadata = useRef<readonly MediaTrack[]>([]);
   const clockOwner = useRef("");
   const previewRef = useRef<PlaybackTarget | null>(null);
   const playingIntent = useRef(true);
@@ -402,7 +403,12 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const refreshCapabilities = useCallback(() => {
-    const tracks = player.current?.getTracks() ?? [];
+    const currentTracks = player.current?.getTracks() ?? [];
+    // A finite AVPlay seek reopens the decoder before its track metadata returns.
+    const tracks = currentTracks.length === 0 && (seekSession.current || seekInFlight.current)
+      ? knownTrackMetadata.current
+      : currentTracks;
+    knownTrackMetadata.current = tracks;
     setCapabilities({
       canPause: !!currentRef.current,
       audioTracks: tracks.filter((track) => track.kind === "audio"),
@@ -755,6 +761,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           seenPicture.current = false;
           setPreview(null);
           setQuickSeek(null);
+          knownTrackMetadata.current = [];
           setCapabilities(IDLE_CAPABILITIES);
           window.clearTimeout(quickSeekTimer.current);
           quickSeekTarget.current = null;
@@ -806,14 +813,17 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           refreshCapabilities();
           reapplyTrackChoices();
           break;
-        case "qualities":
+        case "qualities": {
           if (e.reopening) trackPlaybackReady.current = false;
-          setQualityMetadata({
-            renditions: e.renditions,
+          const retain = e.renditions.length === 0 &&
+            !!(seekSession.current || seekInFlight.current);
+          setQualityMetadata((state) => ({
+            renditions: retain ? state.renditions : e.renditions,
             loading: e.loading,
             unavailable: e.unavailable,
-          });
+          }));
           break;
+        }
         case "subtitle": {
           window.clearTimeout(cueTimer.current);
           setSubtitleCue(e.text);
@@ -874,7 +884,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       eventToken.current = token;
       window.clearTimeout(quickSeekTimer.current);
       setQuickSeek(null);
+      knownTrackMetadata.current = [];
       setCapabilities({ ...IDLE_CAPABILITIES, canPause: true });
+      setQualityMetadata({ renditions: [], loading: true });
       quickSeekTarget.current = null;
       pendingDelta.current = 0;
       seekSession.current = null;
@@ -1050,7 +1062,9 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     previewRef.current = null;
     setPreview(null);
     setQuickSeek(null);
+    knownTrackMetadata.current = [];
     setCapabilities(IDLE_CAPABILITIES);
+    setQualityMetadata({ renditions: [], loading: false });
     quickSeekTarget.current = null;
     pendingDelta.current = 0;
     seekSession.current = null;
@@ -1325,6 +1339,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         refreshClock();
         reapplyTrackChoices(true);
         refreshCapabilities();
+        setQualityMetadata((state) => state.loading ? state : {
+          ...state,
+          renditions: engine.getQualityRenditions?.() ?? [],
+        });
         publish();
       };
       void engine.seekTo(clamped).then(complete, () => complete(false));
@@ -1465,7 +1483,10 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     (kind: "audio" | "subtitle", engineIndex: number | null, selection?: TrackSelection) => {
       if (!currentRef.current) return false;
       const previous = chosenTracks.current[kind];
-      const tracks = player.current?.getTracks() ?? [];
+      const currentTracks = player.current?.getTracks() ?? [];
+      const tracks = currentTracks.length === 0 && (seekSession.current || seekInFlight.current)
+        ? knownTrackMetadata.current
+        : currentTracks;
       const selected = tracks.find(
         (track) => track.kind === kind && track.engineIndex === engineIndex,
       );

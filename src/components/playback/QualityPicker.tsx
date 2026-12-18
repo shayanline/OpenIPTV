@@ -11,7 +11,6 @@ import {
   type StreamQualityChoice,
   type StreamQualityMode,
 } from "../../services/playbackQuality";
-import type { PlaybackTarget } from "../../types";
 import { Icon } from "../Icon";
 
 interface QualityOption {
@@ -25,7 +24,6 @@ interface QualityOption {
 export interface QualityPickerProps {
   state: PlaybackQualityState;
   defaultQuality: StreamQualityMode;
-  kind: PlaybackTarget["kind"];
   inputEnabled?: boolean;
   onSelect(choice: StreamQualityChoice | null): boolean;
 }
@@ -33,7 +31,6 @@ export interface QualityPickerProps {
 export function QualityPicker({
   state,
   defaultQuality,
-  kind,
   inputEnabled = true,
   onSelect,
 }: QualityPickerProps) {
@@ -155,17 +152,8 @@ export function QualityPicker({
     return () => window.removeEventListener("keydown", onKey);
   }, [focus, options, inputEnabled, listStep, onSelect]);
 
-  const rememberKey =
-    kind === "live"
-      ? "quality.rememberLive"
-      : kind === "movie"
-        ? "quality.rememberMovie"
-        : kind === "episode"
-          ? "quality.rememberEpisode"
-          : "quality.rememberCatchup";
   return (
     <div className="quality-picker">
-      <p className="quality-note">{t(state.queued ? "quality.queued" : rememberKey)}</p>
       <div
         className="track-picker"
         role="listbox"

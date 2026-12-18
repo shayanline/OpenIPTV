@@ -1,15 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KEY, remoteKeyCode } from "../hooks/useRemote";
 import { useLocale } from "../hooks/useLocale";
-import { isTV } from "../services/tvPlatform";
 import { Icon } from "./Icon";
 import { TextInput } from "./TextInput";
 
 /**
  * The query, in the channel column's header, where that column's heading otherwise goes.
  *
- * Search requests the TV keyboard as soon as its query field receives focus.
- * Other text fields keep remote focus separate from editing.
+ * Entering Search requests the TV keyboard once. Later focus changes leave editing
+ * under the viewer's control.
  *
  * It takes the place of the heading rather than sitting above it, so the results start on the
  * same line as the categories beside them. A field that pushed the rows down would leave the two
@@ -18,9 +17,7 @@ import { TextInput } from "./TextInput";
 export function SearchField({
   value,
   focused,
-  keyboardOpen = true,
-  shown,
-  total,
+  keyboardOpen,
   placeholder,
   ariaLabel,
   onChange,
@@ -33,16 +30,11 @@ export function SearchField({
   onExitEnd,
   onDismissKeyboard,
   onKeyboardChange,
-  showCount = true,
 }: {
   value: string;
   /** Whether the cursor is on the field, as opposed to down among the results. */
   focused: boolean;
   keyboardOpen?: boolean;
-  /** How many results the column is holding. */
-  shown: number;
-  /** How many matched altogether, which is the larger number when the list has been capped. */
-  total: number;
   placeholder?: string;
   ariaLabel?: string;
   onChange: (value: string) => void;
@@ -55,11 +47,11 @@ export function SearchField({
   onExitEnd?: () => void;
   onDismissKeyboard?: () => void;
   onKeyboardChange?: (open: boolean) => void;
-  showCount?: boolean;
 }) {
-  const { t, number } = useLocale();
+  const { t } = useLocale();
   const field = useRef<HTMLInputElement>(null);
-  const nativeKeyboard = isTV();
+  const [ownKeyboardOpen, setOwnKeyboardOpen] = useState(true);
+  const requestKeyboard = keyboardOpen ?? ownKeyboardOpen;
 
   /*
    * Focus follows the cursor, in both directions.
@@ -70,9 +62,9 @@ export function SearchField({
   useEffect(() => {
     const el = field.current;
     if (!el) return;
-    if (focused && (nativeKeyboard || keyboardOpen)) el.focus();
+    if (focused) el.focus();
     else if (document.activeElement === el) el.blur();
-  }, [focused, keyboardOpen, nativeKeyboard]);
+  }, [focused]);
 
   return (
     <div className={`search ${focused ? "focused" : ""}`}>
@@ -93,8 +85,11 @@ export function SearchField({
           }
         }}
         onFocus={onFocus}
-        onEditingChange={onKeyboardChange}
-        editingRequested={focused && keyboardOpen}
+        onEditingChange={(open) => {
+          if (keyboardOpen === undefined) setOwnKeyboardOpen(open);
+          onKeyboardChange?.(open);
+        }}
+        editingRequested={focused && requestKeyboard}
         onEditingComplete={(value) => {
           onChange(value);
           onSubmit?.(value);
@@ -113,10 +108,9 @@ export function SearchField({
             onSubmit?.(event.currentTarget.value);
             return;
           }
-          if ((code === KEY.BACK || code === KEY.ESC) && onDismissKeyboard) {
+          if ((code === KEY.BACK || code === KEY.ESC) && requestKeyboard && onDismissKeyboard) {
             event.preventDefault();
             event.stopPropagation();
-            event.currentTarget.blur();
             onDismissKeyboard();
             return;
           }
@@ -128,19 +122,6 @@ export function SearchField({
         /* A text field avoids a built in clear control that cannot be reached with a remote. */
         type="text"
       />
-      {/*
-       * How many, in the same chip the rail uses for a category's count.
-       *
-       * Silent until something has been typed, because "0" against an empty field reads as a
-       * search that failed rather than one that has not happened yet.
-       *
-       * "300+" rather than the true total when the list has been capped. The exact number is
-       * known and printing it would be worse: a chip reading 4,211 above a list holding three
-       * hundred invites somebody to scroll to the end looking for the rest.
-       */}
-      {showCount && !!value.trim() && (
-        <span className="count">{total > shown ? `${number(shown)}+` : number(total)}</span>
-      )}
     </div>
   );
 }

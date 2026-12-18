@@ -206,6 +206,14 @@ describe("remote command parsing", () => {
       { type: "setting", key: "aspectId", value: "fit" },
       { type: "setting", key: "aspectId", value: "auto" },
       { type: "setting", key: "showClock", value: false },
+      { type: "setting", key: "clockMode", value: "always" },
+      { type: "setting", key: "clockMode", value: "menus" },
+      { type: "setting", key: "clockMode", value: "off" },
+      {
+        type: "setting",
+        key: "subtitleAppearance",
+        value: { size: "xl", colour: "yellow", background: "none", position: "top" },
+      },
       { type: "setting", key: "showPlaybackStats", value: true },
       { type: "setting", key: "resumeLast", value: false },
       { type: "setting", key: "compatibility", value: true },
@@ -231,6 +239,25 @@ describe("remote command parsing", () => {
     ];
 
     for (const command of commands) expect(parseRemoteCommand(command)).toEqual(command);
+  });
+
+  test("rejects partial or invalid subtitle styles before accepting a remote command", async () => {
+    const { parseRemoteCommand } = await load();
+    const appearance = { size: "large", colour: "yellow", background: "none", position: "top" };
+    for (const value of [
+      null,
+      "large",
+      { size: "large" },
+      { ...appearance, size: "huge" },
+      { ...appearance, colour: "#fff" },
+      { ...appearance, background: "url(unwanted)" },
+      { ...appearance, position: "raised" },
+      { ...appearance, font: "provider" },
+    ]) {
+      expect(parseRemoteCommand({ type: "setting", key: "subtitleAppearance", value })).toBeNull();
+    }
+    expect(parseRemoteCommand({ type: "setting", key: "clockMode", value: true })).toBeNull();
+    expect(parseRemoteCommand({ type: "setting", key: "clockMode", value: "on" })).toBeNull();
   });
 
   test("rejects unknown commands, settings, values, and extra fields", async () => {
@@ -278,6 +305,39 @@ describe("remote command parsing", () => {
 });
 
 describe("remote command application", () => {
+  test("phone appearance commands update the shared settings and retain old clock compatibility", async () => {
+    const s = await load();
+    const appearance = { size: "xl", colour: "yellow", background: "none", position: "top" };
+    const initial = s.remoteSnapshot();
+    const styled = await s.applyRemoteCommand({
+      id: "subtitle-style",
+      epoch: initial.epoch,
+      revision: initial.revision,
+      command: { type: "setting", key: "subtitleAppearance", value: appearance },
+    });
+    expect(styled.ok).toBe(true);
+    expect(s.useSettings.getState().subtitleAppearance).toEqual(appearance);
+    expect(styled.snapshot.settings.subtitleAppearance).toEqual(appearance);
+    const clock = await s.applyRemoteCommand({
+      id: "clock-always",
+      epoch: styled.snapshot.epoch,
+      revision: styled.snapshot.revision,
+      command: { type: "setting", key: "clockMode", value: "always" },
+    });
+    expect(clock.ok).toBe(true);
+    expect(clock.snapshot.settings.clockMode).toBe("always");
+    expect(clock.snapshot.settings.showClock).toBe(true);
+    const legacy = await s.applyRemoteCommand({
+      id: "legacy-clock-on",
+      epoch: clock.snapshot.epoch,
+      revision: clock.snapshot.revision,
+      command: { type: "setting", key: "showClock", value: true },
+    });
+    expect(legacy.ok).toBe(true);
+    expect(s.useSettings.getState().clockMode).toBe("menus");
+    expect(legacy.snapshot.settings.subtitleAppearance).toEqual(appearance);
+  });
+
   test("rejects a previous server epoch even when its revision matches", async () => {
     const s = await load();
     const initial = s.remoteSnapshot();
@@ -288,7 +348,7 @@ describe("remote command application", () => {
       command: { type: "setting", key: "showClock", value: false },
     });
     expect(result.reason).toBe("conflict");
-    expect(s.useSettings.getState().showClock).toBe(true);
+    expect(s.useSettings.getState().clockMode).toBe("menus");
     expect(result.snapshot.epoch).toBe(initial.epoch);
   });
 
@@ -339,7 +399,7 @@ describe("remote command application", () => {
 
     expect((await first).ok).toBe(true);
     expect(await second).toMatchObject({ ok: false, reason: "conflict" });
-    expect(s.useSettings.getState().showClock).toBe(true);
+    expect(s.useSettings.getState().clockMode).toBe("menus");
   });
 
   test("playlist refresh targets the selected playlist without activating it", async () => {
