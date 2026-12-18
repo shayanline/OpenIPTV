@@ -153,6 +153,7 @@ function fakeAVPlay(prebufferState: "IDLE" | "READY" = "IDLE") {
   let currentTime = 0;
   let duration = 120_000;
   let prebuffered = false;
+  let suspendedState: string | null = null;
   const av = {
     listener: null as null | Record<string, (...args: unknown[]) => void>,
     prepared: null as null | { ok: () => void; fail: (e: unknown) => void },
@@ -163,14 +164,17 @@ function fakeAVPlay(prebufferState: "IDLE" | "READY" = "IDLE") {
       calls.push(`open:${url}`);
       state = "IDLE";
       prebuffered = false;
+      suspendedState = null;
     },
     close: () => {
       calls.push("close");
       state = "NONE";
+      suspendedState = null;
     },
     stop: () => {
       calls.push("stop");
       state = "IDLE";
+      suspendedState = null;
     },
     play: () => {
       calls.push("play");
@@ -261,8 +265,18 @@ function fakeAVPlay(prebufferState: "IDLE" | "READY" = "IDLE") {
     setTimeoutForBuffering: (s: number) => calls.push(`setTimeoutForBuffering:${s}`),
     setBufferingParam: (option: string, unit: string, amount: number) =>
       calls.push(`setBufferingParam:${option},${unit},${amount}`),
-    suspend: () => calls.push("suspend"),
-    restore: () => calls.push("restore"),
+    suspend: () => {
+      calls.push("suspend");
+      suspendedState = state;
+      state = "NONE";
+    },
+    restore: () => {
+      calls.push("restore");
+      if (suspendedState !== null) {
+        state = suspendedState;
+        suspendedState = null;
+      }
+    },
     setListener: (l: Record<string, (...args: unknown[]) => void>) => {
       av.listener = l;
     },
@@ -2091,15 +2105,39 @@ test("muting audio leaves AVPlay running and restores the prior TV mute state", 
   assert.equal(av.getState(), "PLAYING");
 });
 
-test("going off screen suspends the decoder rather than pausing it", () => {
-  player.play(liveRequest());
-  av.prepared?.ok();
-  player.hide();
-  // A set short of memory kills the background app holding a decoder first.
-  assert.ok(av.calls.includes("suspend"));
-  player.show();
-  assert.ok(av.calls.includes("restore"));
-});
+test.each(["PLAYING", "PAUSED"] as const)(
+  "returning from Home restores a Live session suspended from %s through NONE",
+  (state) => {
+    player.play(liveRequest());
+    av.prepared?.ok();
+    if (state === "PAUSED") player.pause();
+    av.calls.length = 0;
+
+    player.hide();
+    expect(av.getState()).toBe("NONE");
+    player.show();
+
+    expect(av.calls).toEqual(["suspend", "restore"]);
+    expect(av.getState()).toBe(state);
+  },
+);
+
+test.each(["stopped", "failed"] as const)(
+  "returning does not restore a %s suspended session",
+  (ending) => {
+    player.play(liveRequest());
+    av.prepared?.ok();
+    player.hide();
+    if (ending === "stopped") player.stop();
+    else av.listener?.onerror?.("PLAYER_ERROR_CONNECTION_FAILED");
+    av.calls.length = 0;
+
+    player.show();
+
+    expect(av.calls).not.toContain("restore");
+    expect(av.getState()).toBe("NONE");
+  },
+);
 
 test("resuming rejoins the broadcast instead of continuing from the hole", () => {
   player.play(liveRequest());

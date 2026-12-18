@@ -1522,7 +1522,15 @@ export class Player {
     if (this.deferAVPlay("visibility", () => this.show())) return;
     const av = this.avplay()!;
     try {
-      if (av.getState() !== "NONE") av.restore?.();
+      const state = av.getState();
+      // Samsung can release the decoder to NONE while retaining its suspended session.
+      if (
+        this.openRequest &&
+        !this.failed &&
+        (state === "NONE" || state === "PLAYING" || state === "PAUSED")
+      ) {
+        av.restore?.();
+      }
     } catch {
       /* nothing to restore */
     }

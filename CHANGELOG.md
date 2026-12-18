@@ -5,6 +5,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 ## 2.3.3
 
 - Samsung Movie and Series seeking preserves the selected position during loading and recovery. Seeking resumes playback unless Pause is pressed afterward.
+- Samsung Live TV playback resumes when returning from the Home screen.
 - Remote directions preview a seek for OK to confirm. OK toggles Play and Pause at the current position without pausing a seek that is still loading.
 - Playback controls remain available during loading and after errors. Seek targets stay visible while another position is previewed, and timeline boundaries keep seek focus.
 - Playback settings explain how Adaptive, Highest and Lowest affect picture quality and data use.
