@@ -1,3 +1,6 @@
+/** A map of 128-bit ClearKey IDs to keys, both in lowercase hexadecimal. */
+export type ClearKeys = Readonly<Record<string, string>>;
+
 export interface PlaybackTarget {
   id: string;
   playlistId: string;
@@ -9,6 +12,7 @@ export interface PlaybackTarget {
   year?: string;
   rating?: string;
   url: string;
+  clearKeys?: ClearKeys;
   /** An alternate upstream, tried once after an eligible connection failure. */
   fallbackUrl?: string;
   resumeAt?: number;
@@ -23,6 +27,7 @@ export interface Channel {
   logo: string;
   group: string;
   url: string;
+  clearKeys?: ClearKeys;
   /** An alternate upstream, tried once after an eligible connection failure. */
   fallbackUrl?: string;
   quality: string;

@@ -390,6 +390,18 @@ function selectTVTarget(target: string) {
   return video;
 }
 
+test.each(["AVPlay", "browser"])("inline ClearKey does not open on %s", (engine) => {
+  if (engine === "browser") delete window.webapis;
+  player.play(
+    liveRequest("https://example.invalid/clear-key.mpd", {
+      clearKeys: { ["01".repeat(16)]: "23".repeat(16) },
+    }),
+  );
+  expect(codes()).toEqual(["ERROR_CODE_DRM_SCHEME_UNSUPPORTED"]);
+  expect(av.calls.some((call) => call.startsWith("open:"))).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 test.each(["webos", "titan", "vidaa", "vizio"])(
   "%s prefers native HLS without constructing hls.js when MSE is available",
   async (target) => {

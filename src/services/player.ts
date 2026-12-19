@@ -1,5 +1,5 @@
 import type HlsType from "hls.js";
-import type { MediaTrack } from "../types";
+import type { ClearKeys, MediaTrack } from "../types";
 import { onAndroid } from "./android";
 import { AndroidPlayer } from "./androidPlayer";
 import { createRepairingPlaylistLoader } from "./browserRepair";
@@ -198,6 +198,7 @@ const nativeQualityPlayers = new WeakMap<object, Set<AVPlay>>();
 
 export interface PlayerOpenRequest {
   url: string;
+  clearKeys?: ClearKeys;
   browserRepair: boolean;
   bufferSeconds: number;
   segmentSeconds: number;
@@ -935,8 +936,11 @@ export class Player {
         startSeconds,
         this.qualityChoice,
         this.defaultQuality,
+        request.clearKeys,
       );
       this.android.command("mute", { muted: this.muted });
+    } else if (request.clearKeys) {
+      this.fail("ERROR_CODE_DRM_SCHEME_UNSUPPORTED");
     } else if (onTizen()) {
       const bitrate = this.options.initialBitrate;
       this.options.initialBitrate = undefined;
