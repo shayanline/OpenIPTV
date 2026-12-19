@@ -23,6 +23,16 @@ http://example.invalid/2.m3u8
 http://example.invalid/3.m3u8
 `;
 
+const SCROLL_PLAYLIST = `${PLAYLIST}${Array.from(
+  { length: 12 },
+  (_, i) => `#EXTINF:-1 group-title="Group ${i + 1}",Group Channel ${i + 1}
+http://example.invalid/group-${i + 1}.m3u8
+#EXTINF:-1 group-title="News",News Channel ${i + 1}
+http://example.invalid/news-${i + 1}.m3u8
+`,
+).join("")}`;
+const TOUCH = { pointerType: "touch", pointerId: 1, isPrimary: true };
+
 /**
  * The channel the cursor is on, by name, and the category likewise.
  *
@@ -109,6 +119,69 @@ test("pointer hover becomes the Live arrow origin without activating", async () 
   expect(played).toHaveLength(0);
 
   fireEvent.click(second);
+  expect(played).toEqual(["http://example.invalid/2.m3u8"]);
+  expect(panelOpen()).toBe(false);
+});
+
+test("a swipe scrolls the Live categories without selecting until a tap", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(240);
+  await mountApp(SCROLL_PLAYLIST);
+  const sport = screen.getByRole("button", { name: /^Sport\b/ });
+  const rail = sport.closest(".viewport");
+  assert.ok(rail);
+  const channelHeading = () => document.querySelector(".list .panel-title")?.textContent;
+
+  fireEvent.pointerDown(sport, { ...TOUCH, clientY: 500 });
+  fireEvent.pointerMove(sport, { ...TOUCH, clientY: 100 });
+  fireEvent.pointerUp(rail, { ...TOUCH, clientY: 100 });
+  fireEvent.click(sport, { detail: 1 });
+
+  expect(rail.querySelector<HTMLElement>(".window")?.style.transform).toBe("translateY(-400px)");
+  expect(channelHeading()).toBe("News");
+  expect(document.querySelector<HTMLElement>(".list .window")?.style.transform).toBe(
+    "translateY(0px)",
+  );
+
+  const group = screen.getByRole("button", { name: /^Group 5\b/ });
+  fireEvent.pointerDown(group, { ...TOUCH, clientY: 150 });
+  fireEvent.pointerMove(group, { ...TOUCH, clientY: 147 });
+  fireEvent.pointerUp(group, { ...TOUCH, clientY: 147 });
+  fireEvent.click(group, { detail: 1 });
+
+  expect(channelHeading()).toBe("Group 5");
+  expect(played).toHaveLength(0);
+});
+
+test("a swipe scrolls Live channels without tuning or changing the D-pad origin", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(240);
+  await mountApp(SCROLL_PLAYLIST);
+  const first = screen.getByRole("button", { name: /First Channel/ });
+  const list = first.closest(".viewport");
+  assert.ok(list);
+  const offset = () => list.querySelector<HTMLElement>(".window")?.style.transform;
+
+  fireEvent.pointerDown(first, { ...TOUCH, clientY: 500 });
+  fireEvent.pointerMove(first, { ...TOUCH, clientY: 100 });
+  expect(offset()).toBe("translateY(-400px)");
+
+  fireEvent.pointerMove(list, { ...TOUCH, clientY: 150 });
+  fireEvent.pointerCancel(list, { ...TOUCH, clientY: 150 });
+  fireEvent.pointerMove(list, { ...TOUCH, clientY: 100 });
+  expect(offset()).toBe("translateY(-350px)");
+  expect(played).toHaveLength(0);
+  expect(panelOpen()).toBe(true);
+
+  const channel = screen.getByRole("button", { name: /News Channel 6\b/ });
+  fireEvent.pointerOver(channel, TOUCH);
+  press(KEY.DOWN);
+  expect(offset()).toBe("translateY(0px)");
+  expect(channelUnderCursor()).toBe("Second Channel");
+  expect(played).toHaveLength(0);
+
+  const second = screen.getByRole("button", { name: /Second Channel/ });
+  fireEvent.pointerDown(second, TOUCH);
+  fireEvent.pointerUp(second, TOUCH);
+  fireEvent.click(second, { detail: 1 });
   expect(played).toEqual(["http://example.invalid/2.m3u8"]);
   expect(panelOpen()).toBe(false);
 });
