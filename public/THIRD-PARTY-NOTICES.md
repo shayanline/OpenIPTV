@@ -24,6 +24,8 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 **uqr**, version 0.1.3, MIT, Copyright Project Nayuki and Anthony Fu. It generates pairing QR codes locally so no setup information leaves the television. Text in [licenses/uqr.txt](licenses/uqr.txt).
 
+**saxes** 6.0.0 (ISC), **xmlchars** 2.2.0 (MIT), and the decoder from **xz-decompress** 0.2.3 (MIT) are bundled only in the XMLTV guide worker. The decoder includes public domain XZ Embedded, MIT-licensed xzwasm and walloc code, and Apache-2.0 Binaryen runtime helpers from its conversion to JavaScript. See [the XMLTV notices](licenses/xmltv.txt), the [Apache licence](licenses/Apache-2.0.txt) and the [decoder build recipe](../docs/testing.md#rebuilding-the-xmltv-xz-decoder).
+
 **Google Sans**, Regular and SemiBold script subsets, SIL Open Font License 1.1, Copyright 2025 The Google Sans Project Authors. The fonts provide the Latin, Cyrillic, Bengali and Devanagari interfaces in `public/fonts/fonts.css`. The licence text is in [licenses/OFL-Google-Sans.txt](licenses/OFL-Google-Sans.txt).
 
 **Vazirmatn**, Regular and SemiBold fonts, SIL Open Font License 1.1, Copyright 2015 The Vazirmatn Project Authors. The fonts provide the Arabic and Persian interfaces in `public/fonts/fonts.css`. The licence text is in [licenses/OFL.txt](licenses/OFL.txt).

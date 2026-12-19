@@ -171,6 +171,12 @@ All picture states update one mounted surface so automatic retries do not flash 
 
 Error banners keep the reason and content name, while their key guides own action instructions such as Retry and Return.
 
+### M3U programme guides
+
+The Live Guide reads up to four absolute HTTP(S) XMLTV addresses declared in the playlist header by `url-tvg` or `x-tvg-url`. It matches the original `tvg-id`, not the unique Live channel ID, so stream variants share a schedule. The first usable feed with entries for a channel takes precedence. XMLTV entries are not catchup targets.
+
+The app starts a worker on demand for the selected playlist. It reads UTF-8 XMLTV or XZ by content, streams the XML without building a DOM, and limits the downloaded and decoded data to 64 MiB each per feed. The worker returns up to 20 current and upcoming entries per matching channel within two days, for up to 1,024 channels, then exits. The short-lived index is shared across channel changes and discarded when the playlist changes.
+
 ## Update notices and changelogs
 
 Ignore update dismisses the current notification and persists that release version without removing the Settings dot. Launch checks and cached announcements suppress that version only, while a later release can notify normally. Later closes the current message without changing future launch notifications.

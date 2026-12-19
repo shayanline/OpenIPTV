@@ -39,8 +39,8 @@ export function sourceFingerprint(
   return `${fnv1a(bytes, 0x811c9dc5)}${fnv1a(bytes, 0x9e3779b9)}`;
 }
 
-export function parseM3U(text: string): Channel[] {
-  const parser = m3uParser();
+export function parseM3U(text: string, playlistUrl?: string): Channel[] {
+  const parser = m3uParser(playlistUrl);
   for (const raw of text.split(/\r?\n/)) parser.consume(raw);
   return parser.channels;
 }
@@ -55,8 +55,9 @@ export function parseM3U(text: string): Channel[] {
 export async function parseM3UInSlices(
   text: string,
   cancelled: () => boolean = () => false,
+  playlistUrl?: string,
 ): Promise<Channel[] | null> {
-  const parser = m3uParser();
+  const parser = m3uParser(playlistUrl);
   const slicer = createWorkSlicer();
   for (const raw of text.split(/\r?\n/)) {
     parser.consume(raw);
@@ -68,9 +69,33 @@ export async function parseM3UInSlices(
   return cancelled() ? null : parser.channels;
 }
 
-function m3uParser() {
+function guideUrls(header: string): string[] {
+  const urls = new Set<string>();
+  ATTRS.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  // biome-ignore lint/suspicious/noAssignInExpressions: This engine does not have matchAll.
+  while ((match = ATTRS.exec(header)) !== null) {
+    if (!/^(?:x-tvg-url|url-tvg)$/i.test(match[1])) continue;
+    for (const value of (match[3] ?? match[4] ?? "").split(",")) {
+      if (!value.trim()) continue;
+      try {
+        const url = new URL(value.trim());
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+        url.hash = "";
+        urls.add(url.href);
+        if (urls.size === 4) return Array.from(urls);
+      } catch {
+        // Broken optional guide metadata does not invalidate the playlist.
+      }
+    }
+  }
+  return Array.from(urls);
+}
+
+function m3uParser(playlistUrl?: string) {
   const channels: Channel[] = [];
   let pending: Partial<Channel> | null = null;
+  let xmltvSource: { playlistUrl?: string; urls: string[]; channelIds: Set<string> } | undefined;
   let group = "";
   let previousNumber = 0;
   /**
@@ -109,6 +134,12 @@ function m3uParser() {
   const consume = (raw: string) => {
     const line = raw.trim();
     if (!line) return;
+
+    if (!channels.length && !pending && /^#EXTM3U(?:\s|$)/i.test(line)) {
+      const urls = guideUrls(line);
+      if (urls.length) xmltvSource = { playlistUrl, urls, channelIds: new Set() };
+      return;
+    }
 
     if (line.startsWith("#EXTINF:")) {
       let comma = -1;
@@ -173,14 +204,17 @@ function m3uParser() {
     if (pending) {
       const name = pending.name || "Unnamed";
       const categoryKey = pending.group || group || UNCATEGORISED;
-      const baseFingerprint = sourceFingerprint(pending.id || "", name, categoryKey, line);
+      const tvgId = pending.id || "";
+      const baseFingerprint = sourceFingerprint(tvgId, name, categoryKey, line);
       const occurrence = (fingerprints.get(baseFingerprint) ?? 0) + 1;
       fingerprints.set(baseFingerprint, occurrence);
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
+      const xmltv = tvgId && xmltvSource ? { id: tvgId, source: xmltvSource } : undefined;
+      if (xmltv) xmltv.source.channelIds.add(tvgId);
       channels.push({
-        id: unique(pending.id || `url:${line}`),
+        id: unique(tvgId || `url:${line}`),
         name,
         logo: pending.logo || "",
         group: categoryKey,
@@ -192,6 +226,7 @@ function m3uParser() {
         url: line,
         quality: pending.quality || "",
         number,
+        ...(xmltv ? { xmltv } : {}),
       });
       previousNumber = number;
       pending = null;

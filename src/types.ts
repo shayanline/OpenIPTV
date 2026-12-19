@@ -30,6 +30,7 @@ export interface Channel {
   number: number;
   categoryKey?: string;
   sourceFingerprint?: string;
+  xmltv?: { id: string; source: XmltvSource };
   xtream?: {
     playlistId: string;
     streamId: string;
@@ -37,6 +38,12 @@ export interface Channel {
     archiveDays: number;
     directSource: string;
   };
+}
+
+export interface XmltvSource {
+  readonly playlistUrl?: string;
+  readonly urls: readonly string[];
+  readonly channelIds: ReadonlySet<string>;
 }
 
 export type TuneItem = Channel | PlaybackTarget;

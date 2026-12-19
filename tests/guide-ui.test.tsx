@@ -4,9 +4,28 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { GuideList } from "../src/components/GuideList";
 import { KEY } from "../src/hooks/useRemote";
 import { formatTime, translate } from "../src/services/locale";
+import type { XmltvIndex, XmltvRequest } from "../src/services/xmltv";
 import type { ChannelGuide } from "../src/stores/library";
 import type { Channel, PlaybackTarget } from "../src/types";
 import { finishPlayback, mountApp, played, press, settle, XTREAM_SOURCE } from "./support/app";
+
+vi.mock("../src/services/xmltv-worker?worker", async () => {
+  const { readXmltvIndex } = await import("../src/services/xmltv");
+  return {
+    default: class {
+      onmessage: ((event: { data: XmltvIndex | null }) => void) | null = null;
+      postMessage(request: XmltvRequest) {
+        void readXmltvIndex(request).then(
+          (data) => this.onmessage?.({ data }),
+          () => this.onmessage?.({ data: null }),
+        );
+      }
+      terminate() {
+        this.onmessage = null;
+      }
+    },
+  };
+});
 
 const GUIDE_CHANNEL: Channel = {
   id: "xtream:pl-1:live:1",
@@ -287,6 +306,60 @@ async function openGuideViaDeck() {
   press(KEY.ENTER);
   await settle(0);
 }
+
+test("an M3U guide stays available for retry after changing channels", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-02T12:00:00Z"));
+  const url = "https://provider.example/iptv/list.m3u";
+  const guideUrl = "https://provider.example/iptv/guide.xml";
+  const list = `#EXTM3U x-tvg-url="${guideUrl}"
+#EXTINF:-1 tvg-id="news",M3U News
+https://provider.example/live.m3u8
+#EXTINF:-1 tvg-id="other",M3U Other
+https://provider.example/other.m3u8`;
+  let finishFirstRequest: ((response: Response) => void) | undefined;
+  const guideResponse = vi
+    .fn()
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finishFirstRequest = resolve;
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(`<tv>
+  <programme channel="news" start="20261002110000 +0000" stop="20261002130000 +0000">
+    <title>News at Noon</title>
+  </programme>
+</tv>`),
+    );
+  await mountApp(list, {
+    source: { kind: "m3u", url },
+    fetchImplementation: async (input) =>
+      String(input) === guideUrl ? guideResponse() : new Response(list),
+  });
+  expect(guideResponse).not.toHaveBeenCalled();
+  press(KEY.ENTER);
+  await settle(0);
+  press(KEY.RIGHT);
+  const guideControl = document.querySelector<HTMLButtonElement>(
+    '.deck-programme-panel [data-control="guide"]',
+  );
+  expect(guideControl).toBeTruthy();
+  fireEvent.click(guideControl!);
+  await settle(0);
+
+  const drawer = screen.getByRole("complementary", { name: "Programme guide: M3U News" });
+  press(KEY.NEXT);
+  await settle();
+  expect(played).toContain("https://provider.example/other.m3u8");
+  expect(guideResponse).toHaveBeenCalledTimes(1);
+  await act(async () => finishFirstRequest?.(new Response("", { status: 503 })));
+  expect(within(drawer).getByRole("button", { name: "Retry" })).toBeTruthy();
+  press(KEY.ENTER);
+  await settle(0);
+  expect(within(drawer).getByText("News at Noon")).toBeTruthy();
+  expect(guideResponse).toHaveBeenCalledTimes(2);
+});
 
 test("the live Guide shows its channel header and truthful hints for the selected programme", async () => {
   await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
