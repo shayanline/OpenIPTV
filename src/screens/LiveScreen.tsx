@@ -3359,6 +3359,7 @@ export function LiveScreen({
                     allHidden={false}
                     emptyLabel={panelQuery.trim() ? t("playlist.noCategoryMatches") : ""}
                     focused={inputEnabled && pane === "rail"}
+                    touchScroll
                     scale={scale}
                     onFocus={focusSearchCategory}
                     onSelect={pickSearchCategory}
@@ -3376,6 +3377,7 @@ export function LiveScreen({
                     loading={loading}
                     allHidden={categories.length > 0 && !lists.length}
                     focused={inputEnabled && pane === "rail"}
+                    touchScroll
                     scale={scale}
                     onFocus={focusCategory}
                     onSelect={pickCategory}

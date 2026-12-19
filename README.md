@@ -24,6 +24,7 @@ Screenshots use a user supplied catalogue. The labelled OpenIPTV Demo channel an
 ## Features
 
 - Search channels, save favourites and organise your lineup by renaming, numbering, hiding or reordering items.
+- On a touchscreen, swipe through Live categories and channels, then tap a row to select it.
 - Resume movies and episodes from Continue watching, or return to your last channel.
 - Choose Adaptive, Highest or Lowest in Settings > Playback, or remember a quality choice for an individual channel, movie or episode when the stream and player support it.
 - Use programme guides, catchup, audio tracks and subtitles when your provider and device support them.

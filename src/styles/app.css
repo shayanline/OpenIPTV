@@ -1215,6 +1215,9 @@ html[dir="rtl"]
   overflow: hidden;
   padding-right: var(--scroll-gutter);
 }
+.viewport.touch-scroll {
+  touch-action: pan-x pinch-zoom;
+}
 .window {
   position: absolute;
   top: 0;
