@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.View
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -25,6 +26,9 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -50,6 +54,7 @@ internal class AndroidPlayer(
     private var audioDecoderName: String? = null
     private var mediaSession: MediaSession? = null
     private var address: String? = null
+    private var clearKeyResponse: ByteArray? = null
     private var finite = false
     private var positionMs = 0L
     private var wantsPlay = true
@@ -93,6 +98,18 @@ internal class AndroidPlayer(
             event("error", "INVALID_URI")
             return
         }
+        if (command.has("clearKeys")) {
+            val response = command.optJSONObject("clearKeys")?.let(::localClearKeyResponse)
+            if (response == null) {
+                event("error", "INVALID_CLEARKEY")
+                return
+            }
+            if (!FrameworkMediaDrm.isCryptoSchemeSupported(C.CLEARKEY_UUID)) {
+                event("error", "ERROR_CODE_DRM_SCHEME_UNSUPPORTED")
+                return
+            }
+            clearKeyResponse = response
+        }
         address = url
         finite = command.optString("mode") == "finite"
         positionMs = (command.optDouble("startSeconds", 0.0).coerceAtLeast(0.0) * 1_000).toLong()
@@ -101,7 +118,7 @@ internal class AndroidPlayer(
         previousFormat = null
         readQuality(command)
         val extension = Uri.parse(url).lastPathSegment.orEmpty().substringAfterLast('.', "")
-        inferHls = !finite && extension.lowercase() !in
+        inferHls = clearKeyResponse == null && !finite && extension.lowercase() !in
             setOf("m3u8", "mpd", "ism", "ts", "mpegts", "mp4", "mkv", "webm", "mp3", "aac")
         setFit(command.optString("fit", "fit"))
         if (foreground) prepare()
@@ -116,6 +133,20 @@ internal class AndroidPlayer(
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true),
         )
+        val item = MediaItem.Builder().setUri(url)
+        val response = clearKeyResponse
+        if (response != null) {
+            source.setDrmSessionManagerProvider {
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setMultiSession(true)
+                    .build(LocalMediaDrmCallback(response))
+            }
+            item.setMimeType(MimeTypes.APPLICATION_MPD)
+                .setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build())
+        } else if (inferHls) {
+            item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
         val owned = ExoPlayer.Builder(context, playbackRenderers(context))
             .setMediaSourceFactory(source).setBandwidthMeter(bandwidthMeter).build()
         if (staging) qualityCandidate = owned
@@ -256,8 +287,6 @@ internal class AndroidPlayer(
             }
         })
         if (!staging) bindMediaSession(owned)
-        val item = MediaItem.Builder().setUri(url)
-        if (inferHls) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         owned.setMediaItem(item.build())
         val start = if (staging) player?.currentPosition ?: 0 else positionMs
         if (finite && start > 0) owned.seekTo(start)
@@ -611,6 +640,7 @@ internal class AndroidPlayer(
 
     fun stop() {
         address = null
+        clearKeyResponse = null
         positionMs = 0
         session = 0
         release()
@@ -701,3 +731,23 @@ internal class AndroidPlayer(
         }
     }
 }
+
+private val hexClearKey = Regex("[0-9a-f]{32}")
+
+internal fun localClearKeyResponse(keys: JSONObject): ByteArray? {
+    if (keys.length() !in 1..64) return null
+    val jwks = JSONArray()
+    for (id in keys.keys()) {
+        val key = keys.opt(id) as? String ?: return null
+        if (!hexClearKey.matches(id) || !hexClearKey.matches(key)) return null
+        jwks.put(
+            JSONObject().put("kty", "oct").put("kid", encodeClearKey(id)).put("k", encodeClearKey(key)),
+        )
+    }
+    return JSONObject().put("keys", jwks).put("type", "temporary").toString().toByteArray()
+}
+
+private fun encodeClearKey(hex: String): String = Base64.encodeToString(
+    ByteArray(16) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() },
+    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+)

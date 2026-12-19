@@ -7,6 +7,7 @@ import {
 } from "../src/services/playbackRange";
 import type { PlaybackClock, PlayerEvent } from "../src/services/player";
 import { ANDROID_VISIBILITY_EVENT } from "../src/services/android";
+import { parseM3U } from "../src/services/m3u";
 import {
   clearPlaybackTrackChoices,
   playbackTrackChoices,
@@ -2639,6 +2640,25 @@ test("Android ignores a saved Samsung compatibility preference", () => {
   } finally {
     delete window.OpenIPTVAndroid;
   }
+});
+
+test("a ClearKey channel passes its keys to the player without HLS compatibility preparation", () => {
+  const kid = "01".repeat(16);
+  const key = "23".repeat(16);
+  const [channel] = parseM3U(`#EXTINF:-1,Encrypted
+#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|${kid}:${key}
+https://example.invalid/live.mpd`);
+  const { result } = mount(true);
+  act(() => result.current.start(channel));
+  expect(repairMock.prepare).not.toHaveBeenCalled();
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenCalledWith(
+    expect.objectContaining({ url: channel.url, clearKeys: { [kid]: key }, browserRepair: false }),
+  );
+
+  const rotatedKeys = { [kid]: "34".repeat(16) };
+  act(() => result.current.start({ ...channel, clearKeys: rotatedKeys }));
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ clearKeys: rotatedKeys }));
 });
 
 test("Android lifecycle messages suspend once without relying on DOM visibility", () => {

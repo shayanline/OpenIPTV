@@ -326,6 +326,7 @@ function Application({
 
   const appRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const pictureHost = useRef<HTMLDivElement>(null);
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
   useEffect(() => {
     const keyboard = (
@@ -408,6 +409,7 @@ function Application({
     fit: aspectId,
     streamQuality,
     video: videoRef,
+    pictureHost,
     compatibility,
     continuousReconnect,
     onNamed: named,
@@ -1451,6 +1453,7 @@ function Application({
       <div className="app-content">
         {configured && (
           <div
+            ref={pictureHost}
             className={`live-host ${liveVisible ? "" : "hidden"}`.trim()}
             aria-hidden={!liveVisible || playlistShortcutOpen}
           >

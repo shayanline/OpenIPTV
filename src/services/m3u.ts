@@ -1,4 +1,4 @@
-import type { Channel } from "../types";
+import type { Channel, ClearKeys } from "../types";
 import { createWorkSlicer } from "./slices";
 
 /**
@@ -18,7 +18,53 @@ import { createWorkSlicer } from "./slices";
  */
 const ATTRS = /([a-zA-Z0-9-]+)=("([^"]*)"|'([^']*)')/g;
 const KNOWN_TAG = /^(EXT|#)/i;
+const KODI_DRM = "#KODIPROP:inputstream.adaptive.drm=";
+const KODI_DRM_LEGACY = "#KODIPROP:inputstream.adaptive.drm_legacy=";
+const CLEARKEY_SYSTEM = "org.w3.clearkey";
+const HEX_KEY = /^[0-9a-f]{32}$/i;
+const MAX_DRM_PROPERTY_LENGTH = 16_384;
 export const UNCATEGORISED = "Uncategorised";
+
+function clearKeyMap(entries: [string, unknown][]): ClearKeys | undefined {
+  if (!entries.length || entries.length > 64) return undefined;
+  const keys: Record<string, string> = {};
+  for (const [id, key] of entries) {
+    if (!HEX_KEY.test(id) || typeof key !== "string" || !HEX_KEY.test(key)) return undefined;
+    const kid = id.toLowerCase();
+    const hex = key.toLowerCase();
+    if (keys[kid] && keys[kid] !== hex) return undefined;
+    keys[kid] = hex;
+  }
+  return keys;
+}
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+function modernClearKeys(value: string): ClearKeys | undefined {
+  if (value.length > MAX_DRM_PROPERTY_LENGTH) return undefined;
+  try {
+    const config = record(record(JSON.parse(value))?.[CLEARKEY_SYSTEM]);
+    const keyids = record(record(config?.license)?.keyids);
+    return keyids ? clearKeyMap(Object.entries(keyids)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function legacyClearKeys(value: string): ClearKeys | undefined {
+  if (value.length > MAX_DRM_PROPERTY_LENGTH) return undefined;
+  const [system, pairs] = value.split("|", 2);
+  if (system.trim() !== CLEARKEY_SYSTEM || !pairs) return undefined;
+  return clearKeyMap(
+    pairs.split(",").map((pair) => {
+      const parts = pair.split(":");
+      return [parts[0].trim(), parts.length === 2 ? parts[1].trim() : undefined];
+    }),
+  );
+}
 
 function fnv1a(bytes: Uint8Array, seed: number) {
   let hash = seed >>> 0;
@@ -70,7 +116,7 @@ export async function parseM3UInSlices(
 
 function m3uParser() {
   const channels: Channel[] = [];
-  let pending: Partial<Channel> | null = null;
+  let pending: (Partial<Channel> & { legacyClearKeys?: ClearKeys }) | null = null;
   let group = "";
   let previousNumber = 0;
   /**
@@ -166,6 +212,15 @@ function m3uParser() {
       group = line.slice(8).trim();
       return;
     }
+    if (pending && line.startsWith(KODI_DRM)) {
+      pending.clearKeys = modernClearKeys(line.slice(KODI_DRM.length)) ?? pending.clearKeys;
+      return;
+    }
+    if (pending && line.startsWith(KODI_DRM_LEGACY)) {
+      pending.legacyClearKeys =
+        legacyClearKeys(line.slice(KODI_DRM_LEGACY.length)) ?? pending.legacyClearKeys;
+      return;
+    }
     // Any other directive, and any tag someone forgot the '#' on, is not a url.
     if (line.startsWith("#") || KNOWN_TAG.test(line)) return;
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(line)) return;
@@ -179,6 +234,7 @@ function m3uParser() {
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
+      const clearKeys = pending.clearKeys ?? pending.legacyClearKeys;
       channels.push({
         id: unique(pending.id || `url:${line}`),
         name,
@@ -190,6 +246,7 @@ function m3uParser() {
             ? baseFingerprint
             : `${baseFingerprint}${occurrence.toString(16).padStart(8, "0")}`,
         url: line,
+        ...(clearKeys ? { clearKeys } : {}),
         quality: pending.quality || "",
         number,
       });

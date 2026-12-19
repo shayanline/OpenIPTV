@@ -21,7 +21,7 @@ Samsung, Android TV, the browser and experimental targets share one application.
 
 Web packaging adds an explicit target marker, retains the shared classic script and hls.js asset, and removes Samsung bootstrap and socket assets. User agent strings never enable device APIs.
 
-The remote adapter normalises platform keys for the shared handler, capture listeners, held keys and playback drawers. Samsung's AVPlay retains priority when available. Other TV profiles prefer native HLS when it is reported as available, while compatibility repair uses hls.js. The current player's generation guards, native startup recovery and saved positions remain shared.
+The remote adapter normalises platform keys for the shared handler, capture listeners, held keys and playback drawers. Samsung's AVPlay retains priority for ordinary tunes when available. Other TV profiles prefer native HLS when it is reported as available, while compatibility repair uses hls.js. The current player's generation guards, native startup recovery and saved positions remain shared.
 
 Android is selected by the native host's `OpenIPTVAndroid` bridge. Its WebView hosts only the packaged application origin and forwards remote keys into the shared handlers. Confirmations explicitly activate their focused button for synthetic Enter events, since those events have no browser default click. Exit sends the native activity command on Android, uses the vendor exit route on a TV and attempts `window.close()` in a browser. When the browser leaves its tab open, the dialog explains manual closure.
 
@@ -320,6 +320,12 @@ Held navigation keeps idle category and artwork preparation deferred even when a
 ### Native browser playback
 
 Browser native playback requests anonymous CORS access because cross origin media otherwise hides embedded text tracks. A startup access failure retries once without CORS so providers that permit ordinary video playback can still play. Native track discovery refreshes at metadata, data readiness, canplay and playing events, rebinding listeners if the browser replaces its track lists. Browsers may still omit embedded tracks for unsupported containers or codecs. Playback information identifies native file playback separately from native HLS.
+
+### Inline ClearKey DASH
+
+The M3U parser normalises the two Kodi tags to the same per-entry key map. Valid modern JSON takes precedence when both tags appear. Android uses a local Media3 license callback. The other targets load the same packaged classic DASH-only Shaka asset on demand, after releasing any active AVPlay decoder. Each DASH tune owns a fresh HTML video element; switching or stopping destroys its media and DRM sessions before another decoder opens. Neither path sends the keys to a license server, and DASH requests bypass HLS repair and the browser's HTTP fallback.
+
+The web path needs a secure context, compatible Media Source and ClearKey support, and provider access to the manifest and segments. Shaka negotiates those capabilities at playback instead of assuming them from the TV model or the browser name. DASH quality choices use the current session's renditions, without preparing a second decoder.
 
 ### Stream quality
 

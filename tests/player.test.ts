@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import assert from "node:assert/strict";
+import { loadDashLibrary } from "../src/services/dashLoader";
 import {
   Player,
   onTizen,
@@ -54,6 +55,11 @@ const matroskaMock = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("../src/services/matroskaTracks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/services/matroskaTracks")>()),
   fetchMatroskaTracks: matroskaMock.fetch,
+}));
+
+vi.mock("../src/services/dashLoader", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/services/dashLoader")>()),
+  loadDashLibrary: vi.fn(),
 }));
 
 vi.mock("hls.js", () => {
@@ -344,6 +350,7 @@ const finiteRequest = (
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.mocked(loadDashLibrary).mockReset();
   matroskaMock.fetch.mockReset().mockResolvedValue([]);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
   hlsMock.supported = false;
@@ -389,6 +396,218 @@ function selectTVTarget(target: string) {
   player.attach(video);
   return video;
 }
+
+const DASH_URL = "https://example.invalid/dash";
+const CLEAR_KEYS = { ["01".repeat(16)]: "23".repeat(16) };
+const DASH_ERRORS = {
+  Code: {
+    NO_RECOGNIZED_KEY_SYSTEMS: 6000,
+    REQUESTED_KEY_SYSTEM_CONFIG_UNAVAILABLE: 6001,
+    MISSING_EME_SUPPORT: 6020,
+    CONTENT_UNSUPPORTED_BY_BROWSER: 4032,
+    BAD_HTTP_STATUS: 1001,
+  },
+  Category: { DRM: 6, NETWORK: 1, MANIFEST: 4 },
+  Severity: { CRITICAL: 2 },
+};
+
+class FakeDash extends EventTarget {
+  video: HTMLVideoElement | null = null;
+  attach = vi.fn(async (video: HTMLVideoElement) => {
+    this.video = video;
+    Object.assign(video, {
+      play: vi.fn().mockResolvedValue(undefined),
+      pause: vi.fn(),
+      load: vi.fn(),
+    });
+  });
+  load = vi.fn<(url: string, start: number | null, mime: string) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  destroy = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  configure = vi.fn();
+  registerRequestFilter =
+    vi.fn<(filter: (type: number, request: { uris: string[] }) => void) => void>();
+  getNetworkingEngine = () => ({ registerRequestFilter: this.registerRequestFilter });
+  isLive = () => true;
+  seekRange = () => ({ start: 10, end: 100 });
+  getStats = () => ({ maxSegmentDuration: 4, estimatedBandwidth: 6_000_000 });
+  getVariantTracks = () => [
+    { id: 1, videoId: 1, active: true, videoCodec: "avc1.42E01E", bandwidth: 800_000 },
+  ];
+  getVideoTracks = () => [
+    { active: true, width: 640, height: 360, bandwidth: 800_000 },
+    { active: false, width: 1280, height: 720, bandwidth: 2_500_000 },
+  ];
+  getAudioTracks = () => [{ label: "English", language: "en", active: true }];
+  getTextTracks = () => [{ label: "Deutsch", language: "de", active: false }];
+  selectAudioTrack = vi.fn();
+  selectTextTrack = vi.fn();
+  selectVideoTrack = vi.fn();
+}
+
+function mockDash(supported = true) {
+  const host = document.createElement("div");
+  player = new Player((e) => events.push(e), { pictureHost: () => host });
+  vi.stubGlobal("MediaSource", supported ? { isTypeSupported: () => true } : undefined);
+  const sessions: FakeDash[] = [];
+  class Session extends FakeDash {
+    static isBrowserSupported = () => true;
+    constructor() {
+      super();
+      sessions.push(this);
+    }
+  }
+  const library = {
+    Player: Session,
+    polyfill: { installAll: vi.fn() },
+    net: { NetworkingEngine: { RequestType: { LICENSE: 2, SERVER_CERTIFICATE: 5 } } },
+    util: { Error: DASH_ERRORS },
+  } as unknown as Awaited<ReturnType<typeof loadDashLibrary>>;
+  vi.mocked(loadDashLibrary).mockResolvedValue(library);
+  return { host, sessions, library };
+}
+
+test.each(["Tizen", "browser", "webos"])(
+  "inline ClearKey uses local DASH playback on %s",
+  async (platform) => {
+    const { host, sessions } = mockDash();
+    if (platform === "Tizen") {
+      player.play(liveRequest());
+      av.prepared?.ok();
+    } else if (platform === "webos") {
+      host.append(selectTVTarget(platform));
+    } else {
+      delete window.webapis;
+    }
+    expect(loadDashLibrary).not.toHaveBeenCalled();
+
+    player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessions).toHaveLength(1);
+    const [dash] = sessions;
+    const video = dash.video!;
+    expect(video.parentElement === host).toBe(true);
+    expect(video.play).toHaveBeenCalledOnce();
+    expect(dash.configure).toHaveBeenCalledWith(
+      expect.objectContaining({ drm: { clearKeys: CLEAR_KEYS, logLicenseExchange: false } }),
+    );
+    expect(dash.load).toHaveBeenCalledWith(DASH_URL, null, "application/dash+xml");
+    const [[filter]] = dash.registerRequestFilter.mock.calls;
+    expect(() => filter(2, { uris: ["data:application/json;base64,e30="] })).not.toThrow();
+    expect(() => filter(2, { uris: ["https://example.invalid/license"] })).toThrow();
+    expect(() => filter(5, { uris: ["https://example.invalid/certificate"] })).toThrow();
+    expect(av.calls).not.toContain(`open:${DASH_URL}`);
+    expect(av.calls.includes("close")).toBe(platform === "Tizen");
+    expect(hlsMock.instance).toBeNull();
+    expect(codes()).toEqual([]);
+    expect(player.getStats()).toMatchObject({ engine: "DASH", videoCodec: "avc1.42E01E" });
+    expect(player.getClock()).toMatchObject({
+      seekableStart: 10,
+      seekableEnd: 100,
+      engineLiveEdge: 100,
+      segmentSeconds: 4,
+    });
+    await expect(player.seekTo(18)).resolves.toBe(true);
+    expect(video.currentTime).toBe(18);
+    expect(player.pause()).toBe(true);
+    expect(video.pause).toHaveBeenCalledOnce();
+    expect(player.selectQuality("highest")).toBe(true);
+    expect(dash.selectVideoTrack).toHaveBeenCalledWith(dash.getVideoTracks()[1], true);
+    expect(player.selectTrack("subtitle", 0)).toBe(true);
+    expect(player.selectTrack("subtitle", null)).toBe(true);
+    expect(dash.selectTextTrack).toHaveBeenLastCalledWith(null);
+  },
+);
+
+test("ClearKey reports unsupported playback without opening either decoder when MSE is missing", async () => {
+  const { host, sessions } = mockDash(false);
+  player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(codes()).toEqual(["ERROR_CODE_DRM_SCHEME_UNSUPPORTED"]);
+  expect(sessions).toHaveLength(0);
+  expect(host.childElementCount).toBe(0);
+  expect(av.calls.some((call) => call.startsWith("open:"))).toBe(false);
+});
+
+test("tuning away before the DASH script resolves cannot start the stale stream", async () => {
+  const { library, sessions } = mockDash();
+  let resolve!: (value: typeof library) => void;
+  vi.mocked(loadDashLibrary).mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+  player.play(liveRequest());
+  resolve(library);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sessions).toHaveLength(0);
+  expect(av.calls).toContain(`open:${liveRequest().url}`);
+});
+
+test("returning to AVPlay removes the protected picture and awaits DASH teardown", async () => {
+  const { host, sessions } = mockDash();
+  player.play(finiteRequest(DASH_URL, { clearKeys: CLEAR_KEYS, startSeconds: 16 }));
+  await vi.advanceTimersByTimeAsync(0);
+  const [dash] = sessions;
+  expect(dash.load).toHaveBeenCalledWith(DASH_URL, 16, "application/dash+xml");
+  let release!: () => void;
+  dash.destroy.mockReturnValueOnce(
+    new Promise((done) => {
+      release = done;
+    }),
+  );
+  player.play(liveRequest());
+  dash.dispatchEvent(new CustomEvent("error", { detail: { severity: 2, code: 6001 } }));
+  expect(host.childElementCount).toBe(0);
+  expect(dash.destroy).toHaveBeenCalledOnce();
+  expect(av.calls).not.toContain(`open:${liveRequest().url}`);
+  expect(codes()).toEqual([]);
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(av.calls).toContain(`open:${liveRequest().url}`);
+});
+
+test("tuning ClearKey waits for the native seek before releasing the decoder", async () => {
+  const { sessions } = mockDash();
+  player.play(liveRequest());
+  av.prepared?.ok();
+  let complete = () => {};
+  av.seekTo = (_ms, ok) => {
+    complete = ok;
+  };
+  const seek = player.seekTo(45);
+  player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+  expect(av.calls).not.toContain("close");
+  expect(loadDashLibrary).not.toHaveBeenCalled();
+  complete();
+  await expect(seek).resolves.toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(av.calls).toContain("close");
+  expect(sessions[0].load).toHaveBeenCalled();
+});
+
+test("DASH key system failures end the session without publishing provider details", async () => {
+  const { host, sessions } = mockDash();
+  player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+  await vi.advanceTimersByTimeAsync(0);
+  const [dash] = sessions;
+  dash.dispatchEvent(
+    new CustomEvent("error", {
+      detail: {
+        severity: DASH_ERRORS.Severity.CRITICAL,
+        category: DASH_ERRORS.Category.DRM,
+        code: DASH_ERRORS.Code.REQUESTED_KEY_SYSTEM_CONFIG_UNAVAILABLE,
+        data: [DASH_URL, CLEAR_KEYS],
+      },
+    }),
+  );
+  expect(codes()).toEqual(["ERROR_CODE_DRM_SCHEME_UNSUPPORTED"]);
+  expect(JSON.stringify(events)).not.toContain(DASH_URL);
+  expect(JSON.stringify(events)).not.toContain(CLEAR_KEYS["01".repeat(16)]);
+  expect(host.childElementCount).toBe(0);
+  expect(dash.destroy).toHaveBeenCalledOnce();
+});
 
 test.each(["webos", "titan", "vidaa", "vizio"])(
   "%s prefers native HLS without constructing hls.js when MSE is available",

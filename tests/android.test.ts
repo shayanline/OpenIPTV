@@ -142,6 +142,19 @@ test("Android plays without an HTML video element and ignores events from the pr
   expect(events).toEqual([{ type: "playing" }]);
 });
 
+test("Android sends ClearKey data only in the protected stream's play command", () => {
+  const player = makePlayer();
+  const clearKeys = { ["01".repeat(16)]: "23".repeat(16) };
+  const url = "https://provider.invalid/encrypted.mpd";
+  player.play({ ...request(url), clearKeys });
+  const protectedPlay = latestPlay();
+  expect(protectedPlay).toMatchObject({ url, clearKeys });
+
+  player.play(request("https://provider.invalid/clear.m3u8"));
+  expect(latestPlay()).not.toHaveProperty("clearKeys");
+  expect(commands().filter((command) => "clearKeys" in command)).toEqual([protectedPlay]);
+});
+
 test("native finite playback reports a seekable clock and accepts the coordinated target", async () => {
   const player = makePlayer();
   player.play(request("http://provider.invalid/movie.mp4", "finite", 25));
