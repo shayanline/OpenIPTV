@@ -59,7 +59,7 @@ export interface PlaybackDeckProps {
   metadata: PlaybackDeckMetadata;
   focus: PlaybackDeckFocus;
   canPause: boolean;
-  /** Live only: whether loaded programme data enables Guide. */
+  /** Live only: whether the channel can open Guide. */
   hasGuide: boolean;
   hasQuality: boolean;
   hasAudio: boolean;

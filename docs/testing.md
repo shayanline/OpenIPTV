@@ -343,6 +343,33 @@ Run these checks after changing the management socket, pairing, welcome screen o
 11. Keep a second phone page open, apply a television mutation and confirm the next phone request reports a conflict before loading a fresh page one.
 12. Restart OpenIPTV and confirm every accepted phone mutation remains. Clear the cache and confirm the same personalisation remains.
 
+## Rebuilding the XMLTV XZ decoder
+
+`src/services/xz-decoder.mjs` is generated from the decoder embedded in `xz-decompress@0.2.3`. Converting it to JavaScript avoids newer WebAssembly instructions and does not require changes to the app's script policy. Only the XMLTV worker bundles the result. Normal app builds use the committed file and do not need Binaryen.
+
+To regenerate it, use Binaryen 108 (`wasm2js`), the pinned Node.js version and the Rolldown CLI installed by `npm ci`. Run from the repository root:
+
+```bash
+ROOT="$PWD"
+WORK="$(mktemp -d)"
+npm pack xz-decompress@0.2.3 --pack-destination "$WORK"
+tar -xzf "$WORK/xz-decompress-0.2.3.tgz" -C "$WORK"
+node --input-type=module - "$WORK" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const directory = process.argv[2];
+const bundle = readFileSync(`${directory}/package/dist/package/xz-decompress.js`, "utf8");
+const [, base64] = bundle.match(/data:application\/wasm;base64,([\w+/=]+)/);
+writeFileSync(`${directory}/xz.wasm`, Buffer.from(base64, "base64"));
+JS
+wasm2js "$WORK/xz.wasm" --enable-sign-ext --pedantic -Oz -o "$WORK/xz-decoder.mjs"
+(
+  cd "$WORK"
+  "$ROOT/node_modules/.bin/rolldown" xz-decoder.mjs --format esm --minify \
+    --postBanner $'/* biome-ignore-all lint: Generated decoder; see docs/testing.md. */\n/*! xz-decompress 0.2.3, MIT; see public/licenses/xmltv.txt. */' \
+    --file "$ROOT/src/services/xz-decoder.mjs"
+)
+```
+
 ## Rebuilding the loopback socket module
 
 Compile `wasm/manifest-socket.c` with [Samsung's WebAssembly SDK](https://developer.samsung.com/smarttv/file/5717993e-b16b-4402-a0a4-61617a607398), which provides the required socket extension. The generated JavaScript and WebAssembly are committed under `public/wasm/`, so ordinary application builds do not need the SDK. Rebuild the module when its C source changes.

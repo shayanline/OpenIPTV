@@ -257,8 +257,8 @@ const accountSummary = (value: unknown): XtreamAccount | null => {
 };
 
 /** An M3U catalogue, parsed in slices. Null when `cancelled` reports it is no longer wanted. */
-const m3uCatalogueInSlices = async (text: string, cancelled: () => boolean) => {
-  const channels = await parseM3UInSlices(text, cancelled);
+const m3uCatalogueInSlices = async (text: string, url: string, cancelled: () => boolean) => {
+  const channels = await parseM3UInSlices(text, cancelled, url);
   return channels ? catalogueOf(channels) : null;
 };
 
@@ -340,7 +340,7 @@ export function readCachedProvider(playlist: Playlist): Promise<ProviderLineup |
         const cached = await cachedText(await disk.read(cacheKey(source.url)));
         if (!cached) return null;
         await idle();
-        const catalogue = await m3uCatalogueInSlices(cached, () => false);
+        const catalogue = await m3uCatalogueInSlices(cached, source.url, () => false);
         return catalogue?.channels.length ? catalogue.provider : null;
       }
       const [categoriesRaw, liveRaw] = await Promise.all([
@@ -428,7 +428,11 @@ export const useChannels = create<State>((set, get) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const text = await response.text();
         if (!savedCurrent(playlist)) return staleRefresh();
-        const catalogue = await m3uCatalogueInSlices(text, () => !savedCurrent(playlist));
+        const catalogue = await m3uCatalogueInSlices(
+          text,
+          playlist.source.url,
+          () => !savedCurrent(playlist),
+        );
         if (!catalogue) return staleRefresh();
         assertPlaylistContent(text, catalogue.channels.length);
         await disk.write(cacheKey(playlist.source.url), textBlob(text), "catalogue");
@@ -554,7 +558,7 @@ export const useChannels = create<State>((set, get) => {
         commit(attempt, token, { loading: false, error: "", errorKey: "", errorDetail: "" });
         return { count: get().channels.length, error: "" };
       }
-      const catalogue = await m3uCatalogueInSlices(text, () => !owns(attempt, token));
+      const catalogue = await m3uCatalogueInSlices(text, url, () => !owns(attempt, token));
       if (!catalogue || !owns(attempt, token)) return { count: get().channels.length, error: "" };
       assertPlaylistContent(text, catalogue.channels.length);
       adoptPersonal(playlist, catalogue.channels);
@@ -795,7 +799,7 @@ export const useChannels = create<State>((set, get) => {
         const cached = force ? "" : await cachedText(await disk.read(cacheKey(url)));
         if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
         const catalogue = cached
-          ? await m3uCatalogueInSlices(cached, () => !owns(attempt, token))
+          ? await m3uCatalogueInSlices(cached, url, () => !owns(attempt, token))
           : null;
         if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
         if (catalogue) {

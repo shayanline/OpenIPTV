@@ -5,7 +5,7 @@ import type { PlaybackController } from "../hooks/usePlaybackController";
 import { useChannels } from "../stores/channels";
 import { applyLineupMutation, useLineup } from "../stores/lineup";
 import { usePersonal } from "../stores/personal";
-import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
+import { guideAt, useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
 import { useSettings } from "../stores/settings";
 import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
@@ -80,6 +80,9 @@ import type {
 const NO_CHANNELS: Channel[] = [];
 const EMPTY_GUIDE: ChannelGuide = { state: "empty", items: [] };
 const EMPTY_GUIDES: Record<string, ChannelGuide> = {};
+
+const matchesGuideChannel = (channel: Channel, id?: string, url?: string) =>
+  channel.id === id && (!channel.xmltv || channel.url === url);
 
 const currentGuideIndex = (items: readonly GuideProgramme[]) => {
   const now = Math.floor(Date.now() / 1000);
@@ -382,11 +385,12 @@ export function LiveScreen({
     if (!activeSourceKey) return;
     const playlist = activePlaylistRef.current;
     selectPlaylist(playlist);
+    setGuideChannelId("");
     if (!playlist?.id) return;
     setCategory(0);
     setCursor(1);
     setIndex(0);
-  }, [activeSourceKey, selectPlaylist]);
+  }, [activeSourceKey, selectPlaylist, setGuideChannelId]);
 
   /**
    * The search, which is the channel column showing an answer instead of a category.
@@ -626,10 +630,13 @@ export function LiveScreen({
   const column = searching ? results.matches : visible;
 
   const guideChannel = useMemo(
-    () => channels.find((channel) => channel.id === guideChannelId),
+    () =>
+      channels.find(
+        (channel) => channel.id === guideChannelId && (channel.xtream || channel.xmltv),
+      ),
     [channels, guideChannelId],
   );
-  const guide = guides[guideChannelId] ?? EMPTY_GUIDE;
+  const guide = guideAt(guides, guideChannelId) ?? EMPTY_GUIDE;
   useEffect(() => {
     if (guideChannelId && !guideChannel) setGuideChannelId("");
   }, [guideChannel, guideChannelId, setGuideChannelId]);
@@ -683,9 +690,9 @@ export function LiveScreen({
 
   useEffect(() => {
     if (current?.mode !== "live") return;
-    const playing = channels.find((channel) => channel.id === current.id);
-    if (playing?.xtream) void loadGuide(playing);
-  }, [channels, current?.id, current?.mode, loadGuide]);
+    const playing = channels.find((channel) => matchesGuideChannel(channel, current.id, current.url));
+    if (playing?.xtream || playing?.xmltv) void loadGuide(playing);
+  }, [channels, current?.id, current?.mode, current?.url, loadGuide]);
 
   useEffect(() => {
     if (!guideChannelId) return;
@@ -1462,7 +1469,7 @@ export function LiveScreen({
 
   const openGuideChannel = useCallback(
     (channel: Channel, origin: "live-browser" | "deck") => {
-      if (!channel.xtream) return;
+      if (!channel.xtream && !channel.xmltv) return;
       guideOrigin.current = origin;
       cancelRailClose();
       const heldGuide = useLibrary.getState().guideFor(channel.id);
@@ -1769,7 +1776,7 @@ export function LiveScreen({
           playback.flushSeek();
           const channel =
             current?.mode === "live"
-              ? channels.find((candidate) => candidate.id === current.id)
+              ? channels.find((candidate) => matchesGuideChannel(candidate, current.id, current.url))
               : undefined;
           if (channel) openGuideChannel(channel, "deck");
           break;
@@ -2850,12 +2857,18 @@ export function LiveScreen({
 
   const shownId = playback.shown?.id;
   const shownMode = playback.shown?.mode;
+  const shownUrl = playback.shown?.url;
   const bannerChannel = useMemo(
     () =>
-      shownMode === "live" ? channels.find((channel) => channel.id === shownId) : undefined,
-    [channels, shownId, shownMode],
+      shownMode === "live"
+        ? channels.find((channel) => matchesGuideChannel(channel, shownId, shownUrl))
+        : undefined,
+    [channels, shownId, shownMode, shownUrl],
   );
-  const bannerGuide = bannerChannel ? guides[bannerChannel.id] : undefined;
+  const bannerGuide =
+    bannerChannel?.xtream || bannerChannel?.xmltv
+      ? guideAt(guides, bannerChannel.id)
+      : undefined;
 
   /** What the deck says about what is on: live metadata where a guide exists for it. */
   const deckMetadata = useMemo<PlaybackDeckMetadata>(
@@ -3063,12 +3076,9 @@ export function LiveScreen({
           metadata={deckMetadata}
           focus={deckFocus}
           canPause={playback.capabilities.canPause}
-          /* Guide is available in its programme card only while the playing channel has
-             programme data to open, the same rule the browser header uses. */
           hasGuide={
-            !!bannerChannel?.xtream &&
-            bannerGuide?.state === "loaded" &&
-            bannerGuide.items.length > 0
+            !!bannerChannel?.xmltv ||
+            (bannerGuide?.state === "loaded" && bannerGuide.items.length > 0)
           }
           hasAudio={hasAudio}
           hasQuality={hasQuality}
