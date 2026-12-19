@@ -687,7 +687,7 @@ html[dir="rtl"] .app-navigation.expanded .app-navigation-brand-label {
   }
 }
 
-/* Only ever rendered off the TV. No layer promotion hint: the guidance is explicit that
+/* Only rendered for HTML video. No layer promotion hint: the guidance is explicit that
    sprinkling translateZ(0) wastes GPU memory and adds compositing cost rather than
    removing it. */
 .video {
@@ -705,6 +705,11 @@ html[dir="rtl"] .app-navigation.expanded .app-navigation-brand-label {
 .video:fullscreen {
   width: 100%;
   height: 100%;
+}
+
+/* Shaka keeps the active cues readable for the app's own subtitle overlay. */
+.dash-video::cue {
+  opacity: 0;
 }
 
 /* On the TV the page is a window onto the video plane underneath it, so every layer in

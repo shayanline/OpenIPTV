@@ -118,6 +118,7 @@ export interface PlaybackControllerOptions {
   playlistId?: string;
   fit: Fit;
   video: React.RefObject<HTMLVideoElement | null>;
+  pictureHost?: React.RefObject<HTMLDivElement | null>;
   compatibility: boolean;
   continuousReconnect: boolean;
   streamQuality?: StreamQualityMode;
@@ -613,7 +614,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const fallback = useCallback((session: RecoverySession) => {
-    if (!canUseHttpFallback()) return null;
+    if (session.target.clearKeys || !canUseHttpFallback()) return null;
     const url = httpFallback(session.originalUrl);
     if (!url) return null;
     return { ...session.request, url };
@@ -852,6 +853,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
 
   if (!player.current) {
     player.current = new Player(handleEvent, {
+      pictureHost: () => hooks.current.pictureHost?.current ?? null,
       replaced: (replacement) => {
         player.current = replacement;
       },
@@ -1700,7 +1702,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         if (
           target &&
           (!seenPicture.current ||
-            (onTizen() && target.mode === "finite" && seekInFlight.current))
+            (onTizen() && !target.clearKeys && target.mode === "finite" && seekInFlight.current))
         ) {
           // A preparing decoder cannot be suspended until READY. Cancel it now so its
           // completion cannot start a first picture or a native resume seek off screen.

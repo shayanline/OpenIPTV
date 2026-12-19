@@ -149,6 +149,8 @@ Vitest resolves imports through Vite, matching the application. Test files under
 
 Add a row to the transition matrix in `tests/keyLaws.test.tsx` when introducing a focus owning surface. Recovery fixtures inspect sanitised state without addresses, engine strings or provider details.
 
+For ClearKey playback, use a locally generated encrypted DASH stream and two M3U entries with the same synthetic keys in the modern and legacy formats. Check for an advancing playhead with each entry, then tune an ordinary channel and confirm the DASH connection closes. On Samsung, test both directions of the switch in the packaged app. A browser or simulator can check shared wiring but cannot establish support on a TV model.
+
 ### VOD catalogue and interface
 
 | Test group | Boundary |
