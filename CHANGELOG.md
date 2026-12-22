@@ -2,6 +2,10 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- Samsung TVs show subtitles embedded in MP4 movies and episodes when the television lists the track but does not display it.
+
 ## 2.3.4
 
 - The clock can stay visible during playback, appear with menus or remain hidden.
