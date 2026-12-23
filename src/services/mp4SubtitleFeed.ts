@@ -70,6 +70,7 @@ export class Mp4SubtitleFeed {
   private failures = 0;
   private shown = -1;
   private stopped = false;
+  private ownsOutput = false;
 
   constructor(
     private readonly url: string,
@@ -80,28 +81,32 @@ export class Mp4SubtitleFeed {
     private readonly emit: (text: string, durationMs: number) => void,
   ) {}
 
+  get active(): boolean {
+    return this.ownsOutput && !this.stopped;
+  }
+
   start(): void {
     void this.load();
   }
 
   stop(): void {
     if (this.stopped) return;
+    const clear = this.ownsOutput && this.shown !== -1;
     this.stopped = true;
+    this.ownsOutput = false;
+    this.shown = -1;
     this.controller.abort();
     this.batch?.controller.abort();
     this.batch = null;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    if (clear) this.emit("", 0);
   }
 
   private async load(): Promise<void> {
     const tracks = await indexOf(this.url);
     if (this.stopped) return;
-    // The player numbers its TEXT tracks in file order, so the ordinal identifies the track. A
-    // file with a single text track needs no match at all.
-    const track =
-      tracks.find((candidate) => candidate.ordinal === this.ordinal) ??
-      (tracks.length === 1 ? tracks[0] : undefined);
+    const track = tracks.find((candidate) => candidate.ordinal === this.ordinal);
     if (!track?.samples.length) {
       this.stop();
       return;
@@ -117,20 +122,19 @@ export class Mp4SubtitleFeed {
     if (now === null) return;
     this.prefetch(now);
     const index = mp4TextSampleAt(this.samples, now);
-    if (index < 0) {
+    if (index === this.shown) return;
+    const text = index < 0 ? undefined : this.texts.get(this.samples[index]);
+    if (text === undefined) {
       if (this.shown !== -1) {
         this.shown = -1;
-        this.emit("", 0);
+        if (this.ownsOutput) this.emit("", 0);
       }
       return;
     }
-    if (index === this.shown) return;
-    const sample = this.samples[index];
-    const text = this.texts.get(sample);
-    // Not fetched yet: leave `shown` alone so the next tick tries again.
-    if (text === undefined) return;
     this.shown = index;
-    this.emit(text, Math.max(0, sample.endMs - now));
+    if (text) this.ownsOutput = true;
+    // The playback clock owns expiry, so a paused or buffering picture keeps its current cue.
+    if (this.ownsOutput) this.emit(text, 0);
   }
 
   private prefetch(now: number): void {

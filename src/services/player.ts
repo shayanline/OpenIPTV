@@ -1162,12 +1162,12 @@ export class Player {
         onstreamcompleted: () => current() && this.emit({ type: "ended" }),
         onsubtitlechange: (durationMs, text) => {
           /*
-           * While the app reads this file's subtitles itself, AVPlay's own reports are
-           * ignored: two sources would draw every line twice. One report is no evidence that
-           * more will follow. A UA85CU8000 (Tizen 9.0) sent a single cue as an MP4 opened and
-           * then none for the rest of the episode.
+           * Once the fallback displays a decoded cue, AVPlay's own reports are ignored until
+           * the feed stops. A failed or loading feed must leave native cues available. One
+           * report is no evidence that more will follow: a UA85CU8000 (Tizen 9.0) sent a single
+           * cue as an MP4 opened and then none for the rest of the episode.
            */
-          if (this.mp4Subtitles) return;
+          if (this.mp4Subtitles?.active) return;
           if (!current() || !this.subtitlesEnabled) return;
           this.emit({
             type: "subtitle",

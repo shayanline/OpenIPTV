@@ -50,6 +50,8 @@ const SAMPLE_TIMEOUT_MS = 8_000;
 /** Samples closer together than this are fetched as one range rather than one request each. */
 const COALESCE_GAP_BYTES = 32 * 1024;
 const MAX_RANGE_BYTES = 512 * 1024;
+/** Compressed tables share one budget before their samples are expanded on the TV. */
+const MAX_TEXT_SAMPLES = 100_000;
 
 const u32 = (bytes: Uint8Array, offset: number): number =>
   ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>>
@@ -146,6 +148,7 @@ const samplesOf = (
   stbl: Box,
   timescale: number,
   shiftMs: number,
+  budget: { remaining: number },
 ): Mp4TextSample[] => {
   const stts = find(bytes, stbl, "stts");
   const stsc = find(bytes, stbl, "stsc");
@@ -154,37 +157,62 @@ const samplesOf = (
   const co64 = find(bytes, stbl, "co64");
   const chunks = stco ?? co64;
   if (!stts || !stsc || !stsz || !chunks || !timescale) return [];
+  if (
+    stsz.start + 12 > stsz.end ||
+    stsc.start + 8 > stsc.end ||
+    stts.start + 8 > stts.end ||
+    chunks.start + 8 > chunks.end
+  ) return [];
 
   const uniformSize = u32(bytes, stsz.start + 4);
   const sampleCount = u32(bytes, stsz.start + 8);
+  if (!sampleCount || sampleCount > budget.remaining || uniformSize > MAX_RANGE_BYTES) return [];
+  budget.remaining -= sampleCount;
   const sizeAt = (index: number): number =>
     uniformSize || u32(bytes, stsz.start + 12 + index * 4);
   if (!uniformSize && stsz.start + 12 + sampleCount * 4 > stsz.end) return [];
 
   const chunkCount = u32(bytes, chunks.start + 4);
   const chunkWidth = co64 && !stco ? 8 : 4;
-  if (chunks.start + 8 + chunkCount * chunkWidth > chunks.end) return [];
+  if (
+    !chunkCount ||
+    chunkCount > sampleCount ||
+    chunks.start + 8 + chunkCount * chunkWidth > chunks.end
+  ) return [];
   const chunkOffset = (index: number): number =>
     chunkWidth === 8
       ? u64(bytes, chunks.start + 8 + index * 8)
       : u32(bytes, chunks.start + 8 + index * 4);
+  const runs = u32(bytes, stsc.start + 4);
+  if (!runs || runs > chunkCount || stsc.start + 8 + runs * 12 > stsc.end) return [];
+  const entries = u32(bytes, stts.start + 4);
+  if (!entries || entries > sampleCount || stts.start + 8 + entries * 8 > stts.end) return [];
 
   // Sample offsets: stsc says how many samples each run of chunks holds, and samples in a chunk
   // are contiguous from the chunk's offset.
   const offsets = new Array<number>(sampleCount);
-  const runs = u32(bytes, stsc.start + 4);
-  if (stsc.start + 8 + runs * 12 > stsc.end) return [];
   let sample = 0;
   for (let run = 0; run < runs && sample < sampleCount; run += 1) {
     const at = stsc.start + 8 + run * 12;
     const firstChunk = u32(bytes, at);
     const perChunk = u32(bytes, at + 4);
     const nextFirst = run + 1 < runs ? u32(bytes, at + 12) : chunkCount + 1;
+    if (
+      firstChunk < 1 ||
+      (run === 0 && firstChunk !== 1) ||
+      !perChunk ||
+      perChunk > sampleCount ||
+      nextFirst <= firstChunk ||
+      nextFirst > chunkCount + 1
+    ) return [];
     for (let chunk = firstChunk; chunk < nextFirst && chunk <= chunkCount; chunk += 1) {
       let offset = chunkOffset(chunk - 1);
+      if (!Number.isSafeInteger(offset)) return [];
       for (let inChunk = 0; inChunk < perChunk && sample < sampleCount; inChunk += 1) {
+        const size = sizeAt(sample);
+        if (size > MAX_RANGE_BYTES || !Number.isSafeInteger(offset + size)) return [];
         offsets[sample] = offset;
-        offset += sizeAt(sample);
+        offset += size;
         sample += 1;
       }
     }
@@ -193,13 +221,12 @@ const samplesOf = (
 
   // Sample times: stts is runs of (count, duration).
   const samples: Mp4TextSample[] = [];
-  const entries = u32(bytes, stts.start + 4);
-  if (stts.start + 8 + entries * 8 > stts.end) return [];
   let time = 0;
   let index = 0;
   for (let entry = 0; entry < entries && index < sampleCount; entry += 1) {
     const count = u32(bytes, stts.start + 8 + entry * 8);
     const duration = u32(bytes, stts.start + 12 + entry * 8);
+    if (!count || count > sampleCount - index) return [];
     for (let repeat = 0; repeat < count && index < sampleCount; repeat += 1) {
       const size = sizeAt(index);
       // A two byte sample is a zero length text: the gap between two lines, nothing to fetch.
@@ -215,7 +242,7 @@ const samplesOf = (
       index += 1;
     }
   }
-  return samples;
+  return index === sampleCount ? samples : [];
 };
 
 /** Every text track in a complete `moov` box payload, in file order. */
@@ -225,6 +252,8 @@ export function parseMp4TextTracks(moov: Uint8Array): Mp4TextTrack[] {
     const mvhd = find(moov, root, "mvhd");
     const movieTimescale = mvhd ? u32(moov, mvhd.start + (moov[mvhd.start] === 1 ? 20 : 12)) : 0;
     const tracks: Mp4TextTrack[] = [];
+    const budget = { remaining: MAX_TEXT_SAMPLES };
+    let ordinal = 0;
     for (const trak of children(moov, 0, moov.length)) {
       if (trak.type !== "trak") continue;
       const mdia = find(moov, trak, "mdia");
@@ -233,8 +262,10 @@ export function parseMp4TextTracks(moov: Uint8Array): Mp4TextTrack[] {
       const minf = mdia && find(moov, mdia, "minf");
       const stbl = minf && find(moov, minf, "stbl");
       const stsd = stbl && find(moov, stbl, "stsd");
-      if (!hdlr || !mdhd || !stbl || !stsd) continue;
-      if (!TEXT_HANDLERS.has(fourCC(moov, hdlr.start + 8))) continue;
+      if (!hdlr || !TEXT_HANDLERS.has(fourCC(moov, hdlr.start + 8))) continue;
+      const trackOrdinal = ordinal;
+      ordinal += 1;
+      if (!mdhd || !stbl || !stsd) continue;
       if (u32(moov, stsd.start + 4) < 1 || !TEXT_FORMATS.has(fourCC(moov, stsd.start + 12))) {
         continue;
       }
@@ -245,9 +276,9 @@ export function parseMp4TextTracks(moov: Uint8Array): Mp4TextTrack[] {
       );
       const shiftMs = editShiftMs(moov, trak, movieTimescale, timescale);
       tracks.push({
-        ordinal: tracks.length,
+        ordinal: trackOrdinal,
         language,
-        samples: samplesOf(moov, stbl, timescale, shiftMs),
+        samples: samplesOf(moov, stbl, timescale, shiftMs, budget),
       });
     }
     return tracks;
@@ -281,6 +312,15 @@ async function readRange(
   length: number,
   signal: AbortSignal,
 ): Promise<Uint8Array | null> {
+  if (
+    signal.aborted ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    !Number.isSafeInteger(length) ||
+    length <= 0 ||
+    length > MAX_MOOV_BYTES ||
+    !Number.isSafeInteger(start + length - 1)
+  ) return null;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await fetch(url, {
@@ -288,11 +328,10 @@ async function readRange(
       credentials: "omit",
       signal,
     });
-    // A server that ignores Range answers 200 from byte 0, which is only usable for a read that
-    // starts there. Anything else would mean downloading the film to reach the subtitles.
-    if (response.status !== 206 && !(response.status === 200 && start === 0)) return null;
     if (!response.body) return null;
     reader = response.body.getReader();
+    // Even the first probe must confirm Range support before the header or samples are requested.
+    if (response.status !== 206) return null;
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (total < length) {
@@ -331,6 +370,7 @@ const withDeadline = async <T>(
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
+    controller.abort();
   }
 };
 
@@ -361,10 +401,11 @@ export async function fetchMp4TextTracks(
         size = u64(window, at + 8);
         header = 16;
       }
+      if (!Number.isSafeInteger(size) || size < header) return [];
       const type = fourCC(window, at + 4);
       if (type === "moov") {
         const length = size - header;
-        if (size === 0 || length <= 0 || length > MAX_MOOV_BYTES) return [];
+        if (length <= 0 || length > MAX_MOOV_BYTES) return [];
         const start = offset + header;
         const inWindow = start - windowStart;
         const moov =
@@ -373,8 +414,6 @@ export async function fetchMp4TextTracks(
             : await readRange(url, start, length, deadline);
         return moov && moov.length === length ? parseMp4TextTracks(moov) : [];
       }
-      // A box that runs to the end of the file, or a size that cannot be a box, ends the walk.
-      if (size < header) return [];
       offset += size;
     }
     return [];
@@ -394,6 +433,14 @@ export async function fetchMp4TextSamples(
   const ordered = [...samples].sort((a, b) => a.offset - b.offset);
   const groups: Mp4TextSample[][] = [];
   for (const sample of ordered) {
+    if (
+      !Number.isSafeInteger(sample.offset) ||
+      sample.offset < 0 ||
+      !Number.isSafeInteger(sample.size) ||
+      sample.size <= 2 ||
+      sample.size > MAX_RANGE_BYTES ||
+      !Number.isSafeInteger(sample.offset + sample.size)
+    ) continue;
     const group = groups[groups.length - 1];
     const first = group?.[0];
     const last = group?.[group.length - 1];
