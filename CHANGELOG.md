@@ -4,7 +4,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
-- Samsung TVs show subtitles embedded in MP4 movies and episodes when the television lists the track but does not display it.
+- Samsung TVs now show embedded text subtitles in MP4 movies and episodes when the television lists the track but does not display it ([PR #106](https://github.com/shayanline/OpenIPTV/pull/106)).
 
 ## 2.3.4
 
