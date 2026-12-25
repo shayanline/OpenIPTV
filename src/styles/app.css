@@ -1133,6 +1133,11 @@ html[dir="rtl"]
 .page-transition-active .live-panel-host .panel {
   pointer-events: none;
 }
+/* The guide can open over the channel panel, which stays in view and out of reach. */
+.app-navigation-motion.beneath-guide .app-navigation,
+.app-navigation-motion.beneath-guide .panel {
+  pointer-events: none;
+}
 @keyframes playback-drawer-in {
   from {
     transform: translateX(calc(100% + var(--safe-x)));
@@ -1375,7 +1380,7 @@ html[dir="rtl"] .window {
   outline: none;
 }
 .guide-time {
-  flex: 0 0 116px;
+  flex: 0 0 132px;
   color: var(--text-3);
   font-size: var(--t-caption);
 }
@@ -1431,6 +1436,16 @@ html[dir="rtl"] .window {
 }
 .guide-play {
   flex: 0 0 auto;
+  padding: 0 var(--s2);
+}
+.guide-day {
+  display: block;
+}
+/* The cursor's row is white, which is what a tonal button's own colours disappear on. */
+html[data-input-mode="remote"] .pane.focused .guide-row.cursor .guide-play,
+html[data-input-mode="pointer"] .pane .guide-row:hover .guide-play {
+  background: var(--target-badge);
+  color: var(--target-text);
 }
 html[data-input-mode="remote"] .pane.focused .guide-row.cursor .guide-time,
 html[data-input-mode="remote"] .pane.focused .guide-row.cursor .guide-description,

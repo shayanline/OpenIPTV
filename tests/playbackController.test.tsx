@@ -2571,7 +2571,7 @@ test("finite timing is exposed and completion does not retry", async () => {
   act(() => playerMock.instances[0].emit({ type: "ended" }));
   expect(options.onEnded).toHaveBeenCalledWith(expect.objectContaining({ id: movie.id }));
   expect(options.onStopped).not.toHaveBeenCalled();
-  expect(result.current.snapshot.phase).toBe("idle");
+  expect(result.current.snapshot.phase).toBe("ended");
   expect(result.current.snapshot.target).toBeNull();
   expect(result.current.shown).toBeNull();
   expect(playerMock.instances[0].stop).toHaveBeenCalledOnce();

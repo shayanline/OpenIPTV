@@ -773,7 +773,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           setSeeking(false);
           player.current?.stop();
           stopRepair();
-          parts.current.phase = "idle";
+          // Told apart from a stop, so the screen can go back to where a recording was started.
+          parts.current.phase = "ended";
           parts.current.position = null;
           parts.current.duration = null;
           parts.current.seekRange = null;

@@ -3,6 +3,7 @@ import { useSettings } from "../stores/settings";
 import {
   directionFor,
   formatDateTime,
+  formatDay,
   formatNumber,
   formatTime,
   resolveLocale,
@@ -23,6 +24,7 @@ export function useLocale() {
       number: (value: number) => formatNumber(locale, value),
       time: (value: Date) => formatTime(locale, value),
       dateTime: (value: Date) => formatDateTime(locale, value),
+      day: (value: Date) => formatDay(locale, value),
     }),
     [locale],
   );

@@ -379,7 +379,13 @@ function Application({
     });
   }, []);
 
-  const named = useCallback(() => chrome.raiseBanner(), [chrome.raiseBanner]);
+  const named = useCallback(
+    (target: PlaybackTarget) => {
+      // Only Live draws a banner. Raised unseen, it would take the first Back for itself.
+      if (target.mode === "live") chrome.raiseBanner();
+    },
+    [chrome.raiseBanner],
+  );
   const message = useCallback((key: MessageKey) => chrome.say(t(key)), [chrome.say, t]);
   const playbackEnded = useCallback((target: PlaybackTarget) => {
     if (target.mode !== "finite") return;
@@ -1620,7 +1626,7 @@ function Application({
         {clockVisible && <Clock />}
       </div>
       {configured && (
-        <div className="app-navigation-motion">
+        <div className={`app-navigation-motion ${guideChannel ? "beneath-guide" : ""}`.trim()}>
           <AppNavigation
             visible={appNavigationVisible}
             activeMode={appMode}
