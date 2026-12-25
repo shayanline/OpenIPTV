@@ -419,6 +419,27 @@ http://example.com/a.m3u8`);
   assert.equal(c.group, "General");
 });
 
+test("guide links in the M3U header keep the original tvg-id for stream variants", async () => {
+  const address = "https://provider.example/iptv/list.m3u";
+  const text = `\uFEFF#EXTM3U url-tvg="https://provider.example/iptv/guide.xml.xz, https://other.example/tv, https://other.example/tv, relative.xml.xz" x-tvg-url='file:///tv.xml'
+#EXTINF:-1 tvg-id="News & Sport",News HD
+https://provider.example/hd
+#EXTINF:-1 tvg-id="News & Sport",News SD
+https://provider.example/sd
+#EXTINF:-1,No guide
+https://provider.example/no-guide`;
+  const channels = parseM3U(text, address);
+  assert.deepEqual(await parseM3UInSlices(text, undefined, address), channels);
+  assert.equal(channels[1].id, "News & Sport#2");
+  assert.equal(channels[1].xmltv?.id, "News & Sport");
+  assert.equal(channels[0].xmltv?.source, channels[1].xmltv?.source);
+  assert.deepEqual(channels[0].xmltv?.source.urls, [
+    "https://provider.example/iptv/guide.xml.xz",
+    "https://other.example/tv",
+  ]);
+  assert.equal(channels[2].xmltv, undefined);
+});
+
 const largePlaylist = (count: number) => {
   const lines = ["#EXTM3U"];
   for (let index = 1; index <= count; index += 1) {
