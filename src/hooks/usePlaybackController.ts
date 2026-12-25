@@ -649,7 +649,13 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       streamFallback: (session) => {
         const url = session.target.fallbackUrl;
         if (!url || url === session.originalUrl) return null;
-        return { ...session.request, url, browserRepair: false };
+        return {
+          ...session.request,
+          url,
+          browserRepair: false,
+          // Without a timeline there is nowhere to resume to, and asking would only fail it.
+          ...(session.target.fallbackOpensOnly ? { startSeconds: 0, startOnly: true } : {}),
+        };
       },
       fallback,
       reopen: (request) => {
@@ -668,6 +674,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           ...request,
           startSeconds:
             target?.mode === "finite" &&
+            !request.startOnly &&
             position !== null &&
             position !== undefined
               ? position
@@ -935,6 +942,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           segmentSeconds: DEFAULT_SEGMENT_SECONDS,
           mode: target.mode,
           startSeconds: target.resumeAt ?? 0,
+          ...(target.kind === "catchup" ? { recording: true } : {}),
         });
         return;
       }

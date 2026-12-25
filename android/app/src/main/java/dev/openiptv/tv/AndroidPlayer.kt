@@ -101,7 +101,8 @@ internal class AndroidPlayer(
         previousFormat = null
         readQuality(command)
         val extension = Uri.parse(url).lastPathSegment.orEmpty().substringAfterLast('.', "")
-        inferHls = !finite && extension.lowercase() !in
+        // A recording's address is made from its channel's, and says no more than that one does.
+        inferHls = (!finite || command.optBoolean("recording")) && extension.lowercase() !in
             setOf("m3u8", "mpd", "ism", "ts", "mpegts", "mp4", "mkv", "webm", "mp3", "aac")
         setFit(command.optString("fit", "fit"))
         if (foreground) prepare()
@@ -200,7 +201,7 @@ internal class AndroidPlayer(
                     return
                 }
                 if (player !== owned) return
-                // Extensionless live URLs can carry either HLS or a progressive TS stream.
+                // Extensionless channel URLs can carry either HLS or a progressive TS stream.
                 if (inferHls && error.errorCode in setOf(
                         PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
                         PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,

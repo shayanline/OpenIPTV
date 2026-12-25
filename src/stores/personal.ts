@@ -547,11 +547,12 @@ export const usePersonal = create<PersonalState>((set, get) => ({
 
   clearPlaylistPersonal(playlistId) {
     clearPlaybackTrackChoices(playlistId);
-    const prefix = `xtream:${playlistId}:`;
+    const owned = (key: string) =>
+      key.startsWith(`xtream:${playlistId}:`) || key.startsWith(`m3u:${playlistId}:`);
     for (const key of [...sessionStarts.keys()]) {
-      if (key.startsWith(prefix)) sessionStarts.delete(key);
+      if (owned(key)) sessionStarts.delete(key);
     }
-    const progress = get().progress.filter((entry) => !entry.itemKey.startsWith(prefix));
+    const progress = get().progress.filter((entry) => !owned(entry.itemKey));
     const next = {
       favourites: get().favourites.filter((item) => item.playlistId !== playlistId),
       lastPlayed: get().lastPlayed?.playlistId === playlistId ? null : get().lastPlayed,

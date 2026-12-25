@@ -434,6 +434,7 @@ test.each(["loading", "empty", "failed"] as const)(
         press(KEY.ENTER);
         expect(retry).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ id: channelId }),
+          true,
         );
       } finally {
         retry.mockRestore();
@@ -1144,3 +1145,154 @@ test.each(["stop", "ended"] as const)(
     expect(played[played.length - 1]).not.toContain("/timeshift/");
   },
 );
+
+const programmesAt = (offsets: number[]) => {
+  const now = Math.floor(Date.now() / 1000);
+  return offsets.map((offset) => ({
+    id: String(offset),
+    title: `At ${offset}`,
+    description: "",
+    start: "",
+    end: "",
+    startTimestamp: now + offset,
+    stopTimestamp: now + offset + 1800,
+    archived: false,
+  }));
+};
+const rowOnCursor = () => document.querySelector(".guide-row.cursor .row-label")?.textContent;
+
+/** The app with a channel on, and a way to put programmes that far from now into its guide. */
+async function mountWithGuide() {
+  await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+  press(KEY.ENTER);
+  await settle(0);
+  const { useLibrary } = await import("../src/stores/library");
+  return (offsets: number[]) =>
+    act(() => {
+      useLibrary.setState({
+        guides: { "xtream:pl-1:live:1": { state: "loaded", items: programmesAt(offsets) } },
+        loadGuide: async () => {},
+      });
+    });
+}
+
+test("a guide with nothing on opens at what comes next, not at its oldest programme", async () => {
+  const show = await mountWithGuide();
+  show([-7200, -3600, 600, 4200]);
+  press(KEY.GUIDE);
+  await settle(0);
+  expect(rowOnCursor()).toBe("At 600");
+});
+
+test("a newer guide moves the cursor to what is on, unless the viewer has moved it", async () => {
+  const show = await mountWithGuide();
+  // Last night's guide, which ended before now.
+  show([-9000, -7200, -5400]);
+  press(KEY.GUIDE);
+  await settle(0);
+  expect(rowOnCursor()).toBe("At -5400");
+  show([-7200, -5400, -600, 1200]);
+  expect(rowOnCursor()).toBe("At -600");
+  press(KEY.UP);
+  expect(rowOnCursor()).toBe("At -5400");
+  show([-5400, -600, 1200, 3000]);
+  expect(rowOnCursor()).toBe("At -5400");
+});
+
+test("leaving a recording whose channel lost its guide opens the channel list", async () => {
+  await mountWithGuide();
+  press(KEY.GUIDE);
+  await settle(0);
+  const { useLibrary } = await import("../src/stores/library");
+  const { useLineup } = await import("../src/stores/lineup");
+  const [channel] = useLineup.getState().channels;
+  const [programme] = programmesAt([-3600]);
+  const recording = { ...target, id: "recording", url: "http://provider.example/rec.m3u8" };
+  act(() =>
+    useLibrary.setState({
+      guides: { [channel.id]: { state: "loaded", items: [{ ...programme, target: recording }] } },
+    }),
+  );
+  await settle(0);
+  press(KEY.ENTER);
+  await settle(0);
+  expect(played[played.length - 1]).toBe(recording.url);
+  act(() => useLineup.setState({ channels: [{ ...channel, xtream: undefined }] }));
+  press(KEY.STOP);
+  await settle(0);
+  expect(document.querySelector(".guide-drawer")).toBeNull();
+  expect(panelOpen()).toBe(true);
+});
+
+test("choosing a recording that failed asks for it again", async () => {
+  await mountApp("", {
+    source: XTREAM_SOURCE,
+    fetchImplementation: xtreamFetch,
+    faultPicture: true,
+  });
+  press(KEY.ENTER);
+  await settle(0);
+  const choose = async () => {
+    press(KEY.GUIDE);
+    await settle(0);
+    if (rowOnCursor() !== "Morning News") press(KEY.UP);
+    expect(rowOnCursor()).toBe("Morning News");
+    press(KEY.ENTER);
+    await settle(0);
+    return played.filter((url) => url.includes("/timeshift/")).length;
+  };
+  const first = await choose();
+  expect(first).toBeGreaterThan(0);
+  expect(await choose()).toBeGreaterThan(first);
+});
+
+test("opening the controls does not ask an Xtream provider for a failed guide again", async () => {
+  let asked = 0;
+  const fetchImplementation = async (input: string | URL) => {
+    if (!String(input).includes("get_short_epg")) return xtreamFetch(input);
+    asked += 1;
+    return new Response("", { status: 500 });
+  };
+  await mountApp("", { source: XTREAM_SOURCE, fetchImplementation });
+  press(KEY.ENTER);
+  await settle(200);
+  const before = asked;
+  expect(before).toBeGreaterThan(0);
+  for (let i = 0; i < 3; i++) {
+    press(KEY.RIGHT);
+    await settle(200);
+    press(KEY.BACK);
+    await settle(200);
+  }
+  expect(asked).toBe(before);
+});
+
+test("an open M3U guide is asked for again when a newer one has come in", async () => {
+  await mountApp(
+    `#EXTM3U x-tvg-url="http://guide.example/tv.xml"\n#EXTINF:-1 tvg-id="one",One\nhttp://tv.example/one.m3u8`,
+  );
+  const { useLibrary } = await import("../src/stores/library");
+  const loadGuide = vi.fn(async () => {});
+  act(() => useLibrary.setState({ loadGuide }));
+  press(KEY.GUIDE);
+  await settle(0);
+  expect(document.querySelector(".guide-drawer")).toBeTruthy();
+  loadGuide.mockClear();
+  act(() => useLibrary.setState((state) => ({ guideRevision: state.guideRevision + 1 })));
+  expect(loadGuide).toHaveBeenCalledWith(expect.objectContaining({ name: "One" }));
+});
+
+test("the guide of a channel called what every object already has survives Settings", async () => {
+  await mountApp(
+    `#EXTM3U x-tvg-url="http://guide.example/tv.xml"\n#EXTINF:-1 tvg-id="constructor",One\nhttp://tv.example/one.m3u8`,
+  );
+  press(KEY.GUIDE);
+  await settle(0);
+  expect(document.querySelector(".guide-drawer")).toBeTruthy();
+  press(KEY.YELLOW);
+  await settle(200);
+  expect(document.querySelector(".settings-host:not(.hidden) .sheet")).toBeTruthy();
+  press(KEY.BACK);
+  await settle(200);
+  expect(document.querySelector(".guide-drawer")).toBeTruthy();
+});

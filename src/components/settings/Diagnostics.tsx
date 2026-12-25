@@ -119,7 +119,7 @@ export function Diagnostics({
           entries,
         });
         setCache(
-          `${summary} ${t("vod.catalogueCache")} ${(classes.catalogue.bytes / 1048576).toFixed(2)} MB, ${t("vod.posterCache")} ${(classes.poster.bytes / 1048576).toFixed(2)} MB, ${t("vod.logoCache")} ${(classes.logo.bytes / 1048576).toFixed(2)} MB.`,
+          `${summary} ${t("vod.catalogueCache")} ${(classes.catalogue.bytes / 1048576).toFixed(2)} MB, ${t("vod.posterCache")} ${(classes.poster.bytes / 1048576).toFixed(2)} MB, ${t("vod.logoCache")} ${(classes.logo.bytes / 1048576).toFixed(2)} MB, ${t("common.guide")} ${(classes.guide.bytes / 1048576).toFixed(2)} MB.`,
         );
       },
     );

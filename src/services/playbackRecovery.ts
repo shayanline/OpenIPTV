@@ -156,6 +156,8 @@ export class PlaybackRecoveryCoordinator {
   private faultCode: string | null = null;
   private seenPicture = false;
   private hasPlayed = false;
+  /** The target whose own address has shown a picture, which outlives stopping it off screen. */
+  private playedKey = "";
   private offscreen = false;
   private disposed = false;
   private seekingActive = false;
@@ -331,27 +333,38 @@ export class PlaybackRecoveryCoordinator {
     void this.continueRecovery();
   }
 
+  /**
+   * Move the session to its alternate upstream, once. That is for faults the other scheme may
+   * not have, or for a recording that would not open. Once a recording's own address has shown
+   * a picture there is a position to go back to, which only that address knows, so then it is
+   * that one or nothing.
+   */
+  private openStreamFallback(session: RecoverySession, httpFallback = false): boolean {
+    const allowed = session.target.fallbackOpensOnly
+      ? this.playedKey !== session.key
+      : httpFallback;
+    if (!allowed || this.streamFallbackTried) return false;
+    this.streamFallbackTried = true;
+    const request = this.actions.streamFallback?.(session);
+    if (!request) return false;
+    // Keep the target identity, but repair and retry the newly selected upstream.
+    this.session = { ...session, originalUrl: request.url, request };
+    this.currentRequest = request;
+    this.usingRepair = false;
+    this.stage = "stream-fallback";
+    this.statusVisible = true;
+    this.emit();
+    this.reopen(request);
+    return true;
+  }
+
   private async continueRecovery() {
     const session = this.session;
     const token = this.token;
     if (!session || this.offscreen || this.disposed) return;
 
     const policy = faultPolicy(this.faultCode ?? "");
-    if (policy.httpFallback && !this.streamFallbackTried) {
-      this.streamFallbackTried = true;
-      const request = this.actions.streamFallback?.(session);
-      if (request) {
-        // Keep the target identity, but repair and retry the newly selected upstream.
-        this.session = { ...session, originalUrl: request.url, request };
-        this.currentRequest = request;
-        this.usingRepair = false;
-        this.stage = "stream-fallback";
-        this.statusVisible = true;
-        this.emit();
-        this.reopen(request);
-        return;
-      }
-    }
+    if (this.openStreamFallback(session, policy.httpFallback)) return;
     if (
       session.compatibility &&
       policy.compatibility &&
@@ -614,6 +627,8 @@ export class PlaybackRecoveryCoordinator {
     }
     if (faultPolicy(code).terminal) {
       this.networkRestorePending = false;
+      // A refusal is final for an address, and this target has another that may be allowed.
+      if (this.openStreamFallback(this.session)) return;
       if (this.session.continuousReconnect) {
         this.scheduleRetry(this.session);
         return;
@@ -691,6 +706,7 @@ export class PlaybackRecoveryCoordinator {
     this.statusVisible = false;
     this.seenPicture = true;
     this.hasPlayed = true;
+    if (!this.streamFallbackTried) this.playedKey = this.session.key;
     this.warmTried = false;
     this.networkRestorePending = false;
     this.emit();

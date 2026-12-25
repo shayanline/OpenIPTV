@@ -29,3 +29,11 @@ export function createWorkSlicer(sliceMs = 8) {
  */
 export const blobText = (blob: Blob): Promise<string> =>
   typeof blob.text === "function" ? blob.text() : new Response(blob).text();
+
+/** Its bytes, with the same detour for the same televisions. */
+export const blobBytes = async (blob: Blob): Promise<Uint8Array> =>
+  new Uint8Array(
+    await (typeof blob.arrayBuffer === "function"
+      ? blob.arrayBuffer()
+      : new Response(blob).arrayBuffer()),
+  );

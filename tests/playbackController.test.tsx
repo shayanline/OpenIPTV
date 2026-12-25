@@ -356,6 +356,75 @@ test("a finite upstream fallback preserves resume position before the first pict
   });
 });
 
+test("the player learns that a target is a channel's recording, and stays told on a retry", async () => {
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  const player = playerMock.instances[0];
+  expect(player.play.mock.calls[0][0]).not.toHaveProperty("recording");
+  act(() =>
+    result.current.start({
+      ...movie,
+      id: "recording",
+      kind: "catchup",
+      url: "http://example.invalid/play/77?utc=1",
+    }),
+  );
+  expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ recording: true }));
+  const before = player.play.mock.calls.length;
+  await act(async () => {
+    player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(player.play.mock.calls.length).toBeGreaterThan(before);
+  expect(player.play).toHaveBeenLastCalledWith(expect.objectContaining({ recording: true }));
+});
+
+test("a recording without a timeline always opens at its start, also after a pause", async () => {
+  const { result } = mount();
+  const recording: PlaybackTarget = {
+    ...movie,
+    kind: "catchup",
+    url: "http://example.invalid/index-1-60.m3u8",
+    fallbackUrl: "http://example.invalid/timeshift_abs-1.m3u8",
+    fallbackOpensOnly: true,
+  };
+  act(() => result.current.start(recording));
+  const player = playerMock.instances[0];
+  const refuse = async () =>
+    act(async () => {
+      player.emit({ type: "error", code: "manifestLoadError (http 403)", warmKind: null });
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  const last = () => player.play.mock.calls[player.play.mock.calls.length - 1][0];
+  await refuse();
+  expect(last()).toMatchObject({ url: recording.fallbackUrl, startSeconds: 0 });
+
+  // It plays, the connection drops, and the same address is asked for from its start.
+  player.clock.position = 600;
+  act(() => player.emit({ type: "playing" }));
+  const before = player.play.mock.calls.length;
+  await act(async () => {
+    player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(player.play.mock.calls.length).toBeGreaterThan(before);
+  expect(last().url).toContain("timeshift_abs-1.m3u8");
+  expect(last().startSeconds).toBe(0);
+
+  // Dropped while paused, it is tuned anew, and the refused first address leads here again.
+  act(() => player.emit({ type: "playing" }));
+  act(() => result.current.setPlaying(false));
+  await act(async () => {
+    player.emit({ type: "error", code: "NETWORK_ERROR", warmKind: "network" });
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  act(() => result.current.setPlaying(true));
+  if (last().url === recording.url) await refuse();
+  expect(last().url).toContain("timeshift_abs-1.m3u8");
+  expect(last().startSeconds).toBe(0);
+  expect(result.current.snapshot.phase).not.toBe("failed");
+});
+
 test("finite fallback and delayed retries retain the last picture position", async () => {
   const { result } = mount();
   act(() =>

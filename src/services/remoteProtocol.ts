@@ -47,7 +47,6 @@ import {
   type PairedDevice,
 } from "./deviceAccess";
 import { forgetRepairHosts, forgetRepairSource, stopRepair } from "./repair";
-import { forgetAll } from "./disk";
 import { clearDeviceAccess } from "./deviceAccess";
 import { CUSTOM_CATEGORIES_ENABLED } from "./lineupCapabilities";
 import { PlaylistEntryError } from "./playlistEntry";
@@ -1067,7 +1066,7 @@ async function perform(
   }
   if (command.type === "app.reset") {
     if (!(await settings.reset())) return "failed";
-    await forgetAll();
+    await clearCache();
     stopRepair();
     forgetRepairHosts();
     clearDeviceAccess();

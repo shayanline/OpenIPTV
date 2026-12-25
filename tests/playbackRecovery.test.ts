@@ -185,6 +185,61 @@ describe("target lifetime", () => {
   });
 });
 
+describe("a recording with a lesser form", () => {
+  const lesser = openRequest("https://alternate.invalid/timeshift.m3u8");
+  const recording = () => {
+    const base = session("one", { compatibility: false });
+    return { ...base, target: { ...base.target, fallbackOpensOnly: true } };
+  };
+
+  test.each(["PLAYER_ERROR_CONNECTION_FAILED (http 404)", "manifestLoadError (http 403)"])(
+    "is offered once when the first address is refused with %s",
+    (refusal) => {
+      const h = makeHarness({ streamFallbackResult: lesser });
+      h.coordinator.select(recording());
+      h.coordinator.fault(refusal, null, "engine-network");
+      expect(h.calls).toContain("stream-fallback");
+      vi.advanceTimersByTime(1000);
+      expect(h.calls).toContain(`reopen:${lesser.url}`);
+      h.coordinator.fault(refusal, null, "engine-network");
+      expect(lastState(h).stage).toBe("terminal");
+      expect(h.calls.filter((call) => call === "stream-fallback")).toHaveLength(1);
+      h.coordinator.dispose();
+    },
+  );
+
+  test("never replaces one that has played, however often the connection drops", async () => {
+    const h = makeHarness({ streamFallbackResult: lesser });
+    h.coordinator.select(recording());
+    h.coordinator.playing();
+    for (let drop = 0; drop < 3; drop++) {
+      h.coordinator.fault("PLAYER_ERROR_CONNECTION_FAILED", "network", "engine-network");
+      await flushRecovery();
+      vi.advanceTimersByTime(20_000);
+    }
+    expect(h.calls).not.toContain("stream-fallback");
+    expect(h.calls.some((call) => call.startsWith("reopen:"))).toBe(true);
+    expect(h.calls).not.toContain(`reopen:${lesser.url}`);
+    h.coordinator.dispose();
+  });
+
+  test("does not replace it either when the app is left while the connection is down", async () => {
+    const h = makeHarness({ streamFallbackResult: lesser });
+    h.coordinator.select(recording());
+    h.coordinator.playing();
+    h.coordinator.fault("PLAYER_ERROR_CONNECTION_FAILED", "network", "engine-network");
+    await flushRecovery();
+    // What the controller does when the app comes back into view.
+    h.coordinator.hidden();
+    h.coordinator.stop();
+    h.coordinator.select(recording());
+    h.coordinator.fault("PLAYER_ERROR_CONNECTION_FAILED", "network", "engine-network");
+    await flushRecovery();
+    expect(h.calls).not.toContain("stream-fallback");
+    h.coordinator.dispose();
+  });
+});
+
 describe("recovery order", () => {
   test("an alternate upstream is tried once before diagnosis and remains the retry source", async () => {
     const alternate = openRequest("https://alternate.invalid/one.m3u8");

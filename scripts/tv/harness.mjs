@@ -15,6 +15,7 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { gzipSync } from "node:zlib";
 import { handleHttpRelay } from "../http-relay.mjs";
 import { XTREAM_FIXTURE, xtreamFixtureResponse } from "../present.mjs";
 
@@ -160,7 +161,25 @@ http://example.invalid/c.m3u8
 http://example.invalid/d.m3u8
 `;
 
+/**
+ * A guide for the first of those channels, packed as providers send it.
+ *
+ * Reading it takes a worker, a streamed body and a text decoder, which are what an old engine
+ * is most likely to do differently. Written once per server, so that both runs of a gate show
+ * the same times.
+ */
+function guideFixture() {
+  const stamp = (hours) =>
+    `${new Date(Date.now() + hours * 3_600_000).toISOString().replace(/\D/g, "").slice(0, 12)}00 +0000`;
+  const show = (from, to, title) =>
+    `<programme channel="a" start="${stamp(from)}" stop="${stamp(to)}"><title>${title}</title><desc>What it is about</desc></programme>`;
+  return gzipSync(
+    `<?xml version="1.0" encoding="UTF-8"?><tv><channel id="a"/>${show(-2, -1, "Earlier")}${show(-1, 5, "\u0410\u043b\u044c\u0444\u0430 now")}${show(5, 6, "Later")}</tv>`,
+  );
+}
+
 export function serve(dist, port = 0) {
+  const guide = guideFixture();
   const server = createServer(async (req, res) => {
     if (handleHttpRelay(req, res)) return;
     const fixture = xtreamFixtureResponse(req.url ?? "/");
@@ -176,7 +195,12 @@ export function serve(dist, port = 0) {
     const path = req.url.split("?")[0];
     if (path === "/playlist.m3u") {
       res.writeHead(200, { "content-type": "audio/x-mpegurl" });
-      return res.end(PLAYLIST);
+      const guideUrl = `http://${req.headers.host}/guide.xml.gz`;
+      return res.end(PLAYLIST.replace("#EXTM3U", `#EXTM3U x-tvg-url="${guideUrl}"`));
+    }
+    if (path === "/guide.xml.gz") {
+      res.writeHead(200, { "content-type": "application/gzip" });
+      return res.end(guide);
     }
     const root = resolve(dist);
     const file = resolve(root, `.${path === "/" ? "/index.html" : path}`);
@@ -741,6 +765,16 @@ export async function walk(cdp, port, selectors, { before } = {}) {
   };
 
   await capture("m3u.panel");
+  await d.press(
+    "Guide",
+    458,
+    `(() => {
+      const now = document.querySelector(".guide-drawer .guide-row.current .row-label");
+      return !!now && now.textContent === "\u0410\u043b\u044c\u0444\u0430 now";
+    })()`,
+  );
+  await capture("m3u.guide");
+  await d.press("Guide", 458, "!document.querySelector('.guide-drawer')");
   // The hostile M3U source keeps its bidirectional category, long channel name and quality badge
   // in the real parity walk before the same browser changes to the large Xtream source.
   await d.press("ArrowLeft", 37, "!!document.querySelector('.rail.focused')");

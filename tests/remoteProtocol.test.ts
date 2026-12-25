@@ -1354,6 +1354,9 @@ test("app reset clears every store in order and reloads channels", async () => {
   );
   s.useSettings.getState().addPlaylist("One", m3u("http://example.invalid/one.m3u"));
   disk.set("cached-logo", "blob");
+  // Named by the playlist's address, which may hold a login.
+  localStorage.setItem("openiptv.at.http://example.invalid/one.m3u", "1");
+  localStorage.setItem("openiptv.validator.http://example.invalid/one.m3u", "{}");
   const session = createPairingSession();
   const paired = await pairDevice({ secret: session.secret, name: "Handset" });
   if (!paired.ok) throw new Error("pairing failed");
@@ -1392,6 +1395,7 @@ test("app reset clears every store in order and reloads channels", async () => {
   expect(cleared).toBe(1);
   expect(forgottenRepairHosts).toBe(1);
   expect(disk.size).toBe(0);
+  expect(Object.keys(localStorage).filter((key) => key.includes("one.m3u"))).toEqual([]);
   expect(listPairedDevices()).toEqual([]);
   expect(s.useSettings.getState().playlists).toEqual([]);
   expect(s.useSettings.getState().hideEmptyCategories).toBe(true);

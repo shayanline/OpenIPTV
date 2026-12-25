@@ -210,6 +210,10 @@ export interface PlayerOpenRequest {
   segmentSeconds: number;
   mode: "live" | "finite";
   startSeconds: number;
+  /** The address has no timeline, so it is always opened at its start. */
+  startOnly?: boolean;
+  /** Made from a channel's address, which need not say what kind of stream it is. */
+  recording?: boolean;
   quality?: StreamQualityChoice;
   defaultQuality?: StreamQualityMode;
 }
@@ -293,6 +297,9 @@ const extensionOf = (address: string): string => {
     return "";
   }
 };
+
+/** An address that ends in one of these is a file, whatever else is not known about it. */
+const FILE_EXTENSION = /^(ts|mpegts|mp4|m4v|mov|mkv|avi|webm|mp3|aac)$/;
 
 const originOf = (address: string): string => {
   try {
@@ -944,6 +951,7 @@ export class Player {
         startSeconds,
         this.qualityChoice,
         this.defaultQuality,
+        request.recording,
       );
       this.android.command("mute", { muted: this.muted });
     } else if (onTizen()) {
@@ -1588,7 +1596,11 @@ export class Player {
     this.emit({ type: "buffering-start" });
 
     const extension = extensionOf(url);
-    if (this.mode === "finite" && extension !== "m3u8") {
+    // A film without a known extension is a file. A recording is what its channel is, so HLS.
+    const file = this.openRequest?.recording
+      ? FILE_EXTENSION.test(extension)
+      : extension !== "m3u8";
+    if (this.mode === "finite" && file) {
       this.playNative(video, url, startSeconds, generation);
       return;
     }
@@ -2437,7 +2449,9 @@ export class Player {
     this.playAVPlay(
       request.url,
       request.bufferSeconds,
-      this.mode === "finite" ? (clock.position ?? request.startSeconds) : 0,
+      this.mode === "finite" && !request.startOnly
+        ? (clock.position ?? request.startSeconds)
+        : 0,
       this.generation,
       bitrate,
     );

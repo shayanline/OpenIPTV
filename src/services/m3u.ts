@@ -1,4 +1,5 @@
 import type { Channel } from "../types";
+import { channelArchive } from "./archive";
 import { createWorkSlicer } from "./slices";
 
 /**
@@ -16,7 +17,9 @@ import { createWorkSlicer } from "./slices";
  * Nothing here interprets the content of a name or a group. Whatever the playlist says is
  * what the viewer sees, in whatever language it was written in.
  */
-const ATTRS = /([a-zA-Z0-9-]+)=("([^"]*)"|'([^']*)')/g;
+const ATTRS = /([a-zA-Z0-9-]+)=(?:"([^"]*)"|'([^']*)')/g;
+/** The same without quotes, which some playlists write and only the guide fields need. */
+const BARE_ATTRS = /(?:^|\s)([a-zA-Z0-9-]+)=([^\s"',]\S*)/g;
 const KNOWN_TAG = /^(EXT|#)/i;
 export const UNCATEGORISED = "Uncategorised";
 
@@ -37,6 +40,39 @@ export function sourceFingerprint(
 ): string {
   const bytes = new TextEncoder().encode(`${tvgId}\0${name}\0${group}\0${url}`);
   return `${fnv1a(bytes, 0x811c9dc5)}${fnv1a(bytes, 0x9e3779b9)}`;
+}
+
+function attributes(text: string, pattern = ATTRS): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  pattern.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  /* String.matchAll would read better and cannot be used: it is ES2020, and Chromium 69
+     does not have it. The lib setting in tsconfig catches that, which is what it is for.
+     biome-ignore lint/suspicious/noAssignInExpressions: the assignment is the loop
+     condition, which is how RegExp.exec is iterated without matchAll. */
+  while ((m = pattern.exec(text)) !== null) {
+    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? "";
+  }
+  return attrs;
+}
+
+/** Guide and recording fields, quoted or not. What was quoted counts where a field is both. */
+const guideAttributes = (text: string, quoted = attributes(text)): Record<string, string> => ({
+  ...attributes(text.replace(ATTRS, " "), BARE_ATTRS),
+  ...quoted,
+});
+
+/** Playlists name the guide three ways, and one attribute may list several addresses. */
+function guideAddresses(header: Record<string, string>): string[] {
+  const urls: string[] = [];
+  for (const name of ["x-tvg-url", "url-tvg", "tvg-url"]) {
+    // A comma may belong to an address, so only one followed by another address separates.
+    for (const value of (header[name] || "").split(/,\s*(?=https?:\/\/)/i)) {
+      const url = value.trim();
+      if (/^https?:\/\//i.test(url) && urls.indexOf(url) === -1) urls.push(url);
+    }
+  }
+  return urls;
 }
 
 export function parseM3U(text: string): Channel[] {
@@ -73,6 +109,9 @@ function m3uParser() {
   let pending: Partial<Channel> | null = null;
   let group = "";
   let previousNumber = 0;
+  let header: Record<string, string> = {};
+  let guideUrls: readonly string[] = [];
+  let entry: Record<string, string> = {};
   /**
    * Every id handed out so far, because the whole application assumes they are unique.
    *
@@ -110,6 +149,12 @@ function m3uParser() {
     const line = raw.trim();
     if (!line) return;
 
+    if (/^\uFEFF?#EXTM3U/i.test(line)) {
+      header = guideAttributes(line);
+      guideUrls = guideAddresses(header);
+      return;
+    }
+
     if (line.startsWith("#EXTINF:")) {
       let comma = -1;
       let quote = "";
@@ -127,16 +172,8 @@ function m3uParser() {
       const attrText = comma === -1 ? line : line.slice(0, comma);
       const title = comma === -1 ? "" : line.slice(comma + 1).trim();
 
-      const attrs: Record<string, string> = {};
-      ATTRS.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      /* String.matchAll would read better and cannot be used: it is ES2020, and Chromium 69
-         does not have it. The lib setting in tsconfig catches that, which is what it is for.
-         biome-ignore lint/suspicious/noAssignInExpressions: the assignment is the loop
-         condition, which is how RegExp.exec is iterated without matchAll. */
-      while ((m = ATTRS.exec(attrText)) !== null) {
-        attrs[m[1].toLowerCase()] = m[3] ?? m[4] ?? "";
-      }
+      const attrs = attributes(attrText);
+      entry = guideUrls.length ? guideAttributes(attrText, attrs) : attrs;
       pending = {
         id: attrs["tvg-id"] || "",
         name: attrs["tvg-name"] || title || "Unnamed",
@@ -176,6 +213,8 @@ function m3uParser() {
       const baseFingerprint = sourceFingerprint(pending.id || "", name, categoryKey, line);
       const occurrence = (fingerprints.get(baseFingerprint) ?? 0) + 1;
       fingerprints.set(baseFingerprint, occurrence);
+      const archive = guideUrls.length ? channelArchive(entry, header, line) : undefined;
+      const shift = Number(entry["tvg-shift"] || header["tvg-shift"] || 0);
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
@@ -192,6 +231,19 @@ function m3uParser() {
         url: line,
         quality: pending.quality || "",
         number,
+        ...(guideUrls.length
+          ? {
+              epg: {
+                guideUrls,
+                tvgId: entry["tvg-id"] || "",
+                names: [entry["tvg-name"] || "", name].filter(
+                  (value, index, all) => value && all.indexOf(value) === index,
+                ),
+                shiftSeconds: Number.isFinite(shift) ? Math.round(shift * 3600) : 0,
+                ...(archive ? { archive } : {}),
+              },
+            }
+          : {}),
       });
       previousNumber = number;
       pending = null;

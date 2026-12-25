@@ -3,7 +3,6 @@ import { useLocale } from "../../hooks/useLocale";
 import { useSettings } from "../../stores/settings";
 import { clearCache, useChannels } from "../../stores/channels";
 import { Confirm } from "../Confirm";
-import { forgetAll } from "../../services/disk";
 import { forgetRepairHosts, stopRepair } from "../../services/repair";
 import { Row } from "./Field";
 import { clearDeviceAccess } from "../../services/deviceAccess";
@@ -94,7 +93,7 @@ export function ApplicationData({ onAsking }: { onAsking: (asking: boolean) => v
               setResetError(true);
               return;
             }
-            await forgetAll();
+            await clearCache();
             stopRepair();
             // The fourth store follows the same rule, and which hosts this television cannot read
             // is a diagnosis it made rather than a fact.
