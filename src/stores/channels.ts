@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { networkUrl, onAndroid } from "../services/android";
 import { useStartup } from "./startup";
 import type { Channel } from "../types";
 import { groupByCategory, parseM3UInSlices, UNCATEGORISED } from "../services/m3u";
@@ -8,6 +7,13 @@ import { usePersonal } from "./personal";
 import { keys, read, remove, write } from "../services/store";
 import * as disk from "../services/disk";
 import { whenIdle } from "../services/idle";
+import { onAndroid } from "../services/android";
+import {
+  expirePlaylistGuide,
+  forgetPlaylistGuides,
+  isOrphanedGuide,
+} from "../services/playlistGuide";
+import { requestUrl } from "../services/requestUrl";
 import { blobText } from "../services/slices";
 import { clearEmptyCategories, loadEmptyCategories } from "../services/emptyCategories";
 import { cancelArtworkWork } from "../services/artwork";
@@ -153,14 +159,6 @@ const takeValidatedSource = (source: PlaylistSource) => {
   validatedSource = null;
   if (!held || !sameSource(held.source, source)) return null;
   return held;
-};
-
-const requestUrl = (url: string) => {
-  if (onAndroid()) return networkUrl(url);
-  if (window.location.protocol !== "https:") return url;
-  const request = new URL(url);
-  if (request.protocol === "http:") request.protocol = "https:";
-  return request.toString();
 };
 
 const failureDetail = (error: unknown, source: PlaylistSource) => {
@@ -522,6 +520,7 @@ export const useChannels = create<State>((set, get) => {
     token: number,
     prepared: Promise<PreparedLineup>,
     validatedText?: string,
+    force = false,
   ): Promise<LoadResult> => {
     if (playlist.source.kind !== "m3u") return { count: 0, error: "" };
     const url = playlist.source.url;
@@ -558,6 +557,8 @@ export const useChannels = create<State>((set, get) => {
       if (!catalogue || !owns(attempt, token)) return { count: get().channels.length, error: "" };
       assertPlaylistContent(text, catalogue.channels.length);
       adoptPersonal(playlist, catalogue.channels);
+      // Before the screens see the channels, because they ask for the guide as soon as they do.
+      if (force) expirePlaylistGuide(playlist.id);
       const effective = await adopt(playlist, catalogue.provider, prepared);
       if (!owns(attempt, token)) return { count: get().channels.length, error: "" };
       void disk.write(cacheKey(url), textBlob(text), "catalogue");
@@ -571,6 +572,8 @@ export const useChannels = create<State>((set, get) => {
         errorKey: "",
         errorDetail: "",
       });
+      // What is shown came from the guide the playlist named before, with its shift and days.
+      useLibrary.getState().outdateGuides();
       return { count: effective.channels.length, error: "" };
     } catch (error) {
       return reportFailure(error, playlist, attempt, token);
@@ -725,6 +728,7 @@ export const useChannels = create<State>((set, get) => {
     async refreshPlaylist(playlist, explicitRefresh = false): Promise<LoadResult> {
       const key = `${playlist.id}:v${playlist.sourceVersion}`;
       if (explicitRefresh) {
+        expirePlaylistGuide(playlist.id);
         await playlistRefreshes.get(key);
         if (!savedCurrent(playlist)) return staleRefresh();
         if (playlist.source.kind === "xtream") await clearEmptyCategories(playlist);
@@ -837,14 +841,21 @@ export const useChannels = create<State>((set, get) => {
             return { count: catalogue.channels.length, error: "" };
           }
         }
-        return refreshM3U(
+        const refreshed = await refreshM3U(
           playlist,
           "",
           attempt,
           token,
           prepared,
           validated?.kind === "m3u" ? validated.text : undefined,
+          force,
         );
+        // Not before the playlist, which may bring other channels or name another guide.
+        if (force && owns(attempt, token)) {
+          expirePlaylistGuide(playlist.id);
+          useLibrary.getState().outdateGuides();
+        }
+        return refreshed;
       }
 
       if (force) {
@@ -942,11 +953,13 @@ export const useChannels = create<State>((set, get) => {
           .filter((playlist) => playlist.source.kind === "m3u")
           .map((playlist) => cacheKey((playlist.source as { kind: "m3u"; url: string }).url)),
       );
+      const playlistIds = playlists.map((playlist) => playlist.id);
       const wantedXtream = playlists
         .filter((playlist) => playlist.source.kind === "xtream")
         .map((playlist) => `${xtreamPrefix(playlist)}:`);
       await disk.forget(
         (key) =>
+          isOrphanedGuide(key, playlistIds) ||
           (key.startsWith("playlist:") && !wantedM3U.has(key)) ||
           (key.startsWith("xtream:") && !wantedXtream.some((prefix) => key.startsWith(prefix))),
       );
@@ -978,6 +991,7 @@ export const useChannels = create<State>((set, get) => {
 });
 
 export async function clearPlaylistCache(playlist: Playlist): Promise<void> {
+  await forgetPlaylistGuides(playlist.id);
   const diskPrefix = `xtream:${playlist.id}:`;
   for (const key of [...liveCacheGenerations.keys()]) {
     if (key.startsWith(diskPrefix)) liveCacheGenerations.delete(key);
@@ -1006,6 +1020,7 @@ export async function clearCache(): Promise<void> {
   inFlight = null;
   requestToken += 1;
   liveCacheGenerations.clear();
+  await forgetPlaylistGuides();
   await disk.forgetAll();
   for (const key of keys()) {
     if (

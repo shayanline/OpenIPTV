@@ -1670,6 +1670,22 @@ test("an AVPlay quality change preserves position and rejects the previous decod
   expect(av.calls.some((call) => call.includes("BITRATES=4500000~4500000"))).toBe(true);
 });
 
+test("an AVPlay quality change starts an address without a timeline over, and seeks nowhere", async () => {
+  player.play(
+    finiteRequest("http://example.invalid/one/timeshift_abs-1.m3u8", { startOnly: true }),
+  );
+  av.prepared?.ok();
+  av.setTime(42_000);
+  // What AVPlay does with a position where there is none to go to.
+  av.seekTo = (_ms, _ok, fail) => fail({ name: "PLAYER_ERROR_SEEK_FAILED" });
+  expect(player.selectQuality("highest")).toBe(true);
+  await vi.advanceTimersByTimeAsync(50);
+  av.prepared?.ok();
+  expect(codes()).toEqual([]);
+  expect(av.getState()).toBe("PLAYING");
+  expect(av.calls.some((call) => call.includes("BITRATES=4500000~4500000"))).toBe(true);
+});
+
 test("the picture is only reported once the engine says it is ready", () => {
   player.play(liveRequest());
   expect(events.map((e) => e.type)).toContain("buffering-start");
@@ -2566,6 +2582,29 @@ test("browser finite HLS still uses hls.js", async () => {
   await vi.advanceTimersByTimeAsync(0);
 
   assert.equal(hlsMock.instance?.source, "http://example.invalid/catchup/1.m3u8");
+  browser.stop();
+});
+
+test.each([
+  ["http://example.invalid/play/77?utc=1&lutc=2", "hls.js"],
+  ["http://example.invalid/play.php?id=77&utc=1", "hls.js"],
+  ["http://example.invalid/one/timeshift_abs-1.ts", "native"],
+  ["http://example.invalid/one/archive-1-60.mp4?token=t", "native"],
+  ["http://example.invalid/one/archive-1-60.m4v", "native"],
+])("a recording at %s plays with %s in a browser", async (url, engine) => {
+  delete (window as unknown as { webapis?: unknown }).webapis;
+  hlsMock.supported = true;
+  hlsMock.instance = null;
+  const browser = new Player(() => {});
+  const video = document.createElement("video");
+  video.play = vi.fn().mockResolvedValue(undefined);
+  browser.attach(video);
+  browser.play(finiteRequest(url, { recording: true }));
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect((hlsMock.instance as FakeHlsInstance | null)?.source).toBe(
+    engine === "hls.js" ? url : undefined,
+  );
   browser.stop();
 });
 

@@ -28,7 +28,7 @@ const at = (
   key: string,
   bytes: number,
   when: number,
-  cacheClass: "catalogue" | "poster" | "logo" = "catalogue",
+  cacheClass: "catalogue" | "guide" | "poster" | "logo" = "catalogue",
 ) => ({ key, class: cacheClass, bytes, at: when });
 const MB = 1024 * 1024;
 
@@ -98,7 +98,7 @@ test("an empty cache accepts anything that fits", () => {
 
 test("the budget holds the largest playlist anybody actually uses", () => {
   /*
-   * The number is 24MB rather than the 5MB localStorage allowed, and this is the case that
+   * The number was made 24MB, before guides had their own, rather than the 5MB localStorage allowed, and this is the case that
    * moved it. iptv-org's index is 2.7MB of text, which sizeOf counts as 5.4MB at two bytes a
    * character, so under a 5MB budget it was refused outright: bigger than the whole cache means
    * there is no arrangement that fits it. Nothing reported that, quite deliberately, since a
@@ -117,11 +117,9 @@ test("the budget holds the largest playlist anybody actually uses", () => {
   assert.ok(BUDGET_BYTES >= playlist.bytes * 2, "and with room for logos beside it");
 });
 
-test("cache class budgets total twenty four MiB", () => {
-  assert.equal(
-    CACHE_BUDGET_BYTES.catalogue + CACHE_BUDGET_BYTES.poster + CACHE_BUDGET_BYTES.logo,
-    BUDGET_BYTES,
-  );
+test("cache class budgets add up to the whole budget", () => {
+  const total = Object.values(CACHE_BUDGET_BYTES).reduce((sum, bytes) => sum + bytes, 0);
+  assert.equal(total, BUDGET_BYTES);
 });
 
 test("poster eviction cannot remove catalogue or logo entries", () => {
@@ -138,7 +136,7 @@ test("poster eviction cannot remove catalogue or logo entries", () => {
 });
 
 test("each class refuses an item larger than its own allowance", () => {
-  for (const cacheClass of ["catalogue", "poster", "logo"] as const) {
+  for (const cacheClass of ["catalogue", "guide", "poster", "logo"] as const) {
     const plan = evictionPlan([], {
       key: cacheClass,
       class: cacheClass,
@@ -166,6 +164,7 @@ test("without a database, writes stay in warm memory without claiming persistent
     catalogue: { bytes: 0, count: 0 },
     poster: { bytes: 0, count: 0 },
     logo: { bytes: 0, count: 0 },
+    guide: { bytes: 0, count: 0 },
   });
   await forgetAll();
   assert.equal(await read("anything"), null);

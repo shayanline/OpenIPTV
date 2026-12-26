@@ -66,16 +66,22 @@ const META = "meta";
  * to treat that as an invitation, and everything in here is refetchable. What changed is the
  * recognition that "refetchable" is not free when the thing being refetched is the first thing
  * the viewer waits for.
+ *
+ * Programme guides have another 24MB of their own, because several days of recordings do not
+ * fit beside a playlist in this.
  */
-export type CacheClass = "catalogue" | "poster" | "logo";
+export type CacheClass = "catalogue" | "poster" | "logo" | "guide";
 
 export const CACHE_BUDGET_BYTES: Readonly<Record<CacheClass, number>> = {
   catalogue: 12 * 1024 * 1024,
   poster: 8 * 1024 * 1024,
   logo: 4 * 1024 * 1024,
+  /* Programme guides, which a playlist with recordings needs several days of. Beside the rest
+     rather than out of it, so a guide can never push out the playlist it belongs to. */
+  guide: 24 * 1024 * 1024,
 };
 
-export const BUDGET_BYTES = 24 * 1024 * 1024;
+export const BUDGET_BYTES = 48 * 1024 * 1024;
 
 export interface Entry {
   key: string;
@@ -235,6 +241,7 @@ let indexedUsage: Record<CacheClass, number> = {
   catalogue: 0,
   poster: 0,
   logo: 0,
+  guide: 0,
 };
 
 const classForKey = (key: string): CacheClass =>
@@ -256,7 +263,7 @@ function loadIndex(): Promise<Map<string, Omit<Entry, "key">>> {
         fresh.set(key, { ...value, class: value.class ?? classForKey(key) });
       }
     }
-    indexedUsage = { catalogue: 0, poster: 0, logo: 0 };
+    indexedUsage = { catalogue: 0, poster: 0, logo: 0, guide: 0 };
     for (const value of fresh.values()) indexedUsage[value.class] += value.bytes;
     return fresh;
   })();
@@ -280,6 +287,7 @@ export async function usageByClass(): Promise<
     catalogue: { bytes: 0, count: 0 },
     poster: { bytes: 0, count: 0 },
     logo: { bytes: 0, count: 0 },
+    guide: { bytes: 0, count: 0 },
   };
   for (const entry of await entries()) {
     result[entry.class].bytes += entry.bytes;

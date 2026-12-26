@@ -11,6 +11,11 @@ export interface PlaybackTarget {
   url: string;
   /** An alternate upstream, tried once after an eligible connection failure. */
   fallbackUrl?: string;
+  /**
+   * The alternate is a lesser form of this one, without its timeline. It may help a target
+   * open, a refusal included, and must never replace one that has already played.
+   */
+  fallbackOpensOnly?: boolean;
   resumeAt?: number;
   /** The seed progress records are written from, so persisted state never holds a media URL. */
   progress?: PlaybackProgressSeed;
@@ -37,6 +42,27 @@ export interface Channel {
     archiveDays: number;
     directSource: string;
   };
+  /** What an M3U playlist says about this channel's programme guide and recordings. */
+  epg?: ChannelEpg;
+}
+
+export interface ChannelEpg {
+  /** XMLTV addresses from the playlist header. Every channel shares the one array. */
+  guideUrls: readonly string[];
+  tvgId: string;
+  /** The names the playlist gives it, which a viewer's own name must not replace. */
+  names: readonly string[];
+  shiftSeconds: number;
+  archive?: ChannelArchive;
+}
+
+export interface ChannelArchive {
+  mode: "flussonic" | "default" | "append" | "shift";
+  /** The playlist named no mode, so this one was read from the address. */
+  guessed?: boolean;
+  days: number;
+  /** The playlist's own address pattern, for the modes that carry one. */
+  template?: string;
 }
 
 export type TuneItem = Channel | PlaybackTarget;

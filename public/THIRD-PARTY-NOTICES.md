@@ -22,6 +22,9 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 **zustand**, version 5.1.0, MIT, Copyright 2019 Paul Henschel. Text in
 [licenses/zustand.txt](licenses/zustand.txt).
 
+**fflate**, version 0.8.4, MIT, Copyright 2026 Arjun Barrett. It unpacks gzip programme guides, which Chromium has no way to do itself on the older sets. Text in
+[licenses/fflate.txt](licenses/fflate.txt).
+
 **uqr**, version 0.1.3, MIT, Copyright Project Nayuki and Anthony Fu. It generates pairing QR codes locally so no setup information leaves the television. Text in [licenses/uqr.txt](licenses/uqr.txt).
 
 **Google Sans**, Regular and SemiBold script subsets, SIL Open Font License 1.1, Copyright 2025 The Google Sans Project Authors. The fonts provide the Latin, Cyrillic, Bengali and Devanagari interfaces in `public/fonts/fonts.css`. The licence text is in [licenses/OFL-Google-Sans.txt](licenses/OFL-Google-Sans.txt).

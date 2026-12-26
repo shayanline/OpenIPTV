@@ -1,6 +1,8 @@
 import { create } from "zustand";
+import { archiveUrls } from "../services/archive";
 import { read as readDisk, write as writeDisk } from "../services/disk";
 import { whenIdle } from "../services/idle";
+import { cancelPlaylistGuides, loadPlaylistGuide } from "../services/playlistGuide";
 import { read, write } from "../services/store";
 import {
   authenticateXtream,
@@ -102,6 +104,10 @@ export interface GuideProgramme extends XtreamProgramme {
   target?: PlaybackTarget;
 }
 
+/** Whether there is anywhere to ask what is on this channel. */
+export const hasProgrammeGuide = (channel: Channel | undefined): boolean =>
+  !!channel && (!!channel.xtream || !!channel.epg?.guideUrls.length);
+
 export interface ChannelGuide extends LibraryList<GuideProgramme> {
   current?: GuideProgramme;
   next?: GuideProgramme;
@@ -158,7 +164,11 @@ interface LibraryState {
     detail: XtreamSeriesDetail,
     lastPlayed: LastPlayed | null,
   ) => SeriesContinueTarget | null;
-  loadGuide: (channel: Channel) => Promise<void>;
+  /** Counts the newer playlist guides that arrived behind ones already on screen. */
+  guideRevision: number;
+  loadGuide: (channel: Channel, force?: boolean) => Promise<void>;
+  /** Let go of what is known without taking it off the screen, so it is asked for again. */
+  outdateGuides: () => void;
   guideFor: (channelId: string) => ChannelGuide;
   retry: (frameKey: string) => Promise<void>;
   clear: () => void;
@@ -229,6 +239,8 @@ const indexItemsByCategory = (items: readonly LibraryItem[]) => {
 };
 
 let selected: Playlist | undefined;
+/** Whichever playlist is on, of either kind. Only its programme guides are asked for here. */
+let active: Playlist | undefined;
 let generation = 0;
 const controllers = new Set<AbortController>();
 const requests = new Map<string, Promise<void>>();
@@ -241,6 +253,8 @@ const sessionRequests = new Map<string, Promise<XtreamSession>>();
 let sessionController: AbortController | undefined;
 let guideController: AbortController | undefined;
 let guideChannelId = "";
+/** Channels waiting for a playlist's guide, as last asked for. They share its one download. */
+const playlistGuideRequests = new Map<string, Channel>();
 
 const selectionKey = (playlist: Playlist) => `${playlist.id}:v${playlist.sourceVersion}`;
 const cachePrefix = (playlist: Playlist) => `xtream:${playlist.id}:v${playlist.sourceVersion}`;
@@ -457,6 +471,9 @@ function abortRequests() {
   guideController?.abort();
   guideController = undefined;
   guideChannelId = "";
+  playlistGuideRequests.clear();
+  playlistGuidesHeld.clear();
+  cancelPlaylistGuides();
   for (const controller of controllers) controller.abort();
   controllers.clear();
   for (const cancel of idleRefreshes.values()) cancel();
@@ -590,6 +607,109 @@ function catchupTarget(
       logo: channel.logo,
     },
   };
+}
+
+/** The recording of a finished programme on an M3U channel, where the playlist offers one. */
+function recordingTarget(
+  playlist: Playlist,
+  channel: Channel,
+  programme: XtreamProgramme,
+  now: number,
+): PlaybackTarget | undefined {
+  const archive = channel.epg?.archive;
+  const { startTimestamp: start, stopTimestamp: stop } = programme;
+  if (
+    !archive ||
+    start === undefined ||
+    stop === undefined ||
+    start >= stop ||
+    stop > now ||
+    start < now - archive.days * 86400
+  )
+    return undefined;
+  const addresses = archiveUrls(channel.url, archive, start, stop, now);
+  if (!addresses) return undefined;
+  // Never the channel id, which may be its address, and progress records outlive the playlist.
+  const id = `m3u:${playlist.id}:catchup:${channel.sourceFingerprint ?? channel.number}:${start}`;
+  return {
+    id,
+    playlistId: playlist.id,
+    mode: "finite",
+    kind: "catchup",
+    name: programme.title,
+    group: channel.name,
+    logo: channel.logo,
+    ...addresses,
+    ...(addresses.fallbackUrl ? { fallbackOpensOnly: true } : {}),
+    progress: {
+      itemKey: id,
+      playlistId: playlist.id,
+      kind: "catchup",
+      categoryKey: channel.categoryKey ?? channel.group,
+      name: programme.title,
+      logo: channel.logo,
+    },
+  };
+}
+
+/** A guide as the screens use it: in order, with what is on now and what comes after. */
+function guideFrom(programmes: GuideProgramme[], now: number): ChannelGuide {
+  const items = programmes.sort(
+    (left, right) =>
+      (left.startTimestamp ?? Number.MAX_SAFE_INTEGER) -
+      (right.startTimestamp ?? Number.MAX_SAFE_INTEGER),
+  );
+  const current = items.find(
+    (programme) =>
+      programme.startTimestamp !== undefined &&
+      programme.stopTimestamp !== undefined &&
+      programme.startTimestamp <= now &&
+      programme.stopTimestamp > now,
+  );
+  const nextAfter = current?.stopTimestamp ?? now;
+  const next = items.find(
+    (programme) =>
+      programme !== current &&
+      programme.startTimestamp !== undefined &&
+      programme.startTimestamp >= nextAfter,
+  );
+  return {
+    state: items.length ? "loaded" : "empty",
+    items,
+    ...(current ? { current } : {}),
+    ...(next ? { next } : {}),
+    fetchedAt: Date.now(),
+  };
+}
+
+/** The recording as it is asked for now, since some addresses count back from the present. */
+export function currentRecording(channel: Channel, programme: GuideProgramme) {
+  if (channel.xtream || !active || !programme.target) return programme.target;
+  return recordingTarget(active, channel, programme, Math.floor(Date.now() / 1000));
+}
+
+/** Without what plain objects inherit, since a playlist may call a channel anything. */
+const noGuides = (): Record<string, ChannelGuide> => Object.create(null);
+
+/** Days of programmes each, so the ones loaded longest ago go back to being on disk only. */
+const PLAYLIST_GUIDES_HELD = 24;
+/** Which those are, oldest first. An object would put ids that are numbers in their own order. */
+const playlistGuidesHeld = new Set<string>();
+
+function withPlaylistGuide(
+  guides: Record<string, ChannelGuide>,
+  channelId: string,
+  guide: ChannelGuide,
+): Record<string, ChannelGuide> {
+  const next = Object.assign(noGuides(), guides, { [channelId]: guide });
+  playlistGuidesHeld.delete(channelId);
+  playlistGuidesHeld.add(channelId);
+  for (const id of playlistGuidesHeld) {
+    if (playlistGuidesHeld.size <= PLAYLIST_GUIDES_HELD) break;
+    playlistGuidesHeld.delete(id);
+    delete next[id];
+  }
+  return next;
 }
 
 /** What a movie index knows about one item, as the seed a progress record can be built from. */
@@ -854,6 +974,71 @@ function resolveEpisodeProgress(playlist: Playlist, detail: XtreamSeriesDetail) 
   );
 }
 
+/** Whether what is on has changed since, and with it which programmes can be played. */
+const hasMovedOn = ({ current, next }: ChannelGuide) =>
+  Date.now() / 1000 >= (current?.stopTimestamp ?? next?.startTimestamp ?? Infinity);
+
+/**
+ * The guide of an M3U channel.
+ *
+ * The first one asked for may wait minutes for a file that holds them all. Whoever else is
+ * asked for in that time waits beside it, and what is on screen stays there meanwhile.
+ */
+async function loadFromPlaylist(playlist: Playlist, channel: Channel, force: boolean) {
+  const { getState: get, setState: set } = useLibrary;
+  const { guides, guideRevision } = get();
+  const held = guides[channel.id];
+  if (
+    !force &&
+    held?.fetchedAt &&
+    Date.now() - held.fetchedAt <= GUIDE_TTL_MS &&
+    !hasMovedOn(held)
+  )
+    return;
+  const show = (guide: ChannelGuide) =>
+    set({ guides: withPlaylistGuide(get().guides, channel.id, guide) });
+  if (playlistGuideRequests.get(channel.id)?.epg === channel.epg) {
+    // Let go of while it was on its way, and wanted again.
+    if (!held) show({ state: "loading", items: [] });
+    return;
+  }
+  // In place of one from before the playlist was refreshed, which may name another guide.
+  playlistGuideRequests.set(channel.id, channel);
+  // An answer for a channel left long ago would push out one that is being looked at.
+  const isWanted = () =>
+    playlistGuideRequests.get(channel.id) === channel && playlistGuidesHeld.has(channel.id);
+  const answer = (guide: ChannelGuide) => {
+    if (!isWanted()) return;
+    // What was asked for before the last change is good to look at, and to be asked for again.
+    show(guideRevision === get().guideRevision ? guide : { ...guide, fetchedAt: undefined });
+  };
+  if (!held?.items.length) show({ state: "loading", items: [] });
+  const owned = generation;
+  try {
+    const programmes = await loadPlaylistGuide({
+      playlistId: playlist.id,
+      channel,
+      channels: useLineup.getState().channels,
+      force,
+      onRefreshed: () => {
+        if (owned === generation) get().outdateGuides();
+      },
+      isWanted,
+    });
+    const now = Math.floor(Date.now() / 1000);
+    const items = programmes.map((programme): GuideProgramme => {
+      const target = recordingTarget(playlist, channel, programme, now);
+      return target ? { ...programme, target } : programme;
+    });
+    answer(guideFrom(items, now));
+  } catch {
+    // Said without the reason, which may name the address the guide came from.
+    answer({ state: "failed", items: [] });
+  }
+  if (playlistGuideRequests.get(channel.id) === channel)
+    playlistGuideRequests.delete(channel.id);
+}
+
 export const useLibrary = create<LibraryState>((set, get) => ({
   playlistId: "",
   sourceVersion: 0,
@@ -864,13 +1049,15 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   searchItemsByCategory: emptySearchItemsByCategory(),
   movieDetails: {},
   seriesDetails: {},
-  guides: {},
+  guides: noGuides(),
+  guideRevision: 0,
 
   selectPlaylist(playlist) {
     const nextKey = playlist ? selectionKey(playlist) : "";
-    const currentKey = selected ? selectionKey(selected) : "";
+    const currentKey = active ? selectionKey(active) : "";
     if (nextKey === currentKey) return;
     abortRequests();
+    active = playlist;
     selected = playlist?.source.kind === "xtream" ? playlist : undefined;
     set({
       playlistId: selected?.id ?? "",
@@ -882,7 +1069,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       searchItemsByCategory: emptySearchItemsByCategory(),
       movieDetails: {},
       seriesDetails: {},
-      guides: {},
+      guides: noGuides(),
     });
   },
 
@@ -1607,10 +1794,16 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     return continueForSeries(detail, lastPlayed);
   },
 
-  async loadGuide(channel) {
-    const playlist = selected;
+  async loadGuide(channel, force = false) {
+    const playlist = active;
     const metadata = channel.xtream;
-    if (!playlist || !metadata || metadata.playlistId !== playlist.id) return;
+    if (!playlist || !hasProgrammeGuide(channel)) return;
+    if (!metadata) {
+      // While another playlist loads, the screens still show the channels of the last one.
+      if (useLineup.getState().playlistId !== playlist.id) return;
+      return loadFromPlaylist(playlist, channel, force);
+    }
+    if (metadata.playlistId !== playlist.id) return;
     const held = get().guides[channel.id];
     if (held?.fetchedAt && Date.now() - held.fetchedAt <= GUIDE_TTL_MS) return;
     if (guideChannelId === channel.id && guideController) return;
@@ -1638,42 +1831,11 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const programmes = await loadXtreamGuide(session, metadata.streamId, controller.signal);
       if (controller.signal.aborted || owned !== generation) return;
       const now = Math.floor(Date.now() / 1000);
-      const items: GuideProgramme[] = programmes
-        .map((programme) => {
-          const target = catchupTarget(playlist, session, channel, programme, now);
-          return target ? { ...programme, target } : programme;
-        })
-        .sort(
-          (left, right) =>
-            (left.startTimestamp ?? Number.MAX_SAFE_INTEGER) -
-            (right.startTimestamp ?? Number.MAX_SAFE_INTEGER),
-        );
-      const current = items.find(
-        (programme) =>
-          programme.startTimestamp !== undefined &&
-          programme.stopTimestamp !== undefined &&
-          programme.startTimestamp <= now &&
-          programme.stopTimestamp > now,
-      );
-      const nextAfter = current?.stopTimestamp ?? now;
-      const next = items.find(
-        (programme) =>
-          programme !== current &&
-          programme.startTimestamp !== undefined &&
-          programme.startTimestamp >= nextAfter,
-      );
-      set({
-        guides: {
-          ...get().guides,
-          [channel.id]: {
-            state: items.length ? "loaded" : "empty",
-            items,
-            ...(current ? { current } : {}),
-            ...(next ? { next } : {}),
-            fetchedAt: Date.now(),
-          },
-        },
+      const items = programmes.map((programme): GuideProgramme => {
+        const target = catchupTarget(playlist, session, channel, programme, now);
+        return target ? { ...programme, target } : programme;
       });
+      set({ guides: { ...get().guides, [channel.id]: guideFrom(items, now) } });
     } catch (error) {
       if (!controller.signal.aborted && owned === generation) {
         set({
@@ -1689,6 +1851,14 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         guideChannelId = "";
       }
     }
+  },
+
+  outdateGuides() {
+    const guides = noGuides();
+    for (const [id, guide] of Object.entries(get().guides)) {
+      guides[id] = { ...guide, fetchedAt: undefined };
+    }
+    set({ guides, guideRevision: get().guideRevision + 1 });
   },
 
   guideFor(channelId) {
@@ -1743,6 +1913,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   clear() {
     abortRequests();
+    active = undefined;
     selected = undefined;
     set({
       playlistId: "",
@@ -1754,7 +1925,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       searchItemsByCategory: emptySearchItemsByCategory(),
       movieDetails: {},
       seriesDetails: {},
-      guides: {},
+      guides: noGuides(),
     });
   },
 }));

@@ -5,7 +5,13 @@ import type { PlaybackController } from "../hooks/usePlaybackController";
 import { useChannels } from "../stores/channels";
 import { applyLineupMutation, useLineup } from "../stores/lineup";
 import { usePersonal } from "../stores/personal";
-import { useLibrary, type ChannelGuide, type GuideProgramme } from "../stores/library";
+import {
+  currentRecording,
+  hasProgrammeGuide,
+  useLibrary,
+  type ChannelGuide,
+  type GuideProgramme,
+} from "../stores/library";
 import { useSettings } from "../stores/settings";
 import { hasNativePlayer } from "../services/android";
 import { isEditingTextInput } from "../services/inputEditing";
@@ -79,17 +85,16 @@ import type {
 /** The empty channel list, shared, so that "no channels" is one value and not a new one each render. */
 const NO_CHANNELS: Channel[] = [];
 const EMPTY_GUIDE: ChannelGuide = { state: "empty", items: [] };
-const EMPTY_GUIDES: Record<string, ChannelGuide> = {};
+const EMPTY_GUIDES: Record<string, ChannelGuide> = Object.create(null);
 
+/** Where closing the guide leads. "underneath" is whatever it was opened over, left as it was. */
+type GuideOrigin = "live-browser" | "deck" | "underneath";
+
+/** What is on, or what comes next where nothing is. The oldest may be a month back. */
 const currentGuideIndex = (items: readonly GuideProgramme[]) => {
   const now = Math.floor(Date.now() / 1000);
-  return items.findIndex(
-    (programme) =>
-      programme.startTimestamp !== undefined &&
-      programme.stopTimestamp !== undefined &&
-      programme.startTimestamp <= now &&
-      programme.stopTimestamp > now,
-  );
+  const at = items.findIndex((programme) => (programme.stopTimestamp ?? 0) > now);
+  return at < 0 ? Math.max(0, items.length - 1) : at;
 };
 
 /**
@@ -252,11 +257,11 @@ export function LiveScreen({
   const toggleFavourite = usePersonal((state) => state.toggleFavourite);
   const rememberLast = usePersonal((state) => state.rememberLast);
   const rememberProgress = usePersonal((state) => state.rememberProgress);
-  const completeProgress = usePersonal((state) => state.completeProgress);
   const beginProgressSession = usePersonal((state) => state.beginProgressSession);
   const libraryActive = inputEnabled;
   const selectPlaylist = useLibrary((state) => state.selectPlaylist);
   const loadGuide = useLibrary((state) => state.loadGuide);
+  const guideRevision = useLibrary((state) => state.guideRevision);
   const guides = useLibrary((state) => (libraryActive ? state.guides : EMPTY_GUIDES));
   const activePlaylist = useSettings((state) => state.activePlaylist());
   const loadingPlaylist =
@@ -308,8 +313,7 @@ export function LiveScreen({
     onDrawerClosingChange(closingRail !== null);
     return () => onDrawerClosingChange(false);
   }, [closingRail, onDrawerClosingChange]);
-  const guideReturnIndex = useRef(0);
-  const guideOrigin = useRef<"live-browser" | "deck">("live-browser");
+  const guideOrigin = useRef<GuideOrigin>("live-browser");
   const railCloseTimer = useRef<number | undefined>(undefined);
   const railCloseCommit = useRef<(() => void) | null>(null);
   const [deckFocus, setDeckFocus] = useState<PlaybackDeckFocus>("play-pause");
@@ -630,6 +634,11 @@ export function LiveScreen({
     [channels, guideChannelId],
   );
   const guide = guides[guideChannelId] ?? EMPTY_GUIDE;
+  // Remounts the list when its programmes change. There may be thousands to join.
+  const programmeIds = useMemo(
+    () => guide.items.map((programme) => programme.id).join(","),
+    [guide.items],
+  );
   useEffect(() => {
     if (guideChannelId && !guideChannel) setGuideChannelId("");
   }, [guideChannel, guideChannelId, setGuideChannelId]);
@@ -681,27 +690,53 @@ export function LiveScreen({
     onDeckOpenChange(true);
   }, [current?.id, onDeckOpenChange, paused]);
 
+  const playing = useMemo(
+    () =>
+      current?.mode === "live"
+        ? channels.find((channel) => channel.id === current.id)
+        : undefined,
+    [channels, current?.id, current?.mode],
+  );
+  // One Xtream guide loads at a time, so the open one goes before that of the channel playing.
+  const guideWanted = guideChannel ?? playing;
   useEffect(() => {
-    if (current?.mode !== "live") return;
-    const playing = channels.find((channel) => channel.id === current.id);
-    if (playing?.xtream) void loadGuide(playing);
-  }, [channels, current?.id, current?.mode, loadGuide]);
+    if (guideWanted?.xtream) void loadGuide(guideWanted);
+  }, [guideWanted, loadGuide]);
 
+  /* A playlist's guide is asked for again when a newer one has come in, when the store has let
+     this one go, and when the controls open, whose way to the recordings it is. An answer still
+     good is kept. */
+  const playingGuideHeld = !!current && !!guides[current.id];
   useEffect(() => {
+    if (playing?.epg && !playing.xtream) void loadGuide(playing);
+  }, [deckOpen, guideRevision, loadGuide, playing, playingGuideHeld]);
+  useEffect(() => {
+    if (guideChannel?.epg && !guideChannel.xtream) void loadGuide(guideChannel);
+  }, [guideChannel, guideRevision, loadGuide]);
+
+  const guideShown = useRef<{ channelId: string; items: readonly GuideProgramme[] }>({
+    channelId: "",
+    items: [],
+  });
+  useEffect(() => {
+    const before = guideShown.current;
+    guideShown.current = { channelId: guideChannelId, items: guide.items };
     if (!guideChannelId) return;
-    const currentIndex = currentGuideIndex(guide.items);
-    setGuideIndex((selected) =>
-      currentIndex >= 0
-        ? currentIndex
-        : Math.min(selected, Math.max(0, guide.items.length - 1)),
-    );
+    setGuideIndex((selected) => {
+      // The same guide, brought up to date under a viewer who has gone days back in it.
+      const moved =
+        before.channelId === guideChannelId && selected !== currentGuideIndex(before.items);
+      const id = moved ? before.items[selected]?.id : undefined;
+      const kept = id === undefined ? -1 : guide.items.findIndex((item) => item.id === id);
+      return kept >= 0 ? kept : currentGuideIndex(guide.items);
+    });
   }, [guide.items, guideChannelId]);
 
   useEffect(() => {
     window.clearTimeout(guideTimer.current);
     if (view !== "panel" || pane !== "list" || guideChannelId) return;
     const focused = column[index];
-    if (!focused?.xtream) return;
+    if (!hasProgrammeGuide(focused)) return;
     guideTimer.current = window.setTimeout(() => {
       void useLibrary.getState().loadGuide(focused);
     }, RAIL_REFRESH_MS);
@@ -1169,8 +1204,9 @@ export function LiveScreen({
         setCursor(to + 1);
         cursorRef.current = to + 1;
         // Standing in Favourites as the last one goes: the row that takes its place is a
-        // different list, and the row the highlight was on is not in it.
-        showCategory(to, vanishes && from === 0 ? 0 : index, true);
+        // different list, and the row the highlight was on is not in it. Neither is the
+        // search field, which the guide can be open over.
+        showCategory(to, vanishes && from === 0 ? 0 : Math.max(0, index), true);
       }
 
       if (!activePlaylist) return;
@@ -1461,23 +1497,21 @@ export function LiveScreen({
   );
 
   const openGuideChannel = useCallback(
-    (channel: Channel, origin: "live-browser" | "deck") => {
-      if (!channel.xtream) return;
+    (channel: Channel, origin: GuideOrigin) => {
+      if (!hasProgrammeGuide(channel)) return;
       guideOrigin.current = origin;
       cancelRailClose();
-      const heldGuide = useLibrary.getState().guideFor(channel.id);
-      setGuideIndex(Math.max(0, currentGuideIndex(heldGuide.items)));
-      guideReturnIndex.current = Math.max(0, index);
-      endSearch();
-      setQuery("");
-      setApplied("");
+      // Open already when a recording ends under it, and the cursor is then the viewer's.
+      if (channel.id !== guideChannelId) {
+        const heldGuide = useLibrary.getState().guideFor(channel.id);
+        setGuideIndex(currentGuideIndex(heldGuide.items));
+      }
       setGuideChannelId(channel.id);
-      setPane("list");
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       chrome.clear();
       void useLibrary.getState().loadGuide(channel);
     },
-    [cancelRailClose, chrome.clear, endSearch, index, setGuideChannelId],
+    [cancelRailClose, chrome.clear, guideChannelId, setGuideChannelId],
   );
 
   const closeGuide = useCallback(() => {
@@ -1485,21 +1519,24 @@ export function LiveScreen({
     const openedFor = guideChannelId;
     closeRailDrawer("guide", () => {
       setGuideChannelId("");
-      setPane("list");
-      setIndex(guideReturnIndex.current);
       // A drawer closes back to the surface that opened it, with its action restored.
       if (guideOrigin.current === "deck") {
         setDeckFocus("guide");
-      } else {
+      } else if (guideOrigin.current === "live-browser") {
         /*
          * From the Live browser it was a drawer over the panel, so Back reopens the
          * panel standing on the channel the guide was read for.
          */
         openPanel();
+        setPane("list");
         const channel = channels.find((item) => item.id === openedFor);
         if (channel) {
           const cat = locate(channel);
-          if (cat >= 0) showCategory(cat, lists[cat].channels.indexOf(channel), true);
+          if (cat >= 0) {
+            setCursor(cat + 1);
+            cursorRef.current = cat + 1;
+            showCategory(cat, lists[cat].channels.indexOf(channel), true);
+          }
         }
       }
       guideOrigin.current = "live-browser";
@@ -1520,31 +1557,59 @@ export function LiveScreen({
    * returns to the screen that started it instead of a generic list.
    */
   const play = useCallback(
-    (target: PlaybackTarget, route: PlaybackReturnRoute) => {
+    (target: PlaybackTarget, route: PlaybackReturnRoute, restart: boolean) => {
       returnRoute.current = route;
-      playback.start(target);
+      playback.start(target, { restart });
     },
     [playback.start],
   );
 
   const playGuide = useCallback(
     (at = guideIndex) => {
-      const target = guide.items[at]?.target;
+      const programme = guide.items[at];
+      const offered = programme?.target;
+      if (!offered) return;
+      // The one already on keeps its address, since a newer one would start it over. One that
+      // failed is asked for again, also where its address never changes.
+      const chosen = currentRef.current?.id === offered.id ? currentRef.current : null;
+      const failed = !!chosen && !!faultRef.current;
+      const running = failed ? null : chosen;
+      const target =
+        running ?? (guideChannel ? currentRecording(guideChannel, programme) : offered);
       if (!target) return;
       rememberLast({
         playlistId: target.playlistId,
         kind: "catchup",
         itemKey: target.id,
-        categoryKey: guideChannel?.xtream?.categoryKey ?? target.group,
+        categoryKey: target.progress?.categoryKey ?? target.group,
       });
-      play(target, { surface: "guide", itemKey: guideChannel?.id ?? "" });
+      play(target, { surface: "guide", itemKey: guideChannel?.id ?? "" }, failed);
+      /* The list has done its work. Left over the picture it hides what was asked for, and the
+         next OK, meant to dismiss it, would start the same programme over. */
+      cancelRailClose();
+      setGuideChannelId("");
+      if (searchingRef.current) closeSearch();
+      onPlaybackDrawerChange(null);
+      onDeckOpenChange(false);
       watch();
     },
-    [guide.items, guideChannel, guideIndex, rememberLast, play, watch],
+    [
+      cancelRailClose,
+      closeSearch,
+      guide.items,
+      guideChannel,
+      guideIndex,
+      onDeckOpenChange,
+      onPlaybackDrawerChange,
+      rememberLast,
+      play,
+      setGuideChannelId,
+      watch,
+    ],
   );
 
   const retryGuide = useCallback(() => {
-    if (guideChannel) void useLibrary.getState().loadGuide(guideChannel);
+    if (guideChannel) void useLibrary.getState().loadGuide(guideChannel, true);
   }, [guideChannel]);
 
   /**
@@ -1738,7 +1803,9 @@ export function LiveScreen({
       route?.surface === "guide"
         ? channels.find((channel) => channel.id === route.itemKey)
         : undefined;
-    if (guideReturn) openGuideChannel(guideReturn, "live-browser");
+    // The playlist may have come back without its guide while the recording was on.
+    if (guideReturn && hasProgrammeGuide(guideReturn))
+      openGuideChannel(guideReturn, "live-browser");
     else openPanel();
   }, [
     channels,
@@ -1822,12 +1889,15 @@ export function LiveScreen({
     ],
   );
 
+  // A recording that played to its end leaves no picture, so go back to where it was started.
+  const lastTarget = useRef(current);
   useEffect(() => {
-    if (!ended || current?.mode !== "finite") return;
+    const previous = lastTarget.current;
+    lastTarget.current = current;
+    if (!ended || current || previous?.kind !== "catchup") return;
     progressRef.current = null;
-    completeProgress(current.id);
     leaveFinite();
-  }, [completeProgress, current, ended, leaveFinite]);
+  }, [current, ended, leaveFinite]);
 
   /**
    * Transport keys. Checklist 2.3 wants every playback button on the remote to work.
@@ -1909,6 +1979,7 @@ export function LiveScreen({
           currentRef.current = null;
           chrome.lowerBanner();
           closeDeck();
+          onPlaybackDrawerChange(null);
           revealPanel();
           break;
         /*
@@ -1959,6 +2030,7 @@ export function LiveScreen({
       leaveFinite,
       onFiniteReturn,
       onFiniteStep,
+      onPlaybackDrawerChange,
       openDeck,
       revealPanel,
       seekFiniteFromKey,
@@ -1968,6 +2040,51 @@ export function LiveScreen({
       t,
     ],
   );
+
+  /**
+   * The guide button: the programmes of whatever is being looked at, and away again.
+   *
+   * In the channel list that is the channel under the cursor, over a recording the channel it
+   * was recorded from, and otherwise the one playing.
+   */
+  const toggleGuide = useCallback(() => {
+    if (guideChannelId) {
+      closeGuide();
+      return;
+    }
+    const browsing = view === "panel";
+    const route = returnRoute.current;
+    const watched =
+      current?.mode === "live"
+        ? current.id
+        : current && route?.surface === "guide"
+          ? route.itemKey
+          : "";
+    const channel =
+      (browsing && pane === "list" ? column[index] : undefined) ??
+      channels.find((candidate) => candidate.id === watched);
+    if (!channel) return;
+    if (!hasProgrammeGuide(channel)) {
+      chrome.say(t("guide.empty"));
+      return;
+    }
+    // A drawer already on its way out is not what the guide should close to.
+    finishRailClose();
+    openGuideChannel(channel, "underneath");
+  }, [
+    channels,
+    chrome.say,
+    closeGuide,
+    column,
+    current,
+    finishRailClose,
+    guideChannelId,
+    index,
+    openGuideChannel,
+    pane,
+    t,
+    view,
+  ]);
 
   const onSharedKey = useCallback(
     (code: number, event: KeyboardEvent): boolean => {
@@ -1984,6 +2101,12 @@ export function LiveScreen({
 
       if (onTransport(code, event.repeat)) {
         event.preventDefault();
+        return true;
+      }
+
+      if (code === KEY.GUIDE || code === KEY.CHANNEL_LIST) {
+        event.preventDefault();
+        if (!event.repeat) toggleGuide();
         return true;
       }
 
@@ -2010,9 +2133,8 @@ export function LiveScreen({
       if (code === KEY.GREEN) {
         event.preventDefault();
         if (event.repeat) return true;
-        if (searching && pane === "rail") return true;
-        if (view === "panel" && guideChannel) favouriteCurrent(guideChannel);
-        else {
+        if (guideChannel) favouriteCurrent(guideChannel);
+        else if (!searching || pane !== "rail") {
           const playing =
             current?.mode === "live"
               ? channels.find((channel) => channel.id === current.id)
@@ -2114,6 +2236,7 @@ export function LiveScreen({
       results.matches,
       retryPlaylist,
       surface,
+      toggleGuide,
       playback,
       pane,
       searching,
@@ -2749,8 +2872,10 @@ export function LiveScreen({
     },
     [categoryResults.matches.length],
   );
+  // The guide may stand over the panel, which then keeps its place and gives up its cursor.
+  const panelFocused = inputEnabled && !guideChannel;
   const searchOnField =
-    inputEnabled && !navigationTransitionActive && pane === "list" && index === FIELD;
+    panelFocused && !navigationTransitionActive && pane === "list" && index === FIELD;
   const panelSearch = useMemo(
     () =>
       panelSearching
@@ -3066,7 +3191,7 @@ export function LiveScreen({
           /* Guide is available in its programme card only while the playing channel has
              programme data to open, the same rule the browser header uses. */
           hasGuide={
-            !!bannerChannel?.xtream &&
+            hasProgrammeGuide(bannerChannel) &&
             bannerGuide?.state === "loaded" &&
             bannerGuide.items.length > 0
           }
@@ -3091,6 +3216,7 @@ export function LiveScreen({
         playbackDrawer === "subtitles" ||
         playbackDrawer === "quality" ||
         playbackDrawer === "options") &&
+        !guideChannel &&
         !modal && (
           <PlaybackDrawer
             key={playbackDrawer}
@@ -3258,7 +3384,7 @@ export function LiveScreen({
           onBack={() => closeGuide()}
         >
           <GuideList
-            key={`${guideChannel.id}:${guide.items.map((item) => item.id).join(",")}`}
+            key={`${guideChannel.id}:${programmeIds}`}
             channel={guideChannel}
             guide={guide}
             index={guideIndex}
@@ -3318,7 +3444,7 @@ export function LiveScreen({
               <div className="live-search-entry">
                 <button
                   type="button"
-                  className={`btn tonal section-search ${inputEnabled && pane === "rail" && cursor === 0 ? "cursor" : ""}`}
+                  className={`btn tonal section-search ${panelFocused && pane === "rail" && cursor === 0 ? "cursor" : ""}`}
                   onPointerEnter={() => pointerOnly(() => focusSearchEntry(pane))}
                   onClick={openSectionSearch}
                 >
@@ -3358,7 +3484,7 @@ export function LiveScreen({
                     loading={loading}
                     allHidden={false}
                     emptyLabel={panelQuery.trim() ? t("playlist.noCategoryMatches") : ""}
-                    focused={inputEnabled && pane === "rail"}
+                    focused={panelFocused && pane === "rail"}
                     scale={scale}
                     onFocus={focusSearchCategory}
                     onSelect={pickSearchCategory}
@@ -3375,7 +3501,7 @@ export function LiveScreen({
                     cursor={cursor}
                     loading={loading}
                     allHidden={categories.length > 0 && !lists.length}
-                    focused={inputEnabled && pane === "rail"}
+                    focused={panelFocused && pane === "rail"}
                     scale={scale}
                     onFocus={focusCategory}
                     onSelect={pickCategory}
@@ -3389,7 +3515,7 @@ export function LiveScreen({
                   }
                   index={panelIndex}
                   loading={loading}
-                  focused={inputEnabled && pane === "list"}
+                  focused={panelFocused && pane === "list"}
                   holdActivity={listHolding}
                   playingId={told.current.playingId}
                   live={told.current.live}

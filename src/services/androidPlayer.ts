@@ -35,6 +35,7 @@ export class AndroidPlayer {
     startSeconds: number,
     quality: StreamQualityChoice = "adaptive",
     defaultQuality: StreamQualityMode = "adaptive",
+    recording = false,
   ): void {
     this.session = ++nextSession;
     this.position = null;
@@ -145,6 +146,7 @@ export class AndroidPlayer {
       startSeconds,
       quality,
       defaultQuality,
+      recording,
     });
   }
 

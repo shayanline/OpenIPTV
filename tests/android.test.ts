@@ -142,6 +142,14 @@ test("Android plays without an HTML video element and ignores events from the pr
   expect(events).toEqual([{ type: "playing" }]);
 });
 
+test("the native player is told which finite stream is a channel's recording", () => {
+  const player = makePlayer();
+  player.play({ ...request("http://provider.invalid/77?utc=1", "finite"), recording: true });
+  expect(latestPlay()).toMatchObject({ mode: "finite", recording: true });
+  player.play(request("http://provider.invalid/movie/77", "finite"));
+  expect(latestPlay()).toMatchObject({ mode: "finite", recording: false });
+});
+
 test("native finite playback reports a seekable clock and accepts the coordinated target", async () => {
   const player = makePlayer();
   player.play(request("http://provider.invalid/movie.mp4", "finite", 25));

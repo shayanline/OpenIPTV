@@ -70,6 +70,11 @@ src/
   types.ts                 Channel, and the shapes the parser produces
   meta.ts                  the repository URL, and the version Vite injects from package.json
   services/m3u.ts          playlist parser, tolerant of the ways M3U is abused
+  services/archive.ts      which recordings a playlist announces, and the address each plays from
+  services/xmltv.ts        XMLTV reader that takes the file in pieces and never holds it whole
+  services/guideBuilder.ts gzip, matching and packing of a guide into buckets, in or out of a worker
+  services/guide-worker.ts the thread that work runs on where the host allows one
+  services/playlistGuide.ts the guide of an M3U playlist: download, disk buckets and refresh
   services/lineup.ts       which lists exist, and where channel up and down land
   services/lineupProtocol.ts strict revision bound phone lineup queries and mutations
   services/search.ts       ranked matching over the whole playlist, capped per rank
@@ -90,7 +95,7 @@ src/
   services/capabilities.ts what the engine can actually do, measured rather than assumed
   services/metrics.ts      the measurements the stylesheet shares with the code
   services/store.ts        localStorage, for the short strings needed before first paint
-  services/disk.ts         IndexedDB, for playlists, Xtream catalogues and logos, on a 24 MB budget
+  services/disk.ts         IndexedDB, for playlists, catalogues, artwork and guides, on a budget per class
   services/personalDisk.ts durable personal lineup records without cache eviction
   services/idle.ts         work that must never be why a key press waits
   stores/channels.ts       provider loading, cache and account ownership
@@ -149,7 +154,7 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
 - **The cursor answers the press, the expensive work follows.** A fresh Live category press updates its channel column immediately, while held category repeats refresh it at most once every 150ms. TV Search keeps draft text separate from the applied query until Done or Enter confirms it. Desktop Live search waits 150ms before querying, while Movie and Series also provide an explicit Search action. An ordinary channel press commits after feedback can paint without waiting for release. Held channel repeats coalesce until release, with a 450ms fallback when no release arrives. Anything expensive added to a held key needs the same treatment.
 - **VOD category focus is immediate.** Catalogue replacement settles after 150ms, while normal poster requests wait for the usual 120ms poster permission. Only bounded preparation of the first 18 nearby posters in the committed grid window can begin before that permission. Each accepted vertical wheel gesture moves one item in linear order before the 120ms wheel guard begins.
 - **VOD never keeps a hidden provider connection.** Entering Movies or Series stops playback and releases the decoder, while returning to Live retunes the remembered channel through the playback controller.
-- **The 24 MiB disk cache has isolated classes.** Playlist and catalogue data use 12 MiB, poster derivatives use 8 MiB, and logo derivatives use 4 MiB. One class cannot evict another. Cache clearing never clears `openiptv-personal`.
+- **The 48 MiB disk cache has isolated classes.** Playlist and catalogue data use 12 MiB, poster derivatives use 8 MiB, logo derivatives use 4 MiB, and M3U programme guides use 24 MiB. One class cannot evict another. Cache clearing never clears `openiptv-personal`.
 - **Phone lineup state stays bounded and revision bound.** Ordinary remote snapshots contain only active lineup readiness and revision. Queries default to 50 items and reject limits above 100. Every cursor binds playlist, revision, scope, category, search and hidden inclusion. A stale page or mutation returns the current revision and a fresh bounded snapshot, while repeated mutation request identifiers return their first result.
 - **Television fault controls exist only in the simulator shim.** `window.__openiptvTvFaults` can control prepare completion, buffering, playhead progress, seeks, faults, Live windows and visibility after a harness opts in. Production code does not create this interface.
 - **Cached playlists are keyed by address**, not by playlist id, or editing a URL serves the
@@ -162,7 +167,7 @@ Break one of these and the app fails on hardware no test here owns. The reasonin
   restate it in prose. It was in three files and two of them were a year and an engine wrong.
 - **Nothing interprets playlist content.** Names, groups and languages appear exactly as the
   file writes them. No bundled channels, no analytics, no network calls beyond the playlist,
-  the streams, the logos and the daily update check. The update check fetches only
+  the programme guide it names, the streams, the logos and the daily update check. The update check fetches only
   `update.json` from GitHub Pages, sends no app data, and the viewer can turn it off. The app
   reports updates and links to where they are installed. It never downloads or installs a
   package itself.

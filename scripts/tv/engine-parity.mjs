@@ -96,6 +96,8 @@ const LAYOUT = [
   ".episode-list",
   ".episode-row",
   ".episode-row-content",
+  ".guide-drawer",
+  ".guide-programme",
 ];
 
 /**

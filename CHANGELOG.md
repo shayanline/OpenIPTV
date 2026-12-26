@@ -4,6 +4,9 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+- The remote's guide button, or the channel rocker pressed in, opens a channel's programme guide and closes it again. The guide also closes when a programme starts from the beginning.
+- M3U playlists show the programme guide named in their header, from plain or gzipped XMLTV files.
+- Finished programmes on M3U channels with recordings play from the start, on Flussonic servers and with the address patterns a playlist brings.
 - Samsung TVs now show embedded text subtitles in MP4 movies and episodes when the television lists the track but does not display it ([PR #106](https://github.com/shayanline/OpenIPTV/pull/106)).
 
 ## 2.3.4

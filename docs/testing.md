@@ -155,6 +155,7 @@ Add a row to the transition matrix in `tests/keyLaws.test.tsx` when introducing 
 |:--|:--|
 | `xtream` | Bounded provider responses, direct sources, generated addresses, seasons and episode identity. |
 | `library`, `personal`, `search` | Resource freshness, cancellation, synthetic categories, progress and ranked search. |
+| `xmltv`, `playlistGuide`, `archive` | XMLTV read in pieces, channel matching, the shared room for days, refresh and cancellation, and recording addresses. |
 | `disk`, `artwork`, `artwork-ui`, `logos` | Cache partitions, queue ownership, cancellation races, byte limits, bitmap disposal and backdrop leases. |
 | `workload`, `text`, `locale` | Adaptive capacity, frame sampling, deferred geometry, formatter reuse and language order. |
 | `windowed`, `vodNavigation` | Poster rows, pointer windows, mode memory, exact Back origins and wheel navigation. |
@@ -301,7 +302,7 @@ Use content whose owner permits playback, then record the television model, Tize
 3. Tune MPEG TS Live and confirm channel change, pause capability reporting and Stop behavior.
 4. Open one movie, quick seek while playing and paused, use the deck timeline, then Stop and confirm the launching Movie detail and cursor return.
 5. Open one Series episode, resume through Series Continue, start one selected episode from zero, then Stop and confirm the episode panel and cursor return.
-6. Open one catchup item from Guide, seek in both directions and confirm Back returns through the documented drawer origin.
+6. Open one catchup item from Guide, seek in both directions and confirm Back returns through the documented drawer origin. Repeat with an M3U playlist that names an XMLTV guide and announces recordings.
 7. Select between multiple audio tracks and confirm the chosen track persists only while the target supports the same identity.
 8. Select embedded subtitles, confirm cues render once inside the safe area, then choose Off and confirm the cue clears.
 9. Hold reported buffering past the compact status threshold and confirm recovery cause `reported-buffer` without a duplicate provider connection during the allowed refill interval.

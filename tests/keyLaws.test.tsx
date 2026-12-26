@@ -558,8 +558,6 @@ test("Catchup Details shows the programme without restarting playback", async ()
     },
     { interval: 10 },
   );
-  press(KEY.BACK);
-  await settle(180);
   press(KEY.ENTER);
   const starts = playCalls.length;
   fireEvent.click(screen.getByRole("button", { name: "Details" }));
