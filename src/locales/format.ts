@@ -25,23 +25,33 @@ export function formatTime(locale: Locale, value: Date): string {
   }
 }
 
-const dateTimeFormatters = new Map<Locale, Intl.DateTimeFormat>();
+function dateFormat(
+  options: Intl.DateTimeFormatOptions,
+  fallback: (value: Date) => string,
+): (locale: Locale, value: Date) => string {
+  const formatters = new Map<Locale, Intl.DateTimeFormat>();
+  return (locale, value) => {
+    try {
+      let formatter = formatters.get(locale);
+      if (!formatter) {
+        formatter = new Intl.DateTimeFormat(locale, options);
+        formatters.set(locale, formatter);
+      }
+      return formatter.format(value);
+    } catch {
+      return fallback(value);
+    }
+  };
+}
 
 /** Day, month and time without dateStyle, which Chromium 69 does not have. */
-export function formatDateTime(locale: Locale, value: Date): string {
-  try {
-    let formatter = dateTimeFormatters.get(locale);
-    if (!formatter) {
-      formatter = new Intl.DateTimeFormat(locale, {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      dateTimeFormatters.set(locale, formatter);
-    }
-    return formatter.format(value);
-  } catch {
-    return value.toLocaleString();
-  }
-}
+export const formatDateTime = dateFormat(
+  { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" },
+  (value) => value.toLocaleString(),
+);
+
+/** A day short enough for a list, with the weekday people actually remember it by. */
+export const formatDay = dateFormat(
+  { weekday: "short", day: "numeric", month: "numeric" },
+  (value) => value.toLocaleDateString(),
+);

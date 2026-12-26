@@ -2,7 +2,7 @@ import { DEFAULT_CATALOG, getCatalog } from "../locales";
 import type { Locale } from "../locales/registry";
 import type { MessageKey, MessageValues } from "../locales/types";
 
-export { formatDateTime, formatNumber, formatTime } from "../locales/format";
+export { formatDateTime, formatDay, formatNumber, formatTime } from "../locales/format";
 export {
   applyDocumentLocale,
   detectSystemLocale,

@@ -19,6 +19,13 @@ export const KEY = {
   BACK: 10009,
   CH_UP: 427,
   CH_DOWN: 428,
+  /**
+   * The guide button. Remotes with a key of that name send the first. On a Smart Remote it is
+   * the channel rocker pressed in, which Samsung's documentation does not describe and which
+   * owners report as the second, so both mean the same here.
+   */
+  GUIDE: 458,
+  CHANNEL_LIST: 10073,
   VOL_UP: 448,
   VOL_DOWN: 449,
   ESC: 27,
@@ -67,6 +74,7 @@ const NAMED_KEYS: Record<string, number> = {
   MediaFastForward: KEY.FORWARD,
   ChannelUp: KEY.CH_UP,
   ChannelDown: KEY.CH_DOWN,
+  Guide: KEY.GUIDE,
 };
 
 export function remoteKeyCode(event: {
@@ -110,6 +118,8 @@ export function remoteKeyCode(event: {
 const REGISTERED = [
   "ChannelUp",
   "ChannelDown",
+  "Guide",
+  "ChannelList",
   "MediaPlayPause",
   "MediaPlay",
   "MediaPause",

@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { GuideList } from "../src/components/GuideList";
 import { KEY } from "../src/hooks/useRemote";
 import { formatTime, translate } from "../src/services/locale";
 import type { ChannelGuide } from "../src/stores/library";
-import type { Channel, PlaybackTarget } from "../src/types";
-import { finishPlayback, mountApp, played, press, settle, XTREAM_SOURCE } from "./support/app";
+import type { Channel, MediaTrack, PlaybackTarget } from "../src/types";
+import {
+  finishPlayback,
+  mountApp,
+  panelOpen,
+  played,
+  press,
+  settle,
+  XTREAM_SOURCE,
+} from "./support/app";
 
 const GUIDE_CHANNEL: Channel = {
   id: "xtream:pl-1:live:1",
@@ -68,6 +77,7 @@ afterEach(() => {
 test("GuideList formats programme timestamps in the viewer locale and timezone", () => {
   const startTimestamp = 0;
   const stopTimestamp = 3600;
+  vi.setSystemTime(startTimestamp * 1000);
   render(
     <GuideList
       channel={GUIDE_CHANNEL}
@@ -98,10 +108,44 @@ test("GuideList formats programme timestamps in the viewer locale and timezone",
 
   expect(
     screen.getByText(
-      `${formatTime("en", new Date(startTimestamp * 1000))} to ${formatTime("en", new Date(stopTimestamp * 1000))}`,
+      `${formatTime("en", new Date(startTimestamp * 1000))} – ${formatTime("en", new Date(stopTimestamp * 1000))}`,
     ),
   ).toBeTruthy();
-  expect(document.body.textContent).not.toContain("23:15 to 23:45");
+  expect(document.body.textContent).not.toContain("23:15");
+});
+
+test("GuideList names the day of a programme from another day, and not of today's", () => {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const noon = today.getTime() / 1000;
+  const items = [noon - 2 * 86400, noon].map((startTimestamp, index) => ({
+    id: String(index),
+    title: `Show ${index}`,
+    description: "",
+    start: "",
+    end: "",
+    startTimestamp,
+    stopTimestamp: startTimestamp + 60,
+    archived: false,
+  }));
+  const { container } = render(
+    <GuideList
+      channel={GUIDE_CHANNEL}
+      guide={{ state: "loaded", items }}
+      index={0}
+      focused
+      scale={1}
+      onMove={() => {}}
+      onPlay={() => {}}
+      onRetry={() => {}}
+      onWheel={() => {}}
+    />,
+  );
+  const days = [...container.querySelectorAll(".guide-row")].map(
+    (row) => row.querySelector(".guide-day")?.textContent ?? "",
+  );
+  expect(days[0]).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/);
+  expect(days[1]).toBe("");
 });
 
 test("GuideList keeps every programme readable and only offers valid catchup", () => {
@@ -602,6 +646,447 @@ test("opening and returning from Guide preserves the live row", async () => {
   assert.equal(selected(), "Provider One");
 });
 
+describe.each([
+  ["Guide", KEY.GUIDE],
+  ["ChannelList", KEY.CHANNEL_LIST],
+])("the %s key", (_name, key) => {
+  const drawer = () => document.querySelector(".guide-drawer");
+
+  test("opens the programmes of the channel on screen, and puts them away", async () => {
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+    press(KEY.ENTER);
+    await settle(0);
+    press(key);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Morning News");
+    press(key);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(document.querySelector(".panel:not(.away)")).toBeNull();
+    expect(document.querySelector(".playback-deck")).toBeNull();
+  });
+
+  test("reaches a recording in three presses, and its list again from there", async () => {
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+    press(KEY.ENTER);
+    await settle(0);
+    press(key);
+    await settle(0);
+    press(KEY.UP);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(played[played.length - 1]).toContain("/timeshift/");
+    expect(drawer()).toBeNull();
+    const plays = played.length;
+    press(key);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Morning News");
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(played).toHaveLength(plays);
+  });
+
+  test("in the channel list shows the channel under the cursor", async () => {
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+    press(key);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Provider One");
+    press(KEY.BACK);
+    await settle(180);
+    expect(document.querySelector(".list .row.cursor .row-label")?.textContent).toBe(
+      "Provider One",
+    );
+  });
+
+  test("says so where a channel has no guide", async () => {
+    await mountApp("#EXTM3U\n#EXTINF:-1,Plain\nhttp://tv.example/plain.m3u8");
+    press(KEY.ENTER);
+    await settle(0);
+    press(key);
+    await settle(0);
+    expect(drawer()).toBeNull();
+    expect(document.body.textContent).toContain("No programme information is available.");
+  });
+});
+
+describe("around the guide key", () => {
+  const drawer = () => document.querySelector(".guide-drawer");
+  const listCursor = () =>
+    document.querySelector(".panel .list:not(.guide-list) .row.cursor .row-label")?.textContent;
+
+  /** Two categories of two channels, each with the programmes above. */
+  const mountTwoCategories = (answer: typeof xtreamFetch = xtreamFetch) =>
+    mountApp("", {
+      source: XTREAM_SOURCE,
+      fetchImplementation: async (input) => {
+        const action = new URL(String(input)).searchParams.get("action");
+        const channel = (stream_id: string, name: string, category_id: string) => ({
+          stream_id,
+          name,
+          category_id,
+          tv_archive_duration: 7,
+        });
+        const body =
+          action === "get_live_categories"
+            ? [
+                { category_id: "10", category_name: "News" },
+                { category_id: "11", category_name: "Sport" },
+              ]
+            : action === "get_live_streams"
+              ? [
+                  channel("1", "News One", "10"),
+                  channel("2", "News Two", "10"),
+                  channel("3", "Sport One", "11"),
+                  channel("4", "Sport Two", "11"),
+                ]
+              : null;
+        return body ? new Response(JSON.stringify(body)) : answer(input);
+      },
+    });
+
+  async function startRecording() {
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.UP);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(played[played.length - 1]).toContain("/timeshift/");
+    expect(drawer()).toBeNull();
+  }
+
+  test("a recording that plays to its end brings its programmes back", async () => {
+    await startRecording();
+    finishPlayback();
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Morning News");
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(panelOpen()).toBe(true);
+    expect(listCursor()).toBe("Provider One");
+  });
+
+  test("a recording that ends under its open programmes leaves the cursor where it is", async () => {
+    await startRecording();
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.DOWN);
+    const cursor = () => document.querySelector(".guide-row.cursor .row-label")?.textContent;
+    expect(cursor()).toBe("Weather");
+    finishPlayback();
+    await settle(0);
+    expect(cursor()).toBe("Weather");
+    press(KEY.BACK);
+    await settle(180);
+    expect(panelOpen()).toBe(true);
+  });
+
+  test("the first Back after a recording starts returns to its programmes", async () => {
+    await startRecording();
+    press(KEY.BACK);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Morning News");
+  });
+
+  test("Green adds the channel whose programmes are open over a recording", async () => {
+    await startRecording();
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.GREEN);
+    const personal = JSON.parse(localStorage.getItem("openiptv.personal") ?? "{}");
+    expect(personal.favourites).toHaveLength(1);
+  });
+
+  test("the guide leaves a search beneath it as it was, and has the only cursor", async () => {
+    await mountTwoCategories();
+    press(KEY.BLUE);
+    await settle(0);
+    const search = () => document.querySelector<HTMLInputElement>(".live-search-bar input");
+    fireEvent.change(search() as HTMLInputElement, { target: { value: "Sport" } });
+    await settle(300);
+    press(KEY.DOWN);
+    press(KEY.DOWN);
+    await settle(0);
+    expect(listCursor()).toBe("Sport Two");
+    press(KEY.GUIDE);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Sport Two");
+    expect(document.querySelectorAll(".list.focused")).toHaveLength(1);
+    press(KEY.GUIDE);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(search()?.value).toBe("Sport");
+    expect(listCursor()).toBe("Sport Two");
+  });
+
+  test("the guide opened in Favourites closes to Favourites", async () => {
+    await mountTwoCategories();
+    press(KEY.GREEN);
+    press(KEY.DOWN);
+    press(KEY.GREEN);
+    await settle(0);
+    press(KEY.LEFT);
+    press(KEY.UP);
+    await settle(200);
+    press(KEY.RIGHT);
+    press(KEY.DOWN);
+    await settle(0);
+    const heading = () => document.querySelector(".panel .list .panel-title")?.textContent;
+    expect([heading(), listCursor()]).toEqual(["Favourites", "News Two"]);
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.GUIDE);
+    await settle(180);
+    expect([heading(), listCursor()]).toEqual(["Favourites", "News Two"]);
+  });
+
+  test("the guide opened over the controls closes to them", async () => {
+    await mountApp("", { source: XTREAM_SOURCE, fetchImplementation: xtreamFetch });
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.RIGHT);
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    press(KEY.GUIDE);
+    await settle(0);
+    expect(drawer()).toBeTruthy();
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    expect(
+      document.querySelector(".playback-deck [data-selected]")?.getAttribute("data-control"),
+    ).toBe("play-pause");
+  });
+
+  test("the guide opened from the category rail closes to it", async () => {
+    await mountTwoCategories();
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.ENTER);
+    press(KEY.LEFT);
+    const railCursor = () =>
+      document.querySelector(".rail .row.cursor .row-label")?.textContent;
+    expect(railCursor()).toBe("News");
+    press(KEY.GUIDE);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("News One");
+    expect(document.querySelectorAll(".rail.focused, .list.focused")).toHaveLength(1);
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    press(KEY.DOWN);
+    expect(railCursor()).toBe("Sport");
+  });
+
+  test("the guide opened from the search field closes to it", async () => {
+    await mountTwoCategories();
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.ENTER);
+    press(KEY.BLUE);
+    await settle(0);
+    const search = document.querySelector<HTMLInputElement>(".live-search-bar input");
+    fireEvent.change(search as HTMLInputElement, { target: { value: "Sport" } });
+    await settle(300);
+    expect(document.activeElement === search).toBe(true);
+    press(KEY.GUIDE);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("News One");
+    expect(document.activeElement === search).toBe(false);
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(search?.value).toBe("Sport");
+    expect(document.activeElement === search).toBe(true);
+    expect(listCursor()).toBeUndefined();
+  });
+
+  test.each([
+    ["field", 0],
+    ["categories", 1],
+  ])("Green adds the guide's channel over the search %s", async (_origin, lefts) => {
+    await mountTwoCategories();
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.ENTER);
+    press(KEY.BLUE);
+    await settle(0);
+    const search = document.querySelector(".live-search-bar input") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "Sport" } });
+    await settle(300);
+    if (lefts) {
+      press(KEY.DOWN);
+      press(KEY.LEFT);
+    }
+    press(KEY.GUIDE);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("News One");
+    press(KEY.GREEN);
+    const personal = JSON.parse(localStorage.getItem("openiptv.personal") ?? "{}");
+    expect(personal.favourites).toHaveLength(1);
+    press(KEY.BACK);
+    await settle(180);
+    const cursors = document.querySelectorAll(
+      ".rail.focused .row.cursor, .list.focused .row.cursor",
+    );
+    expect(cursors).toHaveLength(1);
+  });
+
+  const options = () => document.querySelector(".playback-options");
+  /** Playing, with the guide opened over the choice of audio tracks. */
+  const openOverOptions = async () => {
+    const track = (engineIndex: number, language: string): MediaTrack => ({
+      id: language,
+      identity: language,
+      engineIndex,
+      kind: "audio",
+      label: language,
+      language,
+      selected: engineIndex === 0,
+    });
+    await mountApp("", {
+      source: XTREAM_SOURCE,
+      fetchImplementation: xtreamFetch,
+      playerTracks: [track(0, "en"), track(1, "de")],
+    });
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.RIGHT);
+    fireEvent.click(document.querySelector('[data-control="options"]') as Element);
+    await settle(0);
+    expect(options()).toBeTruthy();
+    press(KEY.GUIDE);
+    await settle(0);
+  };
+
+  test("Stop under the guide also closes the playback drawer beneath it", async () => {
+    await openOverOptions();
+    press(KEY.STOP);
+    await settle(0);
+    if (drawer()) press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(options()).toBeNull();
+    expect(document.querySelector(".panel")).toBeTruthy();
+  });
+
+  test("the guide opened over a playback drawer closes to it", async () => {
+    await openOverOptions();
+    expect(drawer()).toBeTruthy();
+    expect(options()).toBeNull();
+    press(KEY.BACK);
+    await settle(180);
+    expect(drawer()).toBeNull();
+    expect(options()).toBeTruthy();
+    // Pressed while that drawer is on its way out, there is only the deck to close to.
+    press(KEY.BACK);
+    press(KEY.GUIDE);
+    await settle(180);
+    press(KEY.BACK);
+    await settle(180);
+    expect(options()).toBeNull();
+    expect(document.querySelector(".playback-deck")).toBeTruthy();
+    // A recording started from the guide leaves nothing open over its picture.
+    fireEvent.click(document.querySelector('[data-control="options"]') as Element);
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.UP);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(played[played.length - 1]).toContain("/timeshift/");
+    expect(document.querySelector(".playback-drawer")).toBeNull();
+  });
+
+  test("the category of a recording found by search has the cursor on the way back", async () => {
+    await mountTwoCategories();
+    press(KEY.BLUE);
+    await settle(0);
+    const search = document.querySelector(".live-search-bar input") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "Sport" } });
+    await settle(300);
+    press(KEY.DOWN);
+    press(KEY.DOWN);
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.UP);
+    press(KEY.ENTER);
+    await settle(0);
+    expect(played[played.length - 1]).toContain("/timeshift/");
+    press(KEY.STOP);
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Sport Two");
+    press(KEY.BACK);
+    await settle(180);
+    expect(listCursor()).toBe("Sport Two");
+    press(KEY.LEFT);
+    expect(document.querySelector(".rail .row.cursor .row-label")?.textContent).toBe("Sport");
+  });
+
+  test("the pointer cannot reach the channels or the menu beneath the guide", async () => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync("src/styles/app.css", "utf8");
+    document.head.append(style);
+    try {
+      await mountTwoCategories();
+      const reached = () =>
+        [".panel .list .row", ".panel .rail .row", ".app-navigation-action"].map(
+          (part) => getComputedStyle(document.querySelector(part) as Element).pointerEvents,
+        );
+      expect(reached()).toEqual(["auto", "auto", "auto"]);
+      press(KEY.GUIDE);
+      await settle(0);
+      expect(reached()).toEqual(["none", "none", "none"]);
+      expect(
+        getComputedStyle(document.querySelector(".guide-row") as Element).pointerEvents,
+      ).toBe("auto");
+      press(KEY.BACK);
+      await settle(180);
+      expect(reached()).toEqual(["auto", "auto", "auto"]);
+    } finally {
+      style.remove();
+    }
+  });
+
+  test("a channel change leaves the open guide's request alone", async () => {
+    let answer = () => {};
+    await mountTwoCategories(async (input) => {
+      if (new URL(String(input)).searchParams.get("stream_id") === "4")
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+      return xtreamFetch(input);
+    });
+    press(KEY.ENTER);
+    await settle(0);
+    press(KEY.ENTER);
+    press(KEY.BLUE);
+    await settle(0);
+    const search = document.querySelector(".live-search-bar input") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "Sport" } });
+    await settle(300);
+    press(KEY.DOWN);
+    press(KEY.DOWN);
+    press(KEY.GUIDE);
+    await settle(0);
+    press(KEY.NEXT);
+    await settle();
+    expect(played[played.length - 1]).toContain("/2.m3u8");
+    await act(async () => answer());
+    await settle(0);
+    expect(drawer()?.textContent).toContain("Morning News");
+    const { useLibrary } = await import("../src/stores/library");
+    const playing = () => useLibrary.getState().guideFor("xtream:pl-1:live:2").state;
+    expect(playing()).toBe("empty");
+    press(KEY.BACK);
+    await settle(180);
+    expect(playing()).toBe("loaded");
+  });
+});
+
 /*
  * Catchup started from the Guide has no finite return route, so leaving it must still
  * release the playback drawer it was reading through: the information dialog goes, the
@@ -616,19 +1101,18 @@ test.each(["stop", "ended"] as const)(
     await settle(0);
     await openGuideViaDeck();
 
-    /* Into the archived programme, then back out to the deck the Guide was opened from. */
+    /* Into the archived programme, which leaves the picture clear, then to its deck. */
     press(KEY.UP);
     press(KEY.ENTER);
     await settle(0);
     expect(played[played.length - 1]).toContain("/timeshift/");
-    press(KEY.BACK);
+    expect(document.querySelector(".guide-drawer")).toBeNull();
+    press(KEY.ENTER);
     await settle(180);
     expect(document.querySelector(".playback-deck")).toBeTruthy();
 
     /* Deck to Details over the finite catchup picture. */
-    press(KEY.LEFT);
-    await settle(0);
-    press(KEY.ENTER);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     await settle(0);
     const details = document.querySelector(".playback-details");
     expect(details).toBeTruthy();

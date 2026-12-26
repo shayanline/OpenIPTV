@@ -5,18 +5,9 @@ import { useViewport } from "../hooks/useViewport";
 import { useNavigableWindow } from "../hooks/useWindowed";
 import type { ChannelGuide } from "../stores/library";
 import type { Channel } from "../types";
+import { Icon } from "./Icon";
 import { ScrollIndicator } from "./ScrollIndicator";
 import { Text } from "./Text";
-
-const programmeTime = (
-  startTimestamp: number | undefined,
-  stopTimestamp: number | undefined,
-  time: (value: Date) => string,
-) =>
-  [startTimestamp, stopTimestamp]
-    .filter((value): value is number => value !== undefined)
-    .map((value) => time(new Date(value * 1000)))
-    .join(" to ");
 
 export interface GuideListProps {
   channel: Channel;
@@ -46,7 +37,7 @@ export const GuideList = memo(function GuideList({
   onRetry,
   onWheel,
 }: GuideListProps) {
-  const { t, time } = useLocale();
+  const { t, time, day } = useLocale();
   const pointerMode = usePointerInput();
   const [hovered, setHovered] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -61,10 +52,21 @@ export const GuideList = memo(function GuideList({
         programme.startTimestamp <= now &&
         programme.stopTimestamp > now,
     )?.id ?? guide.current?.id;
+  const today = new Date(now * 1000).toDateString();
   const rows = [];
   for (let i = win.start; i < win.end; i++) {
     const programme = guide.items[i];
     const current = programme.id === currentId;
+    /* A guide with recordings runs back over days, where a time alone names several rows. The
+       day then takes the end's place, since the column holds two lines. */
+    const started =
+      programme.startTimestamp === undefined
+        ? undefined
+        : new Date(programme.startTimestamp * 1000);
+    const otherDay = !!started && !current && started.toDateString() !== today;
+    const times = started ? [time(started)] : [];
+    if (!otherDay && programme.stopTimestamp !== undefined)
+      times.push(time(new Date(programme.stopTimestamp * 1000)));
     const labelActive = pointerMode ? hovered === i % win.slots : focused && i === index;
     rows.push(
       <div
@@ -84,7 +86,8 @@ export const GuideList = memo(function GuideList({
       >
         <div className="guide-programme">
           <span className="guide-time">
-            {programmeTime(programme.startTimestamp, programme.stopTimestamp, time)}
+            {times.join(" \u2013 ")}
+            {otherDay && <span className="guide-day">{day(started)}</span>}
           </span>
           <span className="guide-copy">
             <span className="guide-title-line">
@@ -107,8 +110,13 @@ export const GuideList = memo(function GuideList({
           </span>
         </div>
         {programme.target && (
-          <button type="button" className="btn tonal guide-play" onClick={() => onPlay(i)}>
-            {t("guide.playFromStart")}
+          <button
+            type="button"
+            className="btn tonal guide-play"
+            aria-label={t("guide.playFromStart")}
+            onClick={() => onPlay(i)}
+          >
+            <Icon name="play" />
           </button>
         )}
       </div>,
