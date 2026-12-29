@@ -662,6 +662,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           seekInFlight.current?.target ??
           parts.current.position;
         seenPicture.current = false;
+        parts.current.bufferedPercent = null;
         parts.current.phase = "connecting";
         const target = currentRef.current;
         const opened = {
@@ -918,6 +919,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           originalUrl: target.url,
           request,
           segmentSeconds: request.segmentSeconds,
+          allowVideoFallback:
+            (target.kind === "movie" || target.kind === "episode") && onTizen() && !onAndroid(),
           compatibility: target.mode === "live" && compatRef.current,
           continuousReconnect: continuousRef.current,
         });

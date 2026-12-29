@@ -321,6 +321,8 @@ Held navigation keeps idle category and artwork preparation deferred even when a
 
 ### Native browser playback
 
+Samsung movies and episodes start on AVPlay. After an eligible startup timeout or connection failure, provider failover takes priority. Before the first picture, recovery may then release AVPlay and open the same address and position once through a native video element. It uses ordinary media loading without a CORS probe, so some embedded tracks may be unavailable. An unsuccessful video start returns delayed retries to AVPlay. The next selection starts on AVPlay regardless of the previous engine. Live TV, catch-up, explicit HTTP errors and failures after the first picture do not trigger this switch.
+
 Browser native playback requests anonymous CORS access because cross origin media otherwise hides embedded text tracks. A startup access failure retries once without CORS so providers that permit ordinary video playback can still play. Native track discovery refreshes at metadata, data readiness, canplay and playing events, rebinding listeners if the browser replaces its track lists. Browsers may still omit embedded tracks for unsupported containers or codecs. Playback information identifies native file playback separately from native HLS.
 
 ### Stream quality

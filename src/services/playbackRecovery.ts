@@ -54,6 +54,8 @@ export interface RecoverySession {
   /** The open request an ordinary reopen uses. */
   request: PlayerOpenRequest;
   segmentSeconds: number;
+  /** The platform can open this on-demand item with its video element. */
+  allowVideoFallback?: boolean;
   /** Whether compatibility diagnosis is enabled for this session. */
   compatibility: boolean;
   /** Whether the viewer has asked live channels to keep reconnecting. */
@@ -175,6 +177,7 @@ export class PlaybackRecoveryCoordinator {
   private compatibilityTried = new Set<string>();
   private fallbackTried = new Set<string>();
   private streamFallbackTried = false;
+  private videoFallbackTried = false;
 
   private startupTimer: number | undefined;
   private statusTimer: number | undefined;
@@ -352,6 +355,23 @@ export class PlaybackRecoveryCoordinator {
         return;
       }
     }
+    // Keep provider failover first. Only switch engines before the first picture,
+    // with the same URL and resume point, never in response to an HTTP refusal.
+    if (
+      session.allowVideoFallback &&
+      !this.hasPlayed &&
+      !this.videoFallbackTried &&
+      /TIMEOUT|CONNECTION_FAILED|NETWORK/i.test(this.faultCode ?? "") &&
+      !/\b[45]\d\d\b/.test(this.faultCode ?? "")
+    ) {
+      this.videoFallbackTried = true;
+      this.currentRequest = { ...session.request, videoFallback: true };
+      this.stage = "reopen";
+      this.statusVisible = true;
+      this.emit();
+      this.reopen(this.currentRequest);
+      return;
+    }
     if (
       session.compatibility &&
       policy.compatibility &&
@@ -433,6 +453,8 @@ export class PlaybackRecoveryCoordinator {
    * per second, while a reported HTTP 429 retains its longer backoff deadline.
    */
   private scheduleRetry(session: RecoverySession) {
+    // If video never started, spend the ordinary retry budget on the original engine.
+    if (!this.hasPlayed && this.currentRequest?.videoFallback) this.currentRequest = session.request;
     const continuous = session.continuousReconnect;
     if (!continuous && this.attempt >= RETRY_DELAYS_MS.length) {
       this.stage = "terminal";
@@ -503,6 +525,7 @@ export class PlaybackRecoveryCoordinator {
     this.usingRepair =
       session.request.browserRepair || session.request.url !== session.originalUrl;
     this.streamFallbackTried = false;
+    this.videoFallbackTried = false;
     this.armStartup();
     if (!hasPlayed) this.armStatusDelay();
     this.emit();

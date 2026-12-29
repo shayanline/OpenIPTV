@@ -483,6 +483,53 @@ test("the TV path is taken when AVPlay is present", () => {
   assert.equal(onTizen(), true);
 });
 
+test("a Tizen file fallback releases AVPlay, owns the video and retires it before Live", async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  try {
+    const request = finiteRequest("https://media.invalid/episode.mp4", { startSeconds: 25 });
+    player.play(request);
+    const old = av.listener;
+    const ready = av.prepared;
+    expect(document.querySelector("video.video")).toBeNull();
+    player.play({ ...request, videoFallback: true });
+    expect(av.calls).toContain("close");
+    const video = document.querySelector<HTMLVideoElement>("video.video")!;
+    expect(video.src).toBe(request.url);
+    expect(video.currentTime).toBe(25);
+    expect(video.hasAttribute("crossorigin")).toBe(false);
+    expect(play).toHaveBeenCalledOnce();
+    const count = events.length;
+    old?.onerror("PLAYER_ERROR_CONNECTION_FAILED");
+    ready?.fail({ name: "TimeoutError" });
+    expect(events).toHaveLength(count);
+    video.dispatchEvent(new Event("playing"));
+    expect(player.getStats().engine).toBe("Native video");
+    expect(player.pause()).toBe(true);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(await player.seekTo(42)).toBe(true);
+    expect(player.getPosition()).toBe(42);
+    expect(player.resumePlayback()).toBe(true);
+    expect(play).toHaveBeenCalledTimes(2);
+    player.play(liveRequest());
+    expect(video.isConnected).toBe(false);
+    expect(video.hasAttribute("src")).toBe(false);
+    expect(load).toHaveBeenCalledOnce();
+    expect(player.getStats().engine).toBe("AVPlay");
+    expect(av.calls).toContain("open:http://example.invalid/a.m3u8");
+    const liveCount = events.length;
+    video.dispatchEvent(new Event("error"));
+    video.dispatchEvent(new Event("ended"));
+    expect(events).toHaveLength(liveCount);
+  } finally {
+    player.stop();
+    play.mockRestore();
+    pause.mockRestore();
+    load.mockRestore();
+  }
+});
+
 test("starting a channel calls AVPlay in the order its states require", () => {
   player.play(liveRequest());
 
