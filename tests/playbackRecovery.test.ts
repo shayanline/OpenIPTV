@@ -812,3 +812,121 @@ describe("cancellation", () => {
     expect(h.states.length).toBe(statesBefore);
   });
 });
+
+describe("moving an on-demand title from AVPlay to video", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const setup = (extra: Partial<RecoverySession> = {}) => {
+    const opened: PlayerOpenRequest[] = [];
+    const outcomes: boolean[] = [];
+    let position: number | null = null;
+    let moving = false;
+    const ticker = setInterval(() => {
+      if (moving) position = (position ?? 0) + 0.25;
+    }, 250);
+    const coordinator = new PlaybackRecoveryCoordinator({
+      clock: () => ({ position }) as PlaybackClock,
+      warmRecover: () => false,
+      diagnose: async () => null,
+      fallback: () => null,
+      reopen: (request) => {
+        opened.push(request);
+        return request;
+      },
+      videoOutcome: (_session, worked) => outcomes.push(worked),
+      suspend: () => {},
+      restore: () => true,
+      emit: () => {},
+    });
+    coordinator.select(session("vod", { allowVideoFallback: true, compatibility: false, ...extra }));
+    const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const play = () => {
+      coordinator.playing();
+      moving = true;
+    };
+    const refill = async () => {
+      moving = false;
+      coordinator.bufferingStarted();
+      await wait(1000);
+      coordinator.bufferingEnded();
+      moving = true;
+    };
+    return {
+      coordinator, opened, outcomes, wait, play, refill,
+      jump: (to: number) => { position = to; },
+      done: () => { clearInterval(ticker); coordinator.dispose(); },
+    };
+  };
+
+  test("a playing report without a moving playhead does not hold the switch back", async () => {
+    const h = setup();
+    h.coordinator.bufferingStarted();
+    h.coordinator.playing();
+    h.jump(25);
+    await h.wait(5000);
+    expect(h.opened.map((r) => !!r.videoFallback)).toEqual([true]);
+    h.done();
+  });
+
+  test("a title that plays smoothly stays on AVPlay", async () => {
+    const h = setup();
+    await h.wait(3000);
+    h.play();
+    await h.wait(120_000);
+    expect(h.opened).toEqual([]);
+    h.done();
+  });
+
+  test("two refills within a minute move it, one does not", async () => {
+    const h = setup();
+    h.play();
+    await h.wait(12_000);
+    await h.refill();
+    await h.wait(70_000);
+    await h.refill();
+    await h.wait(5000);
+    expect(h.opened).toEqual([]);
+    await h.refill();
+    await h.wait(1000);
+    expect(h.opened.map((r) => !!r.videoFallback)).toEqual([true]);
+    h.coordinator.playing();
+    expect(h.outcomes).toEqual([true]);
+    h.done();
+  });
+
+  test("refills around a seek and time spent paused do not count", async () => {
+    const h = setup();
+    h.play();
+    await h.wait(12_000);
+    for (let i = 0; i < 3; i++) {
+      h.coordinator.seeking(true);
+      h.coordinator.seeking(false);
+      await h.refill();
+    }
+    expect(h.opened).toEqual([]);
+    h.done();
+    const paused = setup();
+    paused.coordinator.paused(true);
+    await paused.wait(10_000);
+    expect(paused.opened).toEqual([]);
+    paused.done();
+  });
+
+  test("an unsupported file moves at once, an HTTP refusal and Live never do", async () => {
+    const file = setup();
+    file.coordinator.fault("PLAYER_ERROR_NOT_SUPPORTED_FILE", null, "engine-media");
+    await file.wait(1000);
+    expect(file.opened.map((r) => !!r.videoFallback)).toEqual([true]);
+    file.done();
+    const refused = setup();
+    refused.coordinator.fault("PLAYER_ERROR_CONNECTION_FAILED (http 403)", null, "engine-network");
+    await refused.wait(6000);
+    expect(refused.opened.some((r) => r.videoFallback)).toBe(false);
+    refused.done();
+    const live = setup({ allowVideoFallback: false });
+    await live.wait(60_000);
+    expect(live.opened.some((r) => r.videoFallback)).toBe(false);
+    live.done();
+  });
+});

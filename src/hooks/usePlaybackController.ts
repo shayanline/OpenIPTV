@@ -29,6 +29,7 @@ import {
 } from "../services/playbackRecovery";
 import { trackForSelection } from "../services/playbackTracks";
 import { platform } from "../services/tvPlatform";
+import { prefersVideo, rememberVideo } from "../services/videoPreference";
 import {
   flushPlaybackTrackChoices,
   playbackTrackChoices,
@@ -677,6 +678,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         open(opened);
         return opened;
       },
+      videoOutcome: (session, worked) => rememberVideo(session.target, worked),
       suspend,
       restore,
       emit: (state) => {
@@ -913,19 +915,22 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
           reopenOnVisible.current = target;
           return;
         }
+        const allowVideoFallback =
+          (target.kind === "movie" || target.kind === "episode") && onTizen() && !onAndroid();
+        const startWithVideo = allowVideoFallback && prefersVideo(target);
         coordinator.current.select({
           key: keyOf(target),
           target,
           originalUrl: target.url,
           request,
           segmentSeconds: request.segmentSeconds,
-          allowVideoFallback:
-            (target.kind === "movie" || target.kind === "episode") && onTizen() && !onAndroid(),
+          allowVideoFallback,
+          startWithVideo,
           compatibility: target.mode === "live" && compatRef.current,
           continuousReconnect: continuousRef.current,
         });
         coordinator.current.paused(!playingIntent.current);
-        open(request);
+        open(startWithVideo ? { ...request, videoFallback: true } : request);
       };
 
       if (target.mode === "finite" || !compatRef.current) {

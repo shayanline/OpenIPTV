@@ -341,7 +341,7 @@ test("a silent Samsung episode tries video once and retains the resume point", a
   const { result } = mount();
   act(() => result.current.start(episode));
   const player = playerMock.instances[0];
-  await act(async () => vi.advanceTimersByTimeAsync(29_999));
+  await act(async () => vi.advanceTimersByTimeAsync(4_999));
   expect(player.play).toHaveBeenCalledOnce();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(player.play.mock.calls[1][0]).toMatchObject({
@@ -356,6 +356,30 @@ test("a silent Samsung episode tries video once and retains the resume point", a
   expect(player.play.mock.calls[2][0].videoFallback).toBeFalsy();
   await act(async () => vi.advanceTimersByTimeAsync(40_000));
   expect(player.play.mock.calls.filter(([request]) => request.videoFallback)).toHaveLength(1);
+});
+
+test("a title that played in video starts there next time, until video fails", async () => {
+  localStorage.removeItem("openiptv.videoEngine");
+  playerMock.tizen = true;
+  const { result } = mount();
+  act(() => result.current.start(episode));
+  const player = playerMock.instances[0];
+  expect(player.play.mock.calls[0][0].videoFallback).toBeFalsy();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  act(() => player.emit({ type: "playing" }));
+  act(() => result.current.start(movie));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
+  act(() => result.current.start(episode));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBe(true);
+  expect(localStorage.getItem("openiptv.videoEngine")).not.toContain("http");
+  await act(async () => {
+    player.emit({ type: "error", code: "VIDEO_FALLBACK_FAILED", warmKind: null });
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
+  act(() => result.current.start(movie));
+  act(() => result.current.start(episode));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
 });
 
 test("the alternate provider precedes Samsung video and a new selection starts on AVPlay", async () => {
@@ -386,7 +410,6 @@ test.each([
   [true, "PLAYER_ERROR_CONNECTION_FAILED (http 403)", false],
   [true, "PLAYER_ERROR_CONNECTION_FAILED (http 429)", false],
   [true, "PLAYER_ERROR_CONNECTION_FAILED (http 503)", false],
-  [true, "PLAYER_ERROR_NOT_SUPPORTED_FILE", false],
   [true, "PLAYER_ERROR_CONNECTION_FAILED", true],
   [false, "PLAYER_ERROR_CONNECTION_FAILED", false],
 ] as const)("video fallback exclusions: Tizen %s, %s, started %s", async (tizen, code, started) => {
