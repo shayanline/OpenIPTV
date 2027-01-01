@@ -31,7 +31,8 @@ import {
   type XtreamSession,
   type XtreamStreamUrls,
 } from "../services/xtream";
-import type { Channel, PlaybackProgressSeed, PlaybackTarget } from "../types";
+import { loadXmltvIndex } from "../services/xmltvLoader";
+import type { Channel, PlaybackProgressSeed, PlaybackTarget, XmltvSource } from "../types";
 import { searchVodItems, type SearchResults } from "../services/search";
 import type { Playlist } from "./settings";
 import {
@@ -106,7 +107,12 @@ export interface ChannelGuide extends LibraryList<GuideProgramme> {
   current?: GuideProgramme;
   next?: GuideProgramme;
   fetchedAt?: number;
+  xmltvSource?: XmltvSource;
 }
+
+export const guideAt = (guides: Record<string, ChannelGuide>, channelId: string) =>
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: Chromium 69 has no Object.hasOwn.
+  Object.prototype.hasOwnProperty.call(guides, channelId) ? guides[channelId] : undefined;
 
 interface LibraryState {
   playlistId: string;
@@ -229,6 +235,7 @@ const indexItemsByCategory = (items: readonly LibraryItem[]) => {
 };
 
 let selected: Playlist | undefined;
+let guidePlaylist: Playlist | undefined;
 let generation = 0;
 const controllers = new Set<AbortController>();
 const requests = new Map<string, Promise<void>>();
@@ -241,6 +248,72 @@ const sessionRequests = new Map<string, Promise<XtreamSession>>();
 let sessionController: AbortController | undefined;
 let guideController: AbortController | undefined;
 let guideChannelId = "";
+
+type XmltvGuideCache = {
+  source: XmltvSource;
+  active: boolean;
+  request?: {
+    controller: AbortController;
+    index: ReturnType<typeof loadXmltvIndex>;
+    fetchedAt?: number;
+  };
+};
+const xmltvCaches = new Map<XmltvSource, XmltvGuideCache>();
+const xmltvGuideRequests = new Map<
+  string,
+  { controller: AbortController; cache: XmltvGuideCache }
+>();
+
+function xmltvCacheFor(source: XmltvSource) {
+  const cache = xmltvCaches.get(source) ?? { source, active: true };
+  xmltvCaches.delete(source);
+  xmltvCaches.set(source, cache);
+  if (xmltvCaches.size > 4) {
+    const oldest = xmltvCaches.values().next().value;
+    if (oldest) {
+      oldest.active = false;
+      oldest.request?.controller.abort();
+      xmltvCaches.delete(oldest.source);
+    }
+  }
+  return cache;
+}
+
+async function xmltvIndexFor(cache: XmltvGuideCache, key: string, retry: boolean) {
+  if (retry && cache.request?.fetchedAt !== undefined) cache.request = undefined;
+  while (cache.active) {
+    let request = cache.request;
+    if (
+      !request ||
+      (request.fetchedAt !== undefined && Date.now() - request.fetchedAt > GUIDE_TTL_MS)
+    ) {
+      const controller = new AbortController();
+      const index = loadXmltvIndex(cache.source, controller.signal, [key]);
+      request = { controller, index };
+      cache.request = request;
+      const owned = request;
+      void index.then(
+        () => {
+          owned.fetchedAt = Date.now();
+        },
+        () => {
+          if (cache.request === owned) cache.request = undefined;
+        },
+      );
+    }
+    const result = await request.index;
+    if (!cache.active) break;
+    if (result.omitted.has(key)) {
+      // A bounded shared index must not permanently exclude a channel the viewer selects.
+      if (cache.request === request) cache.request = undefined;
+      continue;
+    }
+    const items = result.index.get(key);
+    if (!items && result.failedFeeds) throw new Error("Playlist guide is unavailable");
+    return items ?? [];
+  }
+  throw new Error("Playlist guide is unavailable");
+}
 
 const selectionKey = (playlist: Playlist) => `${playlist.id}:v${playlist.sourceVersion}`;
 const cachePrefix = (playlist: Playlist) => `xtream:${playlist.id}:v${playlist.sourceVersion}`;
@@ -457,6 +530,13 @@ function abortRequests() {
   guideController?.abort();
   guideController = undefined;
   guideChannelId = "";
+  for (const cache of xmltvCaches.values()) {
+    cache.active = false;
+    cache.request?.controller.abort();
+  }
+  xmltvCaches.clear();
+  for (const request of xmltvGuideRequests.values()) request.controller.abort();
+  xmltvGuideRequests.clear();
   for (const controller of controllers) controller.abort();
   controllers.clear();
   for (const cancel of idleRefreshes.values()) cancel();
@@ -868,9 +948,10 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   selectPlaylist(playlist) {
     const nextKey = playlist ? selectionKey(playlist) : "";
-    const currentKey = selected ? selectionKey(selected) : "";
+    const currentKey = guidePlaylist ? selectionKey(guidePlaylist) : "";
     if (nextKey === currentKey) return;
     abortRequests();
+    guidePlaylist = playlist;
     selected = playlist?.source.kind === "xtream" ? playlist : undefined;
     set({
       playlistId: selected?.id ?? "",
@@ -1608,39 +1689,69 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   },
 
   async loadGuide(channel) {
-    const playlist = selected;
-    const metadata = channel.xtream;
-    if (!playlist || !metadata || metadata.playlistId !== playlist.id) return;
-    const held = get().guides[channel.id];
+    const playlist = guidePlaylist;
+    if (!playlist) return;
+    const metadata =
+      playlist.source.kind === "xtream" && channel.xtream?.playlistId === playlist.id
+        ? channel.xtream
+        : undefined;
+    const xmltv =
+      playlist.source.kind === "m3u" && channel.xmltv?.source.playlistUrl === playlist.source.url
+        ? channel.xmltv
+        : undefined;
+    if (!metadata && !xmltv) return;
+    const previous = guideAt(get().guides, channel.id);
+    const held = !xmltv || previous?.xmltvSource === xmltv.source ? previous : undefined;
     if (held?.fetchedAt && Date.now() - held.fetchedAt <= GUIDE_TTL_MS) return;
-    if (guideChannelId === channel.id && guideController) return;
+    const cache = xmltv && xmltvCacheFor(xmltv.source);
+    if (cache && xmltvGuideRequests.get(channel.id)?.cache === cache) return;
 
-    if (guideController) {
-      guideController.abort();
-      const abandoned = get().guides[guideChannelId];
-      if (abandoned?.state === "loading") {
-        set({ guides: { ...get().guides, [guideChannelId]: emptyGuide() } });
-      }
-    }
     const controller = new AbortController();
-    guideController = controller;
-    guideChannelId = channel.id;
+    if (cache) {
+      xmltvGuideRequests.get(channel.id)?.controller.abort();
+      xmltvGuideRequests.set(channel.id, { controller, cache });
+    }
+    if (metadata) {
+      if (guideChannelId === channel.id && guideController) return;
+      if (guideController) {
+        guideController.abort();
+        const abandoned = guideAt(get().guides, guideChannelId);
+        if (abandoned?.state === "loading") {
+          set({ guides: { ...get().guides, [guideChannelId]: emptyGuide() } });
+        }
+      }
+      guideController = controller;
+      guideChannelId = channel.id;
+    }
     const owned = generation;
+    const ownsGuide = () =>
+      !controller.signal.aborted &&
+      owned === generation &&
+      (!cache || xmltvGuideRequests.get(channel.id)?.controller === controller);
+    const guideSource = xmltv ? { xmltvSource: xmltv.source } : {};
     set({
       guides: {
         ...get().guides,
-        [channel.id]: { state: "loading", items: held?.items ?? [] },
+        [channel.id]: { state: "loading", items: held?.items ?? [], ...guideSource },
       },
     });
     try {
-      const session = await sessionFor(playlist);
-      if (controller.signal.aborted || owned !== generation) return;
-      const programmes = await loadXtreamGuide(session, metadata.streamId, controller.signal);
-      if (controller.signal.aborted || owned !== generation) return;
+      let session: XtreamSession | undefined;
+      let programmes: XtreamProgramme[];
+      if (xmltv && cache) {
+        programmes = await xmltvIndexFor(cache, xmltv.key, held?.state === "failed");
+      } else if (metadata) {
+        session = await sessionFor(playlist);
+        if (!ownsGuide()) return;
+        programmes = await loadXtreamGuide(session, metadata.streamId, controller.signal);
+      } else {
+        return;
+      }
+      if (!ownsGuide()) return;
       const now = Math.floor(Date.now() / 1000);
       const items: GuideProgramme[] = programmes
         .map((programme) => {
-          const target = catchupTarget(playlist, session, channel, programme, now);
+          const target = session && catchupTarget(playlist, session, channel, programme, now);
           return target ? { ...programme, target } : programme;
         })
         .sort(
@@ -1671,19 +1782,22 @@ export const useLibrary = create<LibraryState>((set, get) => ({
             ...(current ? { current } : {}),
             ...(next ? { next } : {}),
             fetchedAt: Date.now(),
+            ...guideSource,
           },
         },
       });
     } catch (error) {
-      if (!controller.signal.aborted && owned === generation) {
+      if (ownsGuide()) {
         set({
           guides: {
             ...get().guides,
-            [channel.id]: { state: "failed", items: [], error: message(error) },
+            [channel.id]: { state: "failed", items: [], error: message(error), ...guideSource },
           },
         });
       }
     } finally {
+      if (xmltvGuideRequests.get(channel.id)?.controller === controller)
+        xmltvGuideRequests.delete(channel.id);
       if (guideController === controller) {
         guideController = undefined;
         guideChannelId = "";
@@ -1692,7 +1806,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   },
 
   guideFor(channelId) {
-    return get().guides[channelId] ?? emptyGuide();
+    return guideAt(get().guides, channelId) ?? emptyGuide();
   },
 
   async retry(frameKey) {
@@ -1743,6 +1857,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 
   clear() {
     abortRequests();
+    guidePlaylist = undefined;
     selected = undefined;
     set({
       playlistId: "",

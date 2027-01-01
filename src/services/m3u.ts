@@ -1,4 +1,4 @@
-import type { Channel } from "../types";
+import type { Channel, XmltvChannel } from "../types";
 import { createWorkSlicer } from "./slices";
 
 /**
@@ -39,8 +39,8 @@ export function sourceFingerprint(
   return `${fnv1a(bytes, 0x811c9dc5)}${fnv1a(bytes, 0x9e3779b9)}`;
 }
 
-export function parseM3U(text: string): Channel[] {
-  const parser = m3uParser();
+export function parseM3U(text: string, playlistUrl?: string): Channel[] {
+  const parser = m3uParser(playlistUrl);
   for (const raw of text.split(/\r?\n/)) parser.consume(raw);
   return parser.channels;
 }
@@ -55,8 +55,9 @@ export function parseM3U(text: string): Channel[] {
 export async function parseM3UInSlices(
   text: string,
   cancelled: () => boolean = () => false,
+  playlistUrl?: string,
 ): Promise<Channel[] | null> {
-  const parser = m3uParser();
+  const parser = m3uParser(playlistUrl);
   const slicer = createWorkSlicer();
   for (const raw of text.split(/\r?\n/)) {
     parser.consume(raw);
@@ -68,9 +69,59 @@ export async function parseM3UInSlices(
   return cancelled() ? null : parser.channels;
 }
 
-function m3uParser() {
+function attributes(text: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  ATTRS.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  // biome-ignore lint/suspicious/noAssignInExpressions: This engine does not have matchAll.
+  while ((match = ATTRS.exec(text)) !== null) {
+    attrs[match[1].toLowerCase()] = match[3] ?? match[4] ?? "";
+  }
+  return attrs;
+}
+
+function guideUrls(attrs: Record<string, string>, playlistUrl?: string): string[] {
+  const urls = new Set<string>();
+  for (const key of ["url-tvg", "x-tvg-url"]) {
+    for (const value of (attrs[key] ?? "").split(",")) {
+      if (!value.trim()) continue;
+      try {
+        const url = new URL(value.trim(), playlistUrl);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+        url.hash = "";
+        urls.add(url.href);
+        if (urls.size === 4) return Array.from(urls);
+      } catch {
+        // Broken optional guide metadata does not invalidate the playlist.
+      }
+    }
+  }
+  return Array.from(urls);
+}
+
+function guideShift(value: string | undefined): number | undefined {
+  if (!value || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return undefined;
+  const seconds = Math.round(Number(value) * 3600);
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
+function m3uParser(playlistUrl?: string) {
   const channels: Channel[] = [];
-  let pending: Partial<Channel> | null = null;
+  let pending:
+    | (Partial<Channel> & { guideName: string; guideUrls: string[]; guideShift: number })
+    | null = null;
+  let defaultGuideUrls: string[] = [];
+  let defaultGuideShift = 0;
+  let autoloadGuide = false;
+  const guideSources = new Map<
+    string,
+    {
+      playlistUrl?: string;
+      urls: string[];
+      channels: Map<string, XmltvChannel>;
+      autoload: boolean;
+    }
+  >();
   let group = "";
   let previousNumber = 0;
   /**
@@ -110,6 +161,14 @@ function m3uParser() {
     const line = raw.trim();
     if (!line) return;
 
+    if (!channels.length && !pending && /^#EXTM3U(?:\s|$)/i.test(line)) {
+      const attrs = attributes(line);
+      defaultGuideUrls = guideUrls(attrs, playlistUrl);
+      defaultGuideShift = guideShift(attrs["tvg-shift"]) ?? 0;
+      autoloadGuide = /^(?:1|true)$/i.test(attrs.m3uautoload ?? "");
+      return;
+    }
+
     if (line.startsWith("#EXTINF:")) {
       let comma = -1;
       let quote = "";
@@ -127,21 +186,16 @@ function m3uParser() {
       const attrText = comma === -1 ? line : line.slice(0, comma);
       const title = comma === -1 ? "" : line.slice(comma + 1).trim();
 
-      const attrs: Record<string, string> = {};
-      ATTRS.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      /* String.matchAll would read better and cannot be used: it is ES2020, and Chromium 69
-         does not have it. The lib setting in tsconfig catches that, which is what it is for.
-         biome-ignore lint/suspicious/noAssignInExpressions: the assignment is the loop
-         condition, which is how RegExp.exec is iterated without matchAll. */
-      while ((m = ATTRS.exec(attrText)) !== null) {
-        attrs[m[1].toLowerCase()] = m[3] ?? m[4] ?? "";
-      }
+      const attrs = attributes(attrText);
+      const channelGuideUrls = guideUrls(attrs, playlistUrl);
       pending = {
         id: attrs["tvg-id"] || "",
         name: attrs["tvg-name"] || title || "Unnamed",
         logo: attrs["tvg-logo"] || "",
         group: attrs["group-title"] || "",
+        guideName: attrs["tvg-name"] || "",
+        guideUrls: channelGuideUrls.length ? channelGuideUrls : defaultGuideUrls,
+        guideShift: guideShift(attrs["tvg-shift"]) ?? defaultGuideShift,
         /*
          * A badge, so it is held to the length of a badge.
          *
@@ -173,14 +227,44 @@ function m3uParser() {
     if (pending) {
       const name = pending.name || "Unnamed";
       const categoryKey = pending.group || group || UNCATEGORISED;
-      const baseFingerprint = sourceFingerprint(pending.id || "", name, categoryKey, line);
+      const tvgId = pending.id || "";
+      const baseFingerprint = sourceFingerprint(tvgId, name, categoryKey, line);
       const occurrence = (fingerprints.get(baseFingerprint) ?? 0) + 1;
       fingerprints.set(baseFingerprint, occurrence);
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
+      let xmltv: Channel["xmltv"];
+      if (pending.guideUrls.length) {
+        const sourceKey = JSON.stringify(pending.guideUrls);
+        let source = guideSources.get(sourceKey);
+        if (!source) {
+          source = {
+            playlistUrl,
+            urls: pending.guideUrls,
+            channels: new Map(),
+            autoload: autoloadGuide,
+          };
+          guideSources.set(sourceKey, source);
+        }
+        const key = JSON.stringify([
+          tvgId ? "id" : "name",
+          tvgId || pending.guideName || name,
+          pending.guideShift,
+        ]);
+        const held = source.channels.get(key);
+        source.channels.set(key, {
+          key,
+          id: tvgId,
+          names: Array.from(
+            new Set([pending.guideName, ...(held?.names ?? []), name].filter(Boolean)),
+          ).slice(0, 8),
+          shiftSeconds: pending.guideShift,
+        });
+        xmltv = { id: tvgId, key, source };
+      }
       channels.push({
-        id: unique(pending.id || `url:${line}`),
+        id: unique(tvgId || `url:${line}`),
         name,
         logo: pending.logo || "",
         group: categoryKey,
@@ -192,6 +276,7 @@ function m3uParser() {
         url: line,
         quality: pending.quality || "",
         number,
+        ...(xmltv ? { xmltv } : {}),
       });
       previousNumber = number;
       pending = null;

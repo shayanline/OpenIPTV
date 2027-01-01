@@ -173,6 +173,14 @@ All picture states update one mounted surface so automatic retries do not flash 
 
 Error banners keep the reason and content name, while their key guides own action instructions such as Retry and Return.
 
+### M3U programme guides
+
+The Live Guide reads up to four HTTP(S) XMLTV addresses declared by `url-tvg` or `x-tvg-url`. Channel attributes override the playlist header, while relative guide addresses resolve against the saved playlist address. Matching prefers the original `tvg-id` across feeds, then the guide's display names against `tvg-name` and the channel's displayed name. Name matching accepts case differences and space or underscore variants without changing any displayed text. The first feed with an equally ranked match takes precedence. Header and channel `tvg-shift` values specify hours and accept fractional values. XMLTV entries are not catchup targets.
+
+The app starts a worker when playback or Guide needs schedule data. The header hint `m3uautoload="1"` also preloads up to four guide sources while Live is active. The worker detects plain UTF-8 XMLTV, gzip and XZ by content. It streams XML without building a DOM and limits downloaded and decoded data to 64 MiB each per feed. Time shifts apply before the worker selects up to 20 current and upcoming entries per matching channel within two days.
+
+Each index retains up to 1,024 schedules and prioritises the requested channel. Selecting a channel omitted by that bound rebuilds the index with its schedule prioritised. Up to four source indices are shared across channel changes for five minutes, then refreshed when needed. Switching playlists discards them. Feed failures preserve available schedules while unresolved channels remain retryable.
+
 ## Update notices and changelogs
 
 Ignore update dismisses the current notification and persists that release version without removing the Settings dot. Launch checks and cached announcements suppress that version only, while a later release can notify normally. Later closes the current message without changing future launch notifications.
