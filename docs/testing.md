@@ -343,6 +343,12 @@ Run these checks after changing the management socket, pairing, welcome screen o
 11. Keep a second phone page open, apply a television mutation and confirm the next phone request reports a conflict before loading a fresh page one.
 12. Restart OpenIPTV and confirm every accepted phone mutation remains. Clear the cache and confirm the same personalisation remains.
 
+## M3U programme guide coverage
+
+After final verification approval, run `npm test -- tests/m3u.test.ts tests/xmltv.test.ts tests/xmltvGuides.test.ts tests/guide-ui.test.tsx tests/guide.test.ts tests/guideDrawer.test.tsx tests/channels.test.ts tests/library.test.ts tests/xtreamLiveCache.test.ts`. The fixtures exercise guide discovery and overrides, XMLTV name precedence, fractional time shifts, gzip integrity and streamed XZ decoding. Store and interface tests cover index reuse, channels beyond the shared index bound, partial feed retries, autoload hints and Xtream catchup.
+
+Build the app and run the engine compatibility gate when changing a decoder or worker contract. Browser checks must exercise the actual built worker because the interface unit tests replace worker transport with an in process fixture. A browser test does not establish television performance or native playback support.
+
 ## Rebuilding the XMLTV XZ decoder
 
 `src/services/xz-decoder.mjs` is generated from the decoder embedded in `xz-decompress@0.2.3`. Converting it to JavaScript avoids newer WebAssembly instructions and does not require changes to the app's script policy. Only the XMLTV worker bundles the result. Normal app builds use the committed file and do not need Binaryen.

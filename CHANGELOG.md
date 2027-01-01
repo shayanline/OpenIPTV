@@ -2,6 +2,10 @@
 
 Notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+- M3U playlists can show programme guides from plain XML, gzip and XZ feeds, with channel name matching, time shift corrections and retry controls.
+
 ## 2.3.4
 
 - The clock can stay visible during playback, appear with menus or remain hidden.

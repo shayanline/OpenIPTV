@@ -30,7 +30,7 @@ export interface Channel {
   number: number;
   categoryKey?: string;
   sourceFingerprint?: string;
-  xmltv?: { id: string; source: XmltvSource };
+  xmltv?: { id: string; key: string; source: XmltvSource };
   xtream?: {
     playlistId: string;
     streamId: string;
@@ -43,7 +43,15 @@ export interface Channel {
 export interface XmltvSource {
   readonly playlistUrl?: string;
   readonly urls: readonly string[];
-  readonly channelIds: ReadonlySet<string>;
+  readonly channels: ReadonlyMap<string, XmltvChannel>;
+  readonly autoload: boolean;
+}
+
+export interface XmltvChannel {
+  readonly key: string;
+  readonly id: string;
+  readonly names: readonly string[];
+  readonly shiftSeconds: number;
 }
 
 export type TuneItem = Channel | PlaybackTarget;

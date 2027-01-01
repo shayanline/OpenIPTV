@@ -1,11 +1,15 @@
 import type { XmltvSource } from "../types";
 import { networkUrl } from "./android";
-import type { XmltvIndex, XmltvRequest } from "./xmltv";
+import type { XmltvRequest, XmltvResult } from "./xmltv";
 import XmltvWorker from "./xmltv-worker?worker";
 
 const FEED_TIMEOUT_MS = 20_000;
 
-export function loadXmltvIndex(source: XmltvSource, signal: AbortSignal): Promise<XmltvIndex> {
+export function loadXmltvIndex(
+  source: XmltvSource,
+  signal: AbortSignal,
+  preferredKeys: readonly string[] = [],
+): Promise<XmltvResult> {
   return new Promise((resolve, reject) => {
     const unavailable = () => new Error("Playlist guide is unavailable");
     if (signal.aborted) {
@@ -13,7 +17,7 @@ export function loadXmltvIndex(source: XmltvSource, signal: AbortSignal): Promis
       return;
     }
     const worker = new XmltvWorker();
-    const finish = (index: XmltvIndex | null) => {
+    const finish = (index: XmltvResult | null) => {
       worker.terminate();
       clearTimeout(timer);
       signal.removeEventListener("abort", fail);
@@ -23,12 +27,13 @@ export function loadXmltvIndex(source: XmltvSource, signal: AbortSignal): Promis
     const fail = () => finish(null);
     const timer = setTimeout(fail, source.urls.length * FEED_TIMEOUT_MS + 5_000);
     signal.addEventListener("abort", fail, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<XmltvIndex | null>) => finish(data);
+    worker.onmessage = ({ data }: MessageEvent<XmltvResult | null>) => finish(data);
     worker.onerror = worker.onmessageerror = fail;
     try {
       worker.postMessage({
         urls: source.urls.map(networkUrl),
-        channelIds: Array.from(source.channelIds),
+        channels: Array.from(source.channels.values()),
+        preferredKeys,
         now: Math.floor(Date.now() / 1000),
         feedTimeoutMs: FEED_TIMEOUT_MS,
       } satisfies XmltvRequest);

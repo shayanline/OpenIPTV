@@ -1,8 +1,8 @@
-import { readXmltvIndex, type XmltvIndex, type XmltvRequest } from "./xmltv";
+import { readXmltvIndex, type XmltvRequest, type XmltvResult } from "./xmltv";
 
 const scope = self as unknown as {
   onmessage: (event: MessageEvent<XmltvRequest>) => void;
-  postMessage: (result: XmltvIndex | null) => void;
+  postMessage: (result: XmltvResult | null) => void;
 };
 
 scope.onmessage = ({ data }) => {

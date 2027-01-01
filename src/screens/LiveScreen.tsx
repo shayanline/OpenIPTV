@@ -63,6 +63,7 @@ import type {
   PlaybackProgressSeed,
   PlaybackReturnRoute,
   PlaybackTarget,
+  XmltvSource,
 } from "../types";
 
 /*
@@ -693,6 +694,18 @@ export function LiveScreen({
     const playing = channels.find((channel) => matchesGuideChannel(channel, current.id, current.url));
     if (playing?.xtream || playing?.xmltv) void loadGuide(playing);
   }, [channels, current?.id, current?.mode, current?.url, loadGuide]);
+
+  useEffect(() => {
+    if (!libraryActive) return;
+    const sources = new Set<XmltvSource>();
+    for (const channel of channels) {
+      const source = channel.xmltv?.source;
+      if (!source?.autoload || sources.has(source)) continue;
+      sources.add(source);
+      void loadGuide(channel);
+      if (sources.size === 4) break;
+    }
+  }, [channels, libraryActive, loadGuide]);
 
   useEffect(() => {
     if (!guideChannelId) return;

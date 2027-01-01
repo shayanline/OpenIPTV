@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { GuideList } from "../src/components/GuideList";
 import { KEY } from "../src/hooks/useRemote";
 import { formatTime, translate } from "../src/services/locale";
-import type { XmltvIndex, XmltvRequest } from "../src/services/xmltv";
+import type { XmltvRequest, XmltvResult } from "../src/services/xmltv";
 import type { ChannelGuide } from "../src/stores/library";
 import type { Channel, PlaybackTarget } from "../src/types";
 import { finishPlayback, mountApp, played, press, settle, XTREAM_SOURCE } from "./support/app";
@@ -13,7 +13,7 @@ vi.mock("../src/services/xmltv-worker?worker", async () => {
   const { readXmltvIndex } = await import("../src/services/xmltv");
   return {
     default: class {
-      onmessage: ((event: { data: XmltvIndex | null }) => void) | null = null;
+      onmessage: ((event: { data: XmltvResult | null }) => void) | null = null;
       postMessage(request: XmltvRequest) {
         void readXmltvIndex(request).then(
           (data) => this.onmessage?.({ data }),
@@ -359,6 +359,30 @@ https://provider.example/other.m3u8`;
   await settle(0);
   expect(within(drawer).getByText("News at Noon")).toBeTruthy();
   expect(guideResponse).toHaveBeenCalledTimes(2);
+});
+
+test("an M3U autoload hint loads its guide before a channel is played", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-02T12:00:00Z"));
+  const url = "https://provider.example/iptv/list.m3u";
+  const guideUrl = "https://provider.example/iptv/guide.xml";
+  const list = `#EXTM3U url-tvg="${guideUrl}" m3uautoload="1"
+#EXTINF:-1 tvg-id="news",M3U News
+https://provider.example/live.m3u8`;
+  const guideResponse = vi.fn(async () =>
+    new Response(`<tv>
+  <programme channel="news" start="20261002110000" stop="20261002130000"><title>News at Noon</title></programme>
+</tv>`),
+  );
+  await mountApp(list, {
+    source: { kind: "m3u", url },
+    fetchImplementation: async (input) =>
+      String(input) === guideUrl ? guideResponse() : new Response(list),
+  });
+  await settle(0);
+
+  expect(guideResponse).toHaveBeenCalledTimes(1);
+  expect(played).toEqual([]);
 });
 
 test("the live Guide shows its channel header and truthful hints for the selected programme", async () => {

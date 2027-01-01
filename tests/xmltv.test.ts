@@ -1,5 +1,7 @@
+import { gzipSync } from "node:zlib";
 import { afterEach, expect, test, vi } from "vitest";
 import { readXmltvIndex } from "../src/services/xmltv";
+import type { XmltvChannel } from "../src/types";
 
 // UTF-8 XMLTV compressed with xz -9 (CRC64), with a comment spanning output buffers.
 const xzGuide = Uint8Array.from(
@@ -17,6 +19,12 @@ const plainGuide = `<tv>
     <title>Headlines</title>
   </programme>
 </tv>`;
+const channel = (
+  id: string,
+  names: string[] = [],
+  shiftSeconds = 0,
+  key = id,
+): XmltvChannel => ({ id, key, names, shiftSeconds });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -39,9 +47,9 @@ test("reads a streamed XZ guide by its bytes, matching exact IDs and time offset
     }),
   );
 
-  const index = await readXmltvIndex({
+  const { index } = await readXmltvIndex({
     urls: [address],
-    channelIds: ["News & Sport"],
+    channels: [channel("News & Sport")],
     now,
     feedTimeoutMs: 20_000,
   });
@@ -66,8 +74,15 @@ test("an invalid XZ feed does not discard a usable feed from the same playlist",
         : new Response(plainGuide),
     ),
   );
-  const request = { urls: [address, fallback], channelIds: ["News"], now, feedTimeoutMs: 20_000 };
-  expect((await readXmltvIndex(request)).get("News")?.[0].title).toBe("Headlines");
+  const request = {
+    urls: [address, fallback],
+    channels: [channel("News")],
+    now,
+    feedTimeoutMs: 20_000,
+  };
+  const result = await readXmltvIndex(request);
+  expect(result.index.get("News")?.[0].title).toBe("Headlines");
+  expect(result.failedFeeds).toBe(true);
   await expect(readXmltvIndex({ ...request, urls: [address] })).rejects.toThrow();
 });
 
@@ -89,10 +104,162 @@ test("a stalled feed body times out without blocking the next advertised feed", 
   );
   const pending = readXmltvIndex({
     urls: [address, fallback],
-    channelIds: ["News"],
+    channels: [channel("News")],
     now,
     feedTimeoutMs: 50,
   });
   await vi.advanceTimersByTimeAsync(50);
-  expect((await pending).get("News")?.[0].title).toBe("Headlines");
+  expect((await pending).index.get("News")?.[0].title).toBe("Headlines");
+});
+
+test("streams gzip by its signature even when its header spans network chunks", async () => {
+  const compressed = gzipSync(plainGuide);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(compressed.subarray(0, 1));
+            stream.enqueue(compressed.subarray(1, 9));
+            stream.enqueue(compressed.subarray(9));
+            stream.close();
+          },
+        }),
+      ),
+    ),
+  );
+  const result = await readXmltvIndex({
+    urls: [address],
+    channels: [channel("News")],
+    now,
+    feedTimeoutMs: 20_000,
+  });
+  expect(result.index.get("News")?.[0].title).toBe("Headlines");
+  expect(result.failedFeeds).toBe(false);
+});
+
+test.each(["truncated", "corrupted"])(
+  "rejects a %s gzip feed without losing fallback data",
+  async (kind) => {
+    let compressed = gzipSync(plainGuide);
+    if (kind === "truncated") compressed = compressed.subarray(0, -8);
+    else compressed[compressed.length - 8] ^= 0xff;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => new Response(url === address ? compressed : plainGuide)),
+    );
+    const request = {
+      urls: [address, fallback],
+      channels: [channel("News")],
+      now,
+      feedTimeoutMs: 20_000,
+    };
+    const result = await readXmltvIndex(request);
+    expect(result.index.get("News")?.[0].title).toBe("Headlines");
+    expect(result.failedFeeds).toBe(true);
+    await expect(readXmltvIndex({ ...request, urls: [address] })).rejects.toThrow();
+  },
+);
+
+test("matches exact IDs before guide names and display names, including underscore aliases", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(`<tv>
+  <channel id="named"><display-name>News Channel</display-name></channel>
+  <channel id="exact"><display-name>Another name</display-name></channel>
+  <programme channel="named" start="20261002120000" stop="20261002130000"><title>Named match</title></programme>
+  <programme channel="exact" start="20261002120000" stop="20261002130000"><title>Exact match</title></programme>
+</tv>`),
+    ),
+  );
+  const result = await readXmltvIndex({
+    urls: [address],
+    channels: [
+      channel("exact", ["News_Channel"]),
+      channel("", ["News_Channel"], 0, "guide-name"),
+      channel("missing", ["Unknown name", "News Channel"], 0, "display-name"),
+    ],
+    now,
+    feedTimeoutMs: 20_000,
+  });
+  expect(result.index.get("exact")?.[0].title).toBe("Exact match");
+  expect(result.index.get("guide-name")?.[0].title).toBe("Named match");
+  expect(result.index.get("display-name")?.[0].title).toBe("Named match");
+});
+
+test("an exact ID in a later feed takes precedence over an earlier name fallback", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url) =>
+      new Response(`<tv>
+  <channel id="${url === address ? "named" : "News"}"><display-name>News Channel</display-name></channel>
+  <programme channel="${url === address ? "named" : "News"}" start="20261002120000" stop="20261002130000"><title>${url === address ? "Named" : "Exact"}</title></programme>
+</tv>`),
+    ),
+  );
+  const result = await readXmltvIndex({
+    urls: [address, fallback],
+    channels: [channel("News", ["News Channel"])],
+    now,
+    feedTimeoutMs: 20_000,
+  });
+  expect(result.index.get("News")?.[0].title).toBe("Exact");
+});
+
+test("applies channel shifts before filtering current and upcoming programmes", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(`<tv>
+  <programme channel="News" start="20261002080000" stop="20261002090000"><title>Earlier broadcast</title></programme>
+  <programme channel="News" start="20261002160000" stop="20261002170000"><title>Later broadcast</title></programme>
+</tv>`),
+    ),
+  );
+  const result = await readXmltvIndex({
+    urls: [address],
+    channels: [
+      channel("News", [], 4 * 3600, "east"),
+      channel("News", [], -4 * 3600, "west"),
+    ],
+    now,
+    feedTimeoutMs: 20_000,
+  });
+  expect(result.index.get("east")?.[0]).toMatchObject({
+    title: "Earlier broadcast",
+    startTimestamp: now,
+    stopTimestamp: now + 3600,
+  });
+  expect(result.index.get("west")?.[0]).toMatchObject({
+    title: "Later broadcast",
+    startTimestamp: now,
+    stopTimestamp: now + 3600,
+  });
+});
+
+test("the shared index stays bounded while prioritising the requested channel", async () => {
+  const ids = Array.from({ length: 1025 }, (_, index) => `channel-${index}`);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(`<tv>${ids
+        .map(
+          (id) =>
+            `<programme channel="${id}" start="20261002120000" stop="20261002130000"><title>${id}</title></programme>`,
+        )
+        .join("")}</tv>`),
+    ),
+  );
+  const result = await readXmltvIndex({
+    urls: [address],
+    channels: ids.map((id) => channel(id)),
+    preferredKeys: [ids[1024]],
+    now,
+    feedTimeoutMs: 20_000,
+  });
+  expect(result.index.size).toBe(1024);
+  expect(result.index.get(ids[1024])?.[0].title).toBe(ids[1024]);
+  expect(result.omitted.has(ids[0])).toBe(true);
 });
