@@ -5,6 +5,7 @@ import { Icon } from "./Icon";
 import { Text } from "./Text";
 import { ScrollIndicator } from "./ScrollIndicator";
 import { KeyGuide, SettingsPath } from "./KeyGuide";
+import { useTouchScroll } from "../hooks/useTouchScroll";
 import { RAIL_ROW_BASE, useNavigableWindow } from "../hooks/useWindowed";
 import { useViewport } from "../hooks/useViewport";
 
@@ -30,6 +31,7 @@ interface Props {
   onFocus: (index: number) => void;
   onSelect: (index: number) => void;
   onWheel: (direction: -1 | 1) => void;
+  touchScroll?: boolean;
   className?: string;
   emptyLabel?: string;
   total?: number;
@@ -41,6 +43,7 @@ const Row = memo(function Row({
   index,
   cursor,
   pointerMode,
+  touchScroll,
   showing,
   hidden,
   favourite = false,
@@ -54,6 +57,7 @@ const Row = memo(function Row({
   index: number;
   cursor: boolean;
   pointerMode: boolean;
+  touchScroll: boolean;
   showing: boolean;
   hidden: boolean;
   favourite?: boolean;
@@ -69,12 +73,13 @@ const Row = memo(function Row({
       type="button"
       className={`row ${cursor ? "cursor" : ""} ${showing ? "showing" : ""} ${hidden ? "hidden" : ""}`}
       style={{ top, height }}
-      onPointerEnter={() =>
+      onPointerEnter={(event) => {
+        if (touchScroll && event.pointerType === "touch") return;
         pointerOnly(() => {
           setHovered(true);
           onFocus(index);
-        })
-      }
+        });
+      }}
       onPointerLeave={() => setHovered(false)}
       onClick={() => onPick(index)}
     >
@@ -114,6 +119,7 @@ export const Sidebar = memo(function Sidebar({
   onFocus,
   onSelect,
   onWheel,
+  touchScroll = false,
   className = "",
   emptyLabel,
   total = categories.length,
@@ -129,6 +135,7 @@ export const Sidebar = memo(function Sidebar({
     scale,
     RAIL_ROW_BASE,
   );
+  const touchHandlers = useTouchScroll(win.onWheel);
 
   const rows = [];
   for (let i = win.start; i < win.end; i++) {
@@ -140,6 +147,7 @@ export const Sidebar = memo(function Sidebar({
         index={i}
         cursor={focused && cursor === i + 1}
         pointerMode={pointerMode}
+        touchScroll={touchScroll}
         showing={i === selected}
         hidden={categories[i].hidden}
         favourite={categories[i].favourite}
@@ -177,8 +185,9 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       <div
-        className="viewport"
+        className={`viewport${touchScroll ? " touch-scroll" : ""}`}
         ref={viewport}
+        {...(touchScroll ? touchHandlers : undefined)}
         onWheel={(event) => {
           if (!event.deltaY) return;
           if (win.onWheel(event.deltaY, event.deltaMode)) {

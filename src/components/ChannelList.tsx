@@ -8,6 +8,7 @@ import { Logo } from "./Logo";
 import { dropQueuedWarming, LOGO_BOX, warmChain } from "../services/logos";
 import { ScrollIndicator } from "./ScrollIndicator";
 import { SearchField } from "./SearchField";
+import { useTouchScroll } from "../hooks/useTouchScroll";
 import { useNavigableWindow } from "../hooks/useWindowed";
 import { useViewport } from "../hooks/useViewport";
 
@@ -123,12 +124,13 @@ const Row = memo(function Row({
       type="button"
       className={`row ${cursor ? "cursor" : ""}`}
       style={{ top, height }}
-      onPointerEnter={() =>
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch") return;
         pointerOnly(() => {
           setHovered(true);
           onFocus(index);
-        })
-      }
+        });
+      }}
       onPointerLeave={() => setHovered(false)}
       onClick={() => onPick(index)}
     >
@@ -207,6 +209,7 @@ export const ChannelList = memo(function ChannelList({
    * bar rather than a category.
    */
   const win = useNavigableWindow(channels.length, Math.max(0, index), height, scale);
+  const touchScroll = useTouchScroll(win.onWheel);
 
   /**
    * Whether the list has stopped moving.
@@ -345,8 +348,9 @@ export const ChannelList = memo(function ChannelList({
         )}
       </div>
       <div
-        className="viewport"
+        className="viewport touch-scroll"
         ref={viewport}
+        {...touchScroll}
         onWheel={(event) => {
           if (!event.deltaY) return;
           if (win.onWheel(event.deltaY, event.deltaMode)) {
