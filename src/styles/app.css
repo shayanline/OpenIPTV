@@ -8485,7 +8485,7 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
   pointer-events: none;
 }
 .subtitle-layer.subtitle-top {
-  top: calc((var(--safe-y) + var(--s2)) / 2);
+  top: var(--safe-y);
   bottom: auto;
 }
 .playback-deck > .subtitle-layer {
@@ -8495,6 +8495,7 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
 }
 .subtitle-cue {
   margin: 0;
+  min-width: 0;
   max-width: 80vw;
   padding: var(--s1) var(--s3);
   border-radius: var(--r-md);
@@ -8503,6 +8504,7 @@ html[dir="rtl"].no-flex-gap .playback-details-artworks + .playback-details-readi
   font-size: calc(var(--subtitle-size, 36px) * var(--scale));
   line-height: 1.05;
   text-align: center;
+  overflow-wrap: break-word;
   white-space: pre-line;
 }
 .subtitle-layer[data-background="none"] .subtitle-cue {
@@ -8558,13 +8560,8 @@ html[dir="rtl"] .subtitle-settings-actions {
   border-radius: calc(var(--r-sm) - var(--subtitle-preview-border));
 }
 .subtitle-style-sample .subtitle-layer {
-  right: var(--s3);
-  bottom: var(--s3);
-  left: var(--s3);
-}
-.subtitle-style-sample .subtitle-layer.subtitle-top {
-  top: calc(var(--s3) / 2);
-  bottom: auto;
+  --safe-x: var(--s3);
+  --safe-y: var(--safe-x);
 }
 .subtitle-style-sample .subtitle-cue {
   max-width: 80%;
