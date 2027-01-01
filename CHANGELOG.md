@@ -4,6 +4,7 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+- Subtitles keep consistent safe margins and wrap long words within the screen.
 - M3U playlists can show programme guides from plain XML, gzip and XZ feeds, with channel name matching, time shift corrections and retry controls.
 - Samsung TVs now show embedded text subtitles in MP4 movies and episodes when the television lists the track but does not display it ([PR #106](https://github.com/shayanline/OpenIPTV/pull/106)).
 
