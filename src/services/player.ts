@@ -11,6 +11,15 @@ import {
   type DashPlayer,
 } from "./dashLoader";
 import { loadHlsLibrary } from "./hlsLoader";
+import type { KodiPlayback } from "./kodi";
+import {
+  chooseKodiDrm, configureKodiDash, KodiPlaybackError, validateKodiBrowserSource,
+} from "./kodiDash";
+import {
+  cancelMp4SubtitlePreload,
+  Mp4SubtitleFeed,
+  preloadMp4Subtitles,
+} from "./mp4SubtitleFeed";
 import { PlaybackHandover } from "./playbackHandover";
 import {
   availableNativeBitrates,
@@ -57,6 +66,8 @@ export type { Fit } from "./playbackFit";
  * candidates prefer native HLS when available, except when repair needs the HLS loader.
  */
 const loadHls = loadHlsLibrary;
+/** Finite sources whose embedded text subtitles the app can read itself (mp4TextTracks.ts). */
+const MP4_SOURCE = /\.(mp4|m4v|mov)(?:$|[?#])/i;
 const HLS_BANDWIDTH_MAX_AGE_MS = 120_000;
 const qualityPaint = () =>
   new Promise<void>((resolve) =>
@@ -207,6 +218,7 @@ const nativeQualityPlayers = new WeakMap<object, Set<AVPlay>>();
 export interface PlayerOpenRequest {
   url: string;
   clearKeys?: ClearKeys;
+  inputstream?: KodiPlayback;
   browserRepair: boolean;
   bufferSeconds: number;
   segmentSeconds: number;
@@ -635,6 +647,8 @@ export class Player {
   private trackMetadataProbe: AbortController | null = null;
   private trackMetadataProbed = false;
   private trackMetadataCache: { url: string; tracks: MatroskaTrack[] } | null = null;
+  /** Reads an MP4's embedded text subtitles when AVPlay lists the track but reports no cues. */
+  private mp4Subtitles: Mp4SubtitleFeed | null = null;
 
   constructor(
     emit: (e: PlayerEvent) => void,
@@ -663,7 +677,7 @@ export class Player {
   }
 
   private usesDash(): boolean {
-    return !this.android && !!this.openRequest?.clearKeys;
+    return !this.android && !!(this.openRequest?.clearKeys || this.openRequest?.inputstream);
   }
 
   private usesAVPlay(): boolean {
@@ -942,7 +956,7 @@ export class Player {
      * channel change rebuilt the pipeline anyway and the comment describing the intent was
      * the only place the intent survived.
      */
-    this.teardown(!this.android && !!request.clearKeys);
+    this.teardown(!this.android && !!(request.clearKeys || request.inputstream));
     const generation = this.generation;
     if (seekComplete) {
       this.finiteSeek = {
@@ -980,6 +994,10 @@ export class Player {
      */
     const begin = () => {
       if (generation !== this.generation || this.failed) return;
+      if (request.inputstream?.unsupported?.length) {
+        this.fail("KODI_CONFIG_UNSUPPORTED");
+        return;
+      }
       if (this.android) {
         this.android.play(
           url,
@@ -989,11 +1007,13 @@ export class Player {
           this.qualityChoice,
           this.defaultQuality,
           request.clearKeys,
+          request.inputstream,
         );
         this.android.command("mute", { muted: this.muted });
-      } else if (request.clearKeys) {
+      } else if (request.clearKeys || request.inputstream) {
         if (!this.deferAVPlay("open", begin))
-          void this.playDash(url, request.clearKeys, bufferSeconds, startSeconds, generation);
+          void this.playDash(url, request.clearKeys, bufferSeconds, startSeconds, generation,
+            request.inputstream);
       } else if (this.usesAVPlay()) {
         const bitrate = this.options.initialBitrate;
         this.options.initialBitrate = undefined;
@@ -1217,6 +1237,13 @@ export class Player {
         },
         onstreamcompleted: () => current() && this.emit({ type: "ended" }),
         onsubtitlechange: (durationMs, text) => {
+          /*
+           * Once the fallback displays a decoded cue, AVPlay's own reports are ignored until
+           * the feed stops. A failed or loading feed must leave native cues available. One
+           * report is no evidence that more will follow: a UA85CU8000 (Tizen 9.0) sent a single
+           * cue as an MP4 opened and then none for the rest of the episode.
+           */
+          if (this.mp4Subtitles?.active) return;
           if (!current() || !this.subtitlesEnabled) return;
           this.emit({
             type: "subtitle",
@@ -1603,10 +1630,11 @@ export class Player {
 
   private async playDash(
     url: string,
-    clearKeys: ClearKeys,
+    clearKeys: ClearKeys | undefined,
     bufferSeconds: number,
     startSeconds: number,
     generation: number,
+    inputstream?: KodiPlayback,
   ): Promise<void> {
     const current = () => generation === this.generation && !this.failed;
     this.emit({ type: "buffering-start" });
@@ -1630,6 +1658,11 @@ export class Player {
         this.fail("ERROR_CODE_DRM_SCHEME_UNSUPPORTED");
         return;
       }
+      if (inputstream) validateKodiBrowserSource(inputstream, url);
+      const preferred = inputstream ? await chooseKodiDrm(library, inputstream) : undefined;
+      const selected = preferred?.keySystem === "org.w3.clearkey" && clearKeys
+        ? { ...preferred, clearKeys } : preferred;
+      if (!current()) return;
       const host = this.options.pictureHost?.() ?? this.browserVideo?.parentElement;
       if (!host) {
         this.fail("DASH_PLAYBACK_ERROR");
@@ -1652,7 +1685,8 @@ export class Player {
 
       const dash = new library.Player();
       this.dash = dash;
-      configureClearKeyDash(library, dash, clearKeys, bufferSeconds);
+      if (inputstream) configureKodiDash(library, dash, inputstream, selected, bufferSeconds);
+      else if (clearKeys) configureClearKeyDash(library, dash, clearKeys, bufferSeconds);
       dash.addEventListener("error", (event) => {
         const error = (event as CustomEvent<Partial<{ severity: number }>>).detail;
         if (current() && error?.severity === library.util.Error.Severity.CRITICAL)
@@ -1673,17 +1707,21 @@ export class Player {
       const updateQualities = () => {
         if (current() && this.dashReady) this.readDashQualities(dash, true);
       };
+      const updateTrackLists = () => {
+        updateQualities();
+        updateTracks();
+      };
       dash.addEventListener("adaptation", updateVariant);
       dash.addEventListener("variantchanged", updateVariant);
       dash.addEventListener("textchanged", updateTracks);
-      dash.addEventListener("trackschanged", () => {
-        updateQualities();
-        updateTracks();
-      });
+      dash.addEventListener("trackschanged", updateTrackLists);
+      dash.addEventListener("audiotrackschanged", updateTrackLists);
 
       await dash.attach(video);
       if (!current()) return;
-      await dash.load(url, this.mode === "finite" ? startSeconds : null, "application/dash+xml");
+      await dash.load(url, this.mode === "finite" ? startSeconds :
+        inputstream?.options?.startFromBeginning ? 0 : null,
+        inputstream?.mimeType ?? (!inputstream && clearKeys ? "application/dash+xml" : undefined));
       if (!current()) return;
       this.dashReady = true;
       this.segmentSeconds = finite(dash.getStats().maxSegmentDuration) ?? this.segmentSeconds;
@@ -1693,7 +1731,7 @@ export class Player {
       updateTracks();
       if (current()) this.tryPlay(video, generation);
     } catch (error) {
-      if (current()) this.fail(dashErrorCode(library, error));
+      if (current()) this.fail(error instanceof KodiPlaybackError ? error.code : dashErrorCode(library, error));
     }
   }
 
@@ -1983,6 +2021,13 @@ export class Player {
       if (state !== "READY" && state !== "PLAYING" && state !== "PAUSED") return;
       const native = av.getTotalTrackInfo?.() ?? [];
       let tracks = normalizeAvPlayTracks(native);
+      if (
+        this.mode === "finite" &&
+        MP4_SOURCE.test(this.sourceUrl) &&
+        tracks.some((track) => track.kind === "subtitle")
+      ) {
+        preloadMp4Subtitles(this.sourceUrl);
+      }
       if (this.trackMetadataCache?.url === this.sourceUrl) {
         tracks = supplementMatroskaTracks(tracks, native, this.trackMetadataCache.tracks);
       } else if (
@@ -2025,6 +2070,15 @@ export class Player {
         }
       }
       if (JSON.stringify(tracks) !== JSON.stringify(this.tracks)) this.setTracks(tracks);
+      /*
+       * AVPlay opens a file with its first text track already selected, and the track list
+       * shows it ticked, so the viewer never selects it and selectTrack never runs. The feed
+       * has to start from the reported selection as well as from an explicit choice.
+       */
+      const active = this.tracks.find((track) => track.kind === "subtitle" && track.selected);
+      if (active && this.subtitlesEnabled && !this.mp4Subtitles) {
+        this.startMp4Subtitles(av, active.engineIndex);
+      }
     } catch {}
   }
 
@@ -2103,6 +2157,52 @@ export class Player {
     } catch {
       /* firmware without it draws what it was always going to draw */
     }
+  }
+
+  private stopMp4Subtitles(): void {
+    this.mp4Subtitles?.stop();
+    this.mp4Subtitles = null;
+  }
+
+  /**
+   * AVPlay on some firmware lists an MP4's timed text track and accepts its selection, then
+   * never calls onsubtitlechange. For a finite MP4 the app reads the selected track's lines
+   * from the file itself and emits them on AVPlay's clock, and AVPlay's own cue reports for
+   * that file are ignored while it does.
+   */
+  private startMp4Subtitles(av: AVPlay, engineIndex: number | null): void {
+    this.stopMp4Subtitles();
+    if (engineIndex === null || this.mode !== "finite") return;
+    const url = this.sourceUrl;
+    if (!MP4_SOURCE.test(url)) return;
+    const ordinal = this.tracks
+      .filter((track) => track.kind === "subtitle")
+      .map((track) => track.engineIndex)
+      .sort((a, b) => a - b)
+      .indexOf(engineIndex);
+    if (ordinal < 0) return;
+    const generation = this.generation;
+    const feed = new Mp4SubtitleFeed(
+      url,
+      ordinal,
+      () => {
+        try {
+          const state = av.getState();
+          if (state !== "PLAYING" && state !== "PAUSED") return null;
+          const ms = av.getCurrentTime?.();
+          return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+        } catch {
+          return null;
+        }
+      },
+      (text, durationMs) => {
+        if (generation !== this.generation || this.mp4Subtitles !== feed) return;
+        if (!this.subtitlesEnabled) return;
+        this.emit({ type: "subtitle", text, durationMs });
+      },
+    );
+    this.mp4Subtitles = feed;
+    feed.start();
   }
 
   private readHlsTracks(hls: InstanceType<typeof HlsType>): void {
@@ -2578,7 +2678,7 @@ export class Player {
 
   private prepareQualityHandover(): boolean {
     const request = this.openRequest;
-    if (!request || request.clearKeys || !this.options.replaced || this.held || this.avPlayPreparing)
+    if (!request || request.clearKeys || request.inputstream || !this.options.replaced || this.held || this.avPlayPreparing)
       return false;
     const generation = this.generation;
     const started = this.handover.prepare(() => {
@@ -2805,6 +2905,7 @@ export class Player {
           av.setSelectTrack(kind === "audio" ? "AUDIO" : "TEXT", engineIndex!);
         }
         updateSubtitleOutput();
+        if (kind === "subtitle") this.startMp4Subtitles(av, engineIndex);
         /*
          * Silence follows the viewer's subtitle choice and nothing else, so selecting an
          * audio track can never unsilence what the viewer turned off.
@@ -3484,6 +3585,8 @@ export class Player {
     this.trackMetadataProbe?.abort();
     this.trackMetadataProbe = null;
     this.trackMetadataProbed = false;
+    this.stopMp4Subtitles();
+    if (this.sourceUrl) cancelMp4SubtitlePreload(this.sourceUrl);
     this.sourceUrl = "";
     cancelAnimationFrame(this.nativeQualityFrame);
     this.nativeQualityFrame = 0;

@@ -12,6 +12,9 @@ Copyright Google LLC
 JSpecify
 Copyright The JSpecify Authors
 
+OkHttp and Okio
+Copyright Square, Inc.
+
 These projects are licensed under the Apache License, Version 2.0.
 A complete copy is included beside this file as Apache-2.0.txt.
 

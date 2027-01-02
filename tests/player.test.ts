@@ -8,6 +8,8 @@ import {
   type PlayerOpenRequest,
 } from "../src/services/player";
 import { SEEK_TIMEOUT_MS } from "../src/services/playbackRange";
+import { resetMp4SubtitleCache } from "../src/services/mp4SubtitleFeed";
+import type { Mp4TextSample, Mp4TextTrack } from "../src/services/mp4TextTracks";
 
 interface FakeHlsConfig {
   pLoader?: unknown;
@@ -51,6 +53,7 @@ const hlsMock = vi.hoisted(() => ({
 }));
 
 const matroskaMock = vi.hoisted(() => ({ fetch: vi.fn() }));
+const mp4Mock = vi.hoisted(() => ({ tracks: vi.fn(), samples: vi.fn() }));
 
 vi.mock("../src/services/matroskaTracks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/services/matroskaTracks")>()),
@@ -60,6 +63,12 @@ vi.mock("../src/services/matroskaTracks", async (importOriginal) => ({
 vi.mock("../src/services/dashLoader", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/services/dashLoader")>()),
   loadDashLibrary: vi.fn(),
+}));
+
+vi.mock("../src/services/mp4TextTracks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/services/mp4TextTracks")>()),
+  fetchMp4TextTracks: mp4Mock.tracks,
+  fetchMp4TextSamples: mp4Mock.samples,
 }));
 
 vi.mock("hls.js", () => {
@@ -348,10 +357,21 @@ const finiteRequest = (
   overrides: Partial<PlayerOpenRequest> = {},
 ): PlayerOpenRequest => ({ ...liveRequest(url), mode: "finite", ...overrides });
 
+const MP4_TEXT_SAMPLES: Mp4TextSample[] = [
+  { startMs: 1000, endMs: 3000, offset: 100, size: 8 },
+  { startMs: 5000, endMs: 6000, offset: 100_000, size: 8 },
+];
+const MP4_TEXT_TRACKS: Mp4TextTrack[] = [
+  { ordinal: 0, language: "eng", samples: MP4_TEXT_SAMPLES },
+];
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(loadDashLibrary).mockReset();
+  resetMp4SubtitleCache();
   matroskaMock.fetch.mockReset().mockResolvedValue([]);
+  mp4Mock.tracks.mockReset().mockResolvedValue([]);
+  mp4Mock.samples.mockReset().mockResolvedValue(new Map());
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 404 })));
   hlsMock.supported = false;
   hlsMock.instance = null;
@@ -372,6 +392,7 @@ beforeEach(() => {
 
 afterEach(() => {
   player.stop();
+  resetMp4SubtitleCache();
   vi.useRealTimers();
   delete (window as unknown as { webapis?: unknown }).webapis;
   delete (window as unknown as { tizen?: unknown }).tizen;
@@ -527,6 +548,51 @@ test("ClearKey reports unsupported playback without opening either decoder when 
   expect(sessions).toHaveLength(0);
   expect(host.childElementCount).toBe(0);
   expect(av.calls.some((call) => call.startsWith("open:"))).toBe(false);
+});
+
+test("DASH refreshes audio and quality choices when the available audio tracks change", async () => {
+  const { sessions } = mockDash();
+  player.play(liveRequest(DASH_URL, { clearKeys: CLEAR_KEYS }));
+  await vi.advanceTimersByTimeAsync(0);
+  const [dash] = sessions;
+  const audio = [
+    { label: "English", language: "en", active: false },
+    { label: "Deutsch", language: "de", active: true },
+  ];
+  vi.spyOn(dash, "getAudioTracks").mockReturnValue(audio);
+  vi.spyOn(dash, "getVideoTracks").mockReturnValue([
+    { active: true, width: 1920, height: 1080, bandwidth: 4_500_000 },
+  ]);
+
+  dash.dispatchEvent(new Event("audiotrackschanged"));
+
+  expect(player.getTracks().filter((track) => track.kind === "audio")).toEqual([
+    expect.objectContaining({ language: "en", selected: false, engineIndex: 0 }),
+    expect.objectContaining({ language: "de", selected: true, engineIndex: 1 }),
+  ]);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "qualities",
+      renditions: [expect.objectContaining({ height: 1080, bitrate: 4_500_000 })],
+    }),
+  );
+  expect(player.selectTrack("audio", 1)).toBe(true);
+  expect(dash.selectAudioTrack).toHaveBeenCalledWith(audio[1]);
+});
+
+test("explicit rotated keys override stale copies in parsed Kodi metadata without mutating the entry", async () => {
+  const kid = "01".repeat(16);
+  const original = { [kid]: "23".repeat(16) };
+  const rotated = { [kid]: "34".repeat(16) };
+  const inputstream = { drm: [{ keySystem: "org.w3.clearkey" as const, clearKeys: original }] };
+  const { sessions } = mockDash();
+  player.play(liveRequest(DASH_URL, { clearKeys: rotated, inputstream }));
+  await vi.advanceTimersByTimeAsync(0);
+  const [dash] = sessions;
+  expect(dash.configure).toHaveBeenCalledWith(expect.objectContaining({
+    drm: expect.objectContaining({ clearKeys: rotated }),
+  }));
+  expect(inputstream.drm[0].clearKeys).toBe(original);
 });
 
 test("tuning away before the DASH script resolves cannot start the stale stream", async () => {
@@ -3355,6 +3421,120 @@ test("AVPlay track selection obeys legal states and subtitle Off clears the cue"
   expect(player.selectTrack("subtitle", null)).toBe(true);
   expect(av.calls).toContain("setSilentSubtitle:true");
   expect(events).toContainEqual({ type: "subtitle", text: "", durationMs: 0 });
+});
+
+test("native MP4 cues remain available while loading and after fallback failure", async () => {
+  let completeIndex!: (tracks: Mp4TextTrack[]) => void;
+  mp4Mock.tracks.mockReturnValue(new Promise<Mp4TextTrack[]>((resolve) => {
+    completeIndex = resolve;
+  }));
+  mp4Mock.samples.mockResolvedValueOnce(new Map([[MP4_TEXT_SAMPLES[0], "Fallback caption"]]));
+  av.setTime(1200);
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  expect(player.selectTrack("subtitle", 3)).toBe(true);
+  const lifecycle = av.calls.filter((call) => /^(open:|stop$|close$)/.test(call));
+
+  av.listener?.onsubtitlechange?.(1500, "Native while loading");
+  expect(events).toContainEqual({
+    type: "subtitle", text: "Native while loading", durationMs: 1500,
+  });
+  completeIndex(MP4_TEXT_TRACKS);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events).toContainEqual({ type: "subtitle", text: "Fallback caption", durationMs: 0 });
+
+  av.listener?.onsubtitlechange?.(1500, "Duplicate native cue");
+  expect(events.some((event) =>
+    event.type === "subtitle" && event.text === "Duplicate native cue"
+  )).toBe(false);
+
+  const beforeFailure = events.length;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(events.slice(beforeFailure).filter((event) => event.type === "subtitle")).toEqual([
+    { type: "subtitle", text: "", durationMs: 0 },
+  ]);
+  av.listener?.onsubtitlechange?.(1500, "Native after failure");
+  expect(events).toContainEqual({
+    type: "subtitle", text: "Native after failure", durationMs: 1500,
+  });
+  expect(mp4Mock.tracks).toHaveBeenCalledOnce();
+  expect(av.calls.filter((call) => /^(open:|stop$|close$)/.test(call))).toEqual(lifecycle);
+});
+
+test("a reported MP4 subtitle selection starts the fallback without selecting or reopening", async () => {
+  mp4Mock.tracks.mockResolvedValue(MP4_TEXT_TRACKS);
+  mp4Mock.samples.mockResolvedValue(new Map(
+    MP4_TEXT_SAMPLES.map((sample) => [sample, "Automatic fallback caption"]),
+  ));
+  av.getTotalTrackInfo = () => [
+    { index: 1, type: "AUDIO", extra_info: '{"language":"en","selected":true}' },
+    { index: 3, type: "TEXT", extra_info: '{"language":"en","selected":true}' },
+  ];
+  av.setTime(1200);
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(events).toContainEqual({
+    type: "subtitle", text: "Automatic fallback caption", durationMs: 0,
+  });
+  expect(mp4Mock.tracks).toHaveBeenCalledOnce();
+  expect(av.calls).not.toContain("setSelectTrack:TEXT:3");
+  expect(av.calls.filter((call) => /^(open:|stop$|close$)/.test(call))).toEqual([
+    "open:http://example.invalid/movie/1.mp4",
+  ]);
+});
+
+test("subtitle Off and source teardown abort pending reads and ignore late MP4 cues", async () => {
+  const reads: Array<{ signal: AbortSignal; finish: () => void }> = [];
+  mp4Mock.tracks.mockResolvedValue(MP4_TEXT_TRACKS);
+  mp4Mock.samples.mockImplementation((
+    _url: string,
+    samples: readonly Mp4TextSample[],
+    signal: AbortSignal,
+  ) => new Promise<Map<Mp4TextSample, string>>((resolve) => {
+    reads.push({
+      signal,
+      finish: () => resolve(new Map(samples.map((sample) => [sample, "Late fallback caption"]))),
+    });
+  }));
+  av.setTime(1200);
+  player.play(finiteRequest());
+  av.prepared?.ok();
+  expect(player.selectTrack("subtitle", 3)).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toHaveLength(1);
+  expect(reads[0].signal.aborted).toBe(false);
+
+  expect(player.selectTrack("subtitle", null)).toBe(true);
+  expect(reads[0].signal.aborted).toBe(true);
+  reads[0].finish();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(player.selectTrack("subtitle", 3)).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toHaveLength(2);
+  player.play(liveRequest());
+  expect(reads[1].signal.aborted).toBe(true);
+  reads[1].finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.some((event) =>
+    event.type === "subtitle" && event.text === "Late fallback caption"
+  )).toBe(false);
+});
+
+test.each([
+  { name: "Live MP4", request: liveRequest("http://example.invalid/live.mp4") },
+  { name: "Matroska", request: finiteRequest("http://example.invalid/movie.mkv") },
+  { name: "HLS", request: finiteRequest("http://example.invalid/movie.m3u8") },
+])("$name keeps native subtitles without probing MP4 text", ({ request }) => {
+  player.play(request);
+  av.prepared?.ok();
+  expect(player.selectTrack("subtitle", 3)).toBe(true);
+  av.listener?.onsubtitlechange?.(1500, "Native caption");
+  expect(events).toContainEqual({ type: "subtitle", text: "Native caption", durationMs: 1500 });
+  expect(mp4Mock.tracks).not.toHaveBeenCalled();
+  expect(mp4Mock.samples).not.toHaveBeenCalled();
 });
 
 test("AVPlay selection updates the cached track flags instead of rereading stale flags", () => {

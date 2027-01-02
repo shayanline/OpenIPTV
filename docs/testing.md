@@ -145,11 +145,14 @@ Vitest resolves imports through Vite, matching the application. Test files under
 | `playbackRecovery` | Startup, rebuffering, frozen playheads, sequential recovery, fallback, retries and visibility. |
 | `playbackController` | Tuning, preview state, resume, track memory, delayed status and reconnect sessions. |
 | `playbackDeck` | Control order, focus, seeking, Go live and dismissal. |
+| `kodi`, `kodiOptions`, `kodiLicense`, `kodiDash`, `kodiSdk` | Entry scoping, property validation, license formats, isolated credentials, manifest refresh state and configuration accepted by the installed Shaka SDK. |
 | `keyLaws` | Surface transitions, track drawers, subtitles, Guide, Stop and progress migration. |
 
 Add a row to the transition matrix in `tests/keyLaws.test.tsx` when introducing a focus owning surface. Recovery fixtures inspect sanitised state without addresses, engine strings or provider details.
 
 For ClearKey playback, use a locally generated encrypted DASH stream and two M3U entries with the same synthetic keys in the modern and legacy formats. Check for an advancing playhead with each entry, then tune an ordinary channel and confirm the DASH connection closes. On Samsung, test both directions of the switch in the packaged app. A browser or simulator can check shared wiring but cannot establish support on a TV model.
+
+The [Kodi compatibility matrix](kodi-playback.md) describes the configured playback paths. Use synthetic endpoints when exercising license and header behaviour. Native regression cases in `KodiPlaybackTest`, `KodiOptionsTest`, `KodiLicenseTest` and `KodiHttpTest` cover actual Media3 parser and selector integration, license formatting, cookie scope, redirect credential removal and cancellation of an owned response body. Building their APK only checks compilation and packaging. Run them in an Android TV emulator during the approved final verification phase, then distinguish those results from physical device CDM and protected playback evidence.
 
 ### VOD catalogue and interface
 
@@ -344,6 +347,39 @@ Run these checks after changing the management socket, pairing, welcome screen o
 10. Move one provider category, create one personal category, add and remove membership, then move one member around a surviving anchor.
 11. Keep a second phone page open, apply a television mutation and confirm the next phone request reports a conflict before loading a fresh page one.
 12. Restart OpenIPTV and confirm every accepted phone mutation remains. Clear the cache and confirm the same personalisation remains.
+
+## M3U programme guide coverage
+
+After final verification approval, run `npm test -- tests/m3u.test.ts tests/xmltv.test.ts tests/xmltvGuides.test.ts tests/guide-ui.test.tsx tests/guide.test.ts tests/guideDrawer.test.tsx tests/channels.test.ts tests/library.test.ts tests/xtreamLiveCache.test.ts`. The fixtures exercise guide discovery and overrides, XMLTV name precedence, fractional time shifts, gzip integrity and streamed XZ decoding. Store and interface tests cover index reuse, channels beyond the shared index bound, partial feed retries, autoload hints and Xtream catchup.
+
+Build the app and run the engine compatibility gate when changing a decoder or worker contract. Browser checks must exercise the actual built worker because the interface unit tests replace worker transport with an in process fixture. A browser test does not establish television performance or native playback support.
+
+## Rebuilding the XMLTV XZ decoder
+
+`src/services/xz-decoder.mjs` is generated from the decoder embedded in `xz-decompress@0.2.3`. Converting it to JavaScript avoids newer WebAssembly instructions and does not require changes to the app's script policy. Only the XMLTV worker bundles the result. Normal app builds use the committed file and do not need Binaryen.
+
+To regenerate it, use Binaryen 108 (`wasm2js`), the pinned Node.js version and the Rolldown CLI installed by `npm ci`. Run from the repository root:
+
+```bash
+ROOT="$PWD"
+WORK="$(mktemp -d)"
+npm pack xz-decompress@0.2.3 --pack-destination "$WORK"
+tar -xzf "$WORK/xz-decompress-0.2.3.tgz" -C "$WORK"
+node --input-type=module - "$WORK" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const directory = process.argv[2];
+const bundle = readFileSync(`${directory}/package/dist/package/xz-decompress.js`, "utf8");
+const [, base64] = bundle.match(/data:application\/wasm;base64,([\w+/=]+)/);
+writeFileSync(`${directory}/xz.wasm`, Buffer.from(base64, "base64"));
+JS
+wasm2js "$WORK/xz.wasm" --enable-sign-ext --pedantic -Oz -o "$WORK/xz-decoder.mjs"
+(
+  cd "$WORK"
+  "$ROOT/node_modules/.bin/rolldown" xz-decoder.mjs --format esm --minify \
+    --postBanner $'/* biome-ignore-all lint: Generated decoder; see docs/testing.md. */\n/*! xz-decompress 0.2.3, MIT; see public/licenses/xmltv.txt. */' \
+    --file "$ROOT/src/services/xz-decoder.mjs"
+)
+```
 
 ## Rebuilding the loopback socket module
 

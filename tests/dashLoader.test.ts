@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const scriptSelector = 'script[src*="shaka-player.dash.js"]';
+const scriptSelector = 'script[src*="shaka-player.compiled.js"]';
 
 function pendingScript(): HTMLScriptElement {
   const script = document.querySelector<HTMLScriptElement>(scriptSelector);
@@ -15,7 +15,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  document.querySelectorAll(scriptSelector).forEach((script) => script.remove());
+  document.querySelectorAll(scriptSelector).forEach((script) => {
+    script.remove();
+  });
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

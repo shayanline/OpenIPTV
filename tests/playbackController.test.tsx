@@ -2656,9 +2656,34 @@ https://example.invalid/live.mpd`);
     expect.objectContaining({ url: channel.url, clearKeys: { [kid]: key }, browserRepair: false }),
   );
 
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.start(JSON.parse(JSON.stringify(channel))));
+  expect(engine.play).toHaveBeenCalledTimes(1);
+
   const rotatedKeys = { [kid]: "34".repeat(16) };
   act(() => result.current.start({ ...channel, clearKeys: rotatedKeys }));
   expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ clearKeys: rotatedKeys }));
+});
+
+test("Kodi request settings bypass compatibility preparation and retune when credentials change", () => {
+  const [channel] = parseM3U(`#EXTINF:-1,Configured
+#KODIPROP:inputstream.adaptive.manifest_type=mpd
+#KODIPROP:inputstream.adaptive.manifest_headers=Authorization=Bearer+synthetic
+https://example.invalid/live`);
+  const { result } = mount(true);
+  act(() => result.current.start(channel));
+  expect(repairMock.prepare).not.toHaveBeenCalled();
+  const engine = playerMock.instances[0];
+  expect(engine.play).toHaveBeenCalledWith(expect.objectContaining({
+    inputstream: channel.inputstream, browserRepair: false,
+  }));
+  act(() => engine.emit({ type: "playing" }));
+  act(() => result.current.start(JSON.parse(JSON.stringify(channel))));
+  expect(engine.play).toHaveBeenCalledTimes(1);
+  const rotated = { ...channel.inputstream,
+    manifestHeaders: { authorization: "Bearer rotated-synthetic" } };
+  act(() => result.current.start({ ...channel, inputstream: rotated }));
+  expect(engine.play).toHaveBeenLastCalledWith(expect.objectContaining({ inputstream: rotated }));
 });
 
 test("Android lifecycle messages suspend once without relying on DOM visibility", () => {

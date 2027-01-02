@@ -73,6 +73,8 @@ const terminalCodes = [
   "ERROR_CODE_DRM_SCHEME_UNSUPPORTED",
   "ERROR_CODE_DRM_CONTENT_ERROR",
   "INVALID_CLEARKEY",
+  "KODI_CONFIG_UNSUPPORTED",
+  "KODI_HTTP_HEADERS_UNSUPPORTED",
 ];
 
 for (const code of terminalCodes) {

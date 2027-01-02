@@ -226,11 +226,24 @@ const isLoading = (phase: PlaybackSnapshot["phase"]): boolean =>
 
 const keyOf = (target: PlaybackTarget): string =>
   `${target.playlistId}:${target.id}:${fingerprint(target.url)}`;
+const sameSettings = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
+    return false;
+  if (Array.isArray(left) || Array.isArray(right))
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => sameSettings(value, right[index]));
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) =>
+    Object.getOwnPropertyDescriptor(right, key) !== undefined &&
+    sameSettings((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+};
 const sameTarget = (left: PlaybackTarget | null, right: PlaybackTarget): boolean =>
   left?.id === right.id &&
   left.playlistId === right.playlistId &&
   left.url === right.url &&
-  left.clearKeys === right.clearKeys;
+  sameSettings(left.clearKeys, right.clearKeys) &&
+  sameSettings(left.inputstream, right.inputstream);
 
 export const targetOf = (item: TuneItem, playlistId = ""): PlaybackTarget =>
   "mode" in item
@@ -245,6 +258,7 @@ export const targetOf = (item: TuneItem, playlistId = ""): PlaybackTarget =>
         logo: item.logo,
         url: item.url,
         ...(item.clearKeys ? { clearKeys: item.clearKeys } : {}),
+        ...(item.inputstream ? { inputstream: item.inputstream } : {}),
         ...(item.fallbackUrl ? { fallbackUrl: item.fallbackUrl } : {}),
       };
 
@@ -601,7 +615,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const diagnose = useCallback(async (session: RecoverySession) => {
-    if (!compatRef.current || offscreen.current) return null;
+    if (session.target.inputstream || !compatRef.current || offscreen.current) return null;
     const prepared = await prepare(session.originalUrl, session.target.playlistId, true);
     if (!compatRef.current || offscreen.current || !prepared?.repaired) return null;
     return {
@@ -614,7 +628,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
   }, []);
 
   const fallback = useCallback((session: RecoverySession) => {
-    if (session.target.clearKeys || !canUseHttpFallback()) return null;
+    if (session.target.inputstream || session.target.clearKeys || !canUseHttpFallback()) return null;
     const url = httpFallback(session.originalUrl);
     if (!url) return null;
     return { ...session.request, url };
@@ -652,6 +666,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       },
       diagnose,
       streamFallback: (session) => {
+        if (session.target.inputstream) return null;
         const url = session.target.fallbackUrl;
         if (!url || url === session.originalUrl) return null;
         return { ...session.request, url, browserRepair: false };
@@ -911,7 +926,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
       }
       publish();
 
-      const allowsCompatibility = target.mode === "live" && !target.clearKeys;
+      const allowsCompatibility = target.mode === "live" && !target.clearKeys && !target.inputstream;
       const begin = (request: PlayerOpenRequest) => {
         if (tuneToken.current !== token || holdingPreparation.current) return;
         preparingCompatibility.current = false;
@@ -937,6 +952,7 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         begin({
           url: target.url,
           ...(target.clearKeys ? { clearKeys: target.clearKeys } : {}),
+          ...(target.inputstream ? { inputstream: target.inputstream } : {}),
           browserRepair: false,
           bufferSeconds: DEFAULT_INITIAL_BUFFER_SECONDS,
           segmentSeconds: DEFAULT_SEGMENT_SECONDS,
@@ -1004,7 +1020,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
     if (previousCompatibility.current === compatibility) return;
     previousCompatibility.current = compatibility;
     const rebuild =
-      !currentRef.current?.clearKeys && coordinator.current.setCompatibility(compatibility);
+      !currentRef.current?.inputstream && !currentRef.current?.clearKeys &&
+      coordinator.current.setCompatibility(compatibility);
     if (compatibility) return;
     stopRepair();
     const target = currentRef.current;
@@ -1702,7 +1719,8 @@ export function usePlaybackController(options: PlaybackControllerOptions): Playb
         if (
           target &&
           (!seenPicture.current ||
-            (onTizen() && !target.clearKeys && target.mode === "finite" && seekInFlight.current))
+            (onTizen() && !target.clearKeys && !target.inputstream &&
+              target.mode === "finite" && seekInFlight.current))
         ) {
           // A preparing decoder cannot be suspended until READY. Cancel it now so its
           // completion cannot start a first picture or a native resume seek off screen.

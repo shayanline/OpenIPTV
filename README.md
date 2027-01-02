@@ -27,6 +27,7 @@ Screenshots use a user supplied catalogue. The labelled OpenIPTV Demo channel an
 - Resume movies and episodes from Continue watching, or return to your last channel.
 - Choose Adaptive, Highest or Lowest in Settings > Playback, or remember a quality choice for an individual channel, movie or episode when the stream and player support it.
 - Use programme guides, catchup, audio tracks and subtitles when your provider and device support them.
+- Open **Guide** in the playback controls for M3U channels when the playlist includes an XMLTV guide. Plain XML, gzip and XZ guides work automatically, including guide names and time shifts supplied by the playlist.
 - Customise subtitle text size, colour, background and position from your TV or a paired phone. TV Settings include an image preview that does not interrupt playback.
 - Choose whether the clock stays visible during playback, appears with menus or remains hidden.
 - Manage playlists and control playback from a paired phone on Samsung and Android TV.
@@ -78,7 +79,7 @@ To update on a Samsung TV, install the latest `OpenIPTV.wgt` from the [latest re
 
 The browser demo needs HTTPS provider addresses that allow browser access through CORS. Browser codec and audio or subtitle track support can also differ from the TV app, so a source that fails in the demo may still work on your TV.
 
-OpenIPTV reads both Kodi M3U tags for DASH with inline ClearKey: `inputstream.adaptive.drm` and `inputstream.adaptive.drm_legacy`. Playback is available on compatible Android TVs, Samsung TVs, and browsers. Experimental TV builds need compatible web playback support too. The device must support the stream's codecs and ClearKey. Other DRM systems and license servers are not supported by these tags.
+OpenIPTV reads supported Kodi M3U playback and DRM settings, including inline ClearKey and license server configuration. Availability depends on the device's codecs, CDM and request support. [Kodi playlist compatibility](docs/kodi-playback.md) lists the exact mappings and platform limits for Android, Samsung and the shared web builds.
 
 Phone pairing uses HTTP on your local network. Use it only on a trusted network and never expose the dashboard to the internet.
 

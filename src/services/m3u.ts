@@ -1,4 +1,5 @@
-import type { Channel, ClearKeys } from "../types";
+import type { Channel, XmltvChannel } from "../types";
+import { kodiPlayback, MAX_KODI_PROPERTIES } from "./kodi";
 import { createWorkSlicer } from "./slices";
 
 /**
@@ -18,53 +19,7 @@ import { createWorkSlicer } from "./slices";
  */
 const ATTRS = /([a-zA-Z0-9-]+)=("([^"]*)"|'([^']*)')/g;
 const KNOWN_TAG = /^(EXT|#)/i;
-const KODI_DRM = "#KODIPROP:inputstream.adaptive.drm=";
-const KODI_DRM_LEGACY = "#KODIPROP:inputstream.adaptive.drm_legacy=";
-const CLEARKEY_SYSTEM = "org.w3.clearkey";
-const HEX_KEY = /^[0-9a-f]{32}$/i;
-const MAX_DRM_PROPERTY_LENGTH = 16_384;
 export const UNCATEGORISED = "Uncategorised";
-
-function clearKeyMap(entries: [string, unknown][]): ClearKeys | undefined {
-  if (!entries.length || entries.length > 64) return undefined;
-  const keys: Record<string, string> = {};
-  for (const [id, key] of entries) {
-    if (!HEX_KEY.test(id) || typeof key !== "string" || !HEX_KEY.test(key)) return undefined;
-    const kid = id.toLowerCase();
-    const hex = key.toLowerCase();
-    if (keys[kid] && keys[kid] !== hex) return undefined;
-    keys[kid] = hex;
-  }
-  return keys;
-}
-
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
-function modernClearKeys(value: string): ClearKeys | undefined {
-  if (value.length > MAX_DRM_PROPERTY_LENGTH) return undefined;
-  try {
-    const config = record(record(JSON.parse(value))?.[CLEARKEY_SYSTEM]);
-    const keyids = record(record(config?.license)?.keyids);
-    return keyids ? clearKeyMap(Object.entries(keyids)) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function legacyClearKeys(value: string): ClearKeys | undefined {
-  if (value.length > MAX_DRM_PROPERTY_LENGTH) return undefined;
-  const [system, pairs] = value.split("|", 2);
-  if (system.trim() !== CLEARKEY_SYSTEM || !pairs) return undefined;
-  return clearKeyMap(
-    pairs.split(",").map((pair) => {
-      const parts = pair.split(":");
-      return [parts[0].trim(), parts.length === 2 ? parts[1].trim() : undefined];
-    }),
-  );
-}
 
 function fnv1a(bytes: Uint8Array, seed: number) {
   let hash = seed >>> 0;
@@ -85,8 +40,8 @@ export function sourceFingerprint(
   return `${fnv1a(bytes, 0x811c9dc5)}${fnv1a(bytes, 0x9e3779b9)}`;
 }
 
-export function parseM3U(text: string): Channel[] {
-  const parser = m3uParser();
+export function parseM3U(text: string, playlistUrl?: string): Channel[] {
+  const parser = m3uParser(playlistUrl);
   for (const raw of text.split(/\r?\n/)) parser.consume(raw);
   return parser.channels;
 }
@@ -101,8 +56,9 @@ export function parseM3U(text: string): Channel[] {
 export async function parseM3UInSlices(
   text: string,
   cancelled: () => boolean = () => false,
+  playlistUrl?: string,
 ): Promise<Channel[] | null> {
-  const parser = m3uParser();
+  const parser = m3uParser(playlistUrl);
   const slicer = createWorkSlicer();
   for (const raw of text.split(/\r?\n/)) {
     parser.consume(raw);
@@ -114,9 +70,65 @@ export async function parseM3UInSlices(
   return cancelled() ? null : parser.channels;
 }
 
-function m3uParser() {
+function attributes(text: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  ATTRS.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  // biome-ignore lint/suspicious/noAssignInExpressions: This engine does not have matchAll.
+  while ((match = ATTRS.exec(text)) !== null) {
+    attrs[match[1].toLowerCase()] = match[3] ?? match[4] ?? "";
+  }
+  return attrs;
+}
+
+function guideUrls(attrs: Record<string, string>, playlistUrl?: string): string[] {
+  const urls = new Set<string>();
+  for (const key of ["url-tvg", "x-tvg-url"]) {
+    for (const value of (attrs[key] ?? "").split(",")) {
+      if (!value.trim()) continue;
+      try {
+        const url = new URL(value.trim(), playlistUrl);
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+        url.hash = "";
+        urls.add(url.href);
+        if (urls.size === 4) return Array.from(urls);
+      } catch {
+        // Broken optional guide metadata does not invalidate the playlist.
+      }
+    }
+  }
+  return Array.from(urls);
+}
+
+function guideShift(value: string | undefined): number | undefined {
+  if (!value || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return undefined;
+  const seconds = Math.round(Number(value) * 3600);
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
+}
+
+function m3uParser(playlistUrl?: string) {
   const channels: Channel[] = [];
-  let pending: (Partial<Channel> & { legacyClearKeys?: ClearKeys }) | null = null;
+  let pending:
+    | (Partial<Channel> & {
+        guideName: string;
+        guideUrls: string[];
+        guideShift: number;
+        kodi: Record<string, string>;
+        kodiBytes: number;
+      })
+    | null = null;
+  let defaultGuideUrls: string[] = [];
+  let defaultGuideShift = 0;
+  let autoloadGuide = false;
+  const guideSources = new Map<
+    string,
+    {
+      playlistUrl?: string;
+      urls: string[];
+      channels: Map<string, XmltvChannel>;
+      autoload: boolean;
+    }
+  >();
   let group = "";
   let previousNumber = 0;
   /**
@@ -156,6 +168,14 @@ function m3uParser() {
     const line = raw.trim();
     if (!line) return;
 
+    if (!channels.length && !pending && /^#EXTM3U(?:\s|$)/i.test(line)) {
+      const attrs = attributes(line);
+      defaultGuideUrls = guideUrls(attrs, playlistUrl);
+      defaultGuideShift = guideShift(attrs["tvg-shift"]) ?? 0;
+      autoloadGuide = /^(?:1|true)$/i.test(attrs.m3uautoload ?? "");
+      return;
+    }
+
     if (line.startsWith("#EXTINF:")) {
       let comma = -1;
       let quote = "";
@@ -173,21 +193,18 @@ function m3uParser() {
       const attrText = comma === -1 ? line : line.slice(0, comma);
       const title = comma === -1 ? "" : line.slice(comma + 1).trim();
 
-      const attrs: Record<string, string> = {};
-      ATTRS.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      /* String.matchAll would read better and cannot be used: it is ES2020, and Chromium 69
-         does not have it. The lib setting in tsconfig catches that, which is what it is for.
-         biome-ignore lint/suspicious/noAssignInExpressions: the assignment is the loop
-         condition, which is how RegExp.exec is iterated without matchAll. */
-      while ((m = ATTRS.exec(attrText)) !== null) {
-        attrs[m[1].toLowerCase()] = m[3] ?? m[4] ?? "";
-      }
+      const attrs = attributes(attrText);
+      const channelGuideUrls = guideUrls(attrs, playlistUrl);
       pending = {
+        kodi: Object.create(null) as Record<string, string>,
+        kodiBytes: 0,
         id: attrs["tvg-id"] || "",
         name: attrs["tvg-name"] || title || "Unnamed",
         logo: attrs["tvg-logo"] || "",
         group: attrs["group-title"] || "",
+        guideName: attrs["tvg-name"] || "",
+        guideUrls: channelGuideUrls.length ? channelGuideUrls : defaultGuideUrls,
+        guideShift: guideShift(attrs["tvg-shift"]) ?? defaultGuideShift,
         /*
          * A badge, so it is held to the length of a badge.
          *
@@ -212,13 +229,24 @@ function m3uParser() {
       group = line.slice(8).trim();
       return;
     }
-    if (pending && line.startsWith(KODI_DRM)) {
-      pending.clearKeys = modernClearKeys(line.slice(KODI_DRM.length)) ?? pending.clearKeys;
-      return;
-    }
-    if (pending && line.startsWith(KODI_DRM_LEGACY)) {
-      pending.legacyClearKeys =
-        legacyClearKeys(line.slice(KODI_DRM_LEGACY.length)) ?? pending.legacyClearKeys;
+    if (pending && line.startsWith("#KODIPROP:")) {
+      const equal = line.indexOf("=", 10);
+      if (equal < 0) return;
+      const property = line.slice(10, equal).trim();
+      const name = property.startsWith("inputstream.adaptive.")
+        ? property.slice("inputstream.adaptive.".length)
+        : property;
+      if (!property.startsWith("inputstream.adaptive.") &&
+        !["inputstream", "inputstreamaddon", "mimetype"].includes(property)) return;
+      const value = line.slice(equal + 1);
+      const bytes = pending.kodiBytes - (pending.kodi[name]?.length ?? 0) + value.length;
+      if (value.length > 65_536 || bytes > 131_072 ||
+        Object.keys(pending.kodi).length >= MAX_KODI_PROPERTIES)
+        pending.kodi.property_limit = "";
+      else {
+        pending.kodi[name] = value;
+        pending.kodiBytes = bytes;
+      }
       return;
     }
     // Any other directive, and any tag someone forgot the '#' on, is not a url.
@@ -228,15 +256,46 @@ function m3uParser() {
     if (pending) {
       const name = pending.name || "Unnamed";
       const categoryKey = pending.group || group || UNCATEGORISED;
-      const baseFingerprint = sourceFingerprint(pending.id || "", name, categoryKey, line);
+      const tvgId = pending.id || "";
+      const baseFingerprint = sourceFingerprint(tvgId, name, categoryKey, line);
       const occurrence = (fingerprints.get(baseFingerprint) ?? 0) + 1;
       fingerprints.set(baseFingerprint, occurrence);
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
-      const clearKeys = pending.clearKeys ?? pending.legacyClearKeys;
+      const inputstream = kodiPlayback(pending.kodi);
+      const clearKeys = inputstream?.drm?.length === 1 ? inputstream.drm[0].clearKeys : undefined;
+      let xmltv: Channel["xmltv"];
+      if (pending.guideUrls.length) {
+        const sourceKey = JSON.stringify(pending.guideUrls);
+        let source = guideSources.get(sourceKey);
+        if (!source) {
+          source = {
+            playlistUrl,
+            urls: pending.guideUrls,
+            channels: new Map(),
+            autoload: autoloadGuide,
+          };
+          guideSources.set(sourceKey, source);
+        }
+        const key = JSON.stringify([
+          tvgId ? "id" : "name",
+          tvgId || pending.guideName || name,
+          pending.guideShift,
+        ]);
+        const held = source.channels.get(key);
+        source.channels.set(key, {
+          key,
+          id: tvgId,
+          names: Array.from(
+            new Set([pending.guideName, ...(held?.names ?? []), name].filter(Boolean)),
+          ).slice(0, 8),
+          shiftSeconds: pending.guideShift,
+        });
+        xmltv = { id: tvgId, key, source };
+      }
       channels.push({
-        id: unique(pending.id || `url:${line}`),
+        id: unique(tvgId || `url:${line}`),
         name,
         logo: pending.logo || "",
         group: categoryKey,
@@ -247,8 +306,10 @@ function m3uParser() {
             : `${baseFingerprint}${occurrence.toString(16).padStart(8, "0")}`,
         url: line,
         ...(clearKeys ? { clearKeys } : {}),
+        ...(inputstream ? { inputstream } : {}),
         quality: pending.quality || "",
         number,
+        ...(xmltv ? { xmltv } : {}),
       });
       previousNumber = number;
       pending = null;

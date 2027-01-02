@@ -1,3 +1,5 @@
+import type { KodiPlayback } from "./services/kodi";
+
 /** A map of 128-bit ClearKey IDs to keys, both in lowercase hexadecimal. */
 export type ClearKeys = Readonly<Record<string, string>>;
 
@@ -13,6 +15,7 @@ export interface PlaybackTarget {
   rating?: string;
   url: string;
   clearKeys?: ClearKeys;
+  inputstream?: KodiPlayback;
   /** An alternate upstream, tried once after an eligible connection failure. */
   fallbackUrl?: string;
   resumeAt?: number;
@@ -28,6 +31,7 @@ export interface Channel {
   group: string;
   url: string;
   clearKeys?: ClearKeys;
+  inputstream?: KodiPlayback;
   /** An alternate upstream, tried once after an eligible connection failure. */
   fallbackUrl?: string;
   quality: string;
@@ -35,6 +39,7 @@ export interface Channel {
   number: number;
   categoryKey?: string;
   sourceFingerprint?: string;
+  xmltv?: { id: string; key: string; source: XmltvSource };
   xtream?: {
     playlistId: string;
     streamId: string;
@@ -42,6 +47,20 @@ export interface Channel {
     archiveDays: number;
     directSource: string;
   };
+}
+
+export interface XmltvSource {
+  readonly playlistUrl?: string;
+  readonly urls: readonly string[];
+  readonly channels: ReadonlyMap<string, XmltvChannel>;
+  readonly autoload: boolean;
+}
+
+export interface XmltvChannel {
+  readonly key: string;
+  readonly id: string;
+  readonly names: readonly string[];
+  readonly shiftSeconds: number;
 }
 
 export type TuneItem = Channel | PlaybackTarget;

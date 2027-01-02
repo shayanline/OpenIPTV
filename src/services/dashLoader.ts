@@ -1,8 +1,9 @@
-import type Shaka from "shaka-player/dist/shaka-player.dash.js";
-import dashScriptUrl from "shaka-player/dist/shaka-player.dash.js?url";
+import type Shaka from "shaka-player/dist/shaka-player.compiled.js";
+import dashScriptUrl from "shaka-player/dist/shaka-player.compiled.js?url";
 import type { ClearKeys } from "../types";
+import { KodiPlaybackError } from "./kodi";
 
-type DashLibrary = typeof Shaka;
+export type DashLibrary = typeof Shaka;
 export type DashPlayer = Shaka.Player;
 
 let loading: Promise<DashLibrary> | null = null;
@@ -74,7 +75,10 @@ export function configureClearKeyDash(
 }
 
 export function dashErrorCode(library: DashLibrary, error: unknown): string {
+  if (error instanceof KodiPlaybackError) return error.code;
   const failure = error as Partial<Shaka.util.Error> | null | undefined;
+  const configured = failure?.data?.find((value: unknown) => value instanceof KodiPlaybackError);
+  if (configured instanceof KodiPlaybackError) return configured.code;
   const { Code, Category } = library.util.Error;
   switch (failure?.code) {
     case Code.NO_RECOGNIZED_KEY_SYSTEMS:

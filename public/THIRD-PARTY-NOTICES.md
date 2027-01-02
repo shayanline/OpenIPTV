@@ -12,7 +12,9 @@ This file lives in `public/` because Vite copies it and the licence texts into `
 
 **hls.js**, version 1.7.4, Apache License 2.0, Copyright 2017 Dailymotion. The shared build ships its separate UMD script and loads it on demand when HTML video needs MSE or compatibility repair. Samsung AVPlay and preferred native HLS avoid loading it. Parts derive from videojs-contrib-hls, Copyright 2013 to 2015 Brightcove, under the same licence. Both notices are in [licenses/hls.js.txt](licenses/hls.js.txt) exactly as published, with the full licence in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
-**Shaka Player**, version 5.3.9, Apache License 2.0, Copyright 2016 Google LLC. The shared build includes its DASH-only classic script, loaded on demand for inline ClearKey playback outside Android. The published licence and bundled component notices are in [licenses/shaka-player.txt](licenses/shaka-player.txt).
+**Shaka Player**, version 5.3.9, Apache License 2.0, Copyright 2016 Google LLC. The shared build includes its classic script, which loads on demand for configured DASH and HLS playback outside Android. The published licence and bundled component notices are in [licenses/shaka-player.txt](licenses/shaka-player.txt).
+
+**js-md5**, version 0.8.3, MIT License, Copyright 2014-2023 Chen, Yi-Cyuan. It formats the challenge identifier required by some Kodi license URLs. It does not authenticate data or protect stored information. The licence is in [licenses/js-md5.txt](licenses/js-md5.txt).
 
 **Lucide Icons**, SVG icon geometry from the Lucide project, ISC License, Copyright 2026 Lucide Icons and Contributors. Some icons derive from Feather Icons under the MIT License, Copyright 2013-present Cole Bemis. The application embeds the selected SVG paths directly without the Lucide runtime package. The licence texts and attribution are in [licenses/lucide.txt](licenses/lucide.txt).
 
@@ -26,6 +28,10 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 **uqr**, version 0.1.3, MIT, Copyright Project Nayuki and Anthony Fu. It generates pairing QR codes locally so no setup information leaves the television. Text in [licenses/uqr.txt](licenses/uqr.txt).
 
+**saxes** 6.0.0 (ISC), **xmlchars** 2.2.0 (MIT), and the decoder from **xz-decompress** 0.2.3 (MIT) are bundled only in the XMLTV guide worker. The decoder includes public domain XZ Embedded, MIT-licensed xzwasm and walloc code, and Apache-2.0 Binaryen runtime helpers from its conversion to JavaScript. See [the XMLTV notices](licenses/xmltv.txt), the [Apache licence](licenses/Apache-2.0.txt) and the [decoder build recipe](../docs/testing.md#rebuilding-the-xmltv-xz-decoder).
+
+**pako**, version 3.0.3, MIT and zlib licences, Copyright 2014 to 2017 Vitaly Puzrin and Andrei Tuputcyn. Its zlib port credits Jean-loup Gailly, Mark Adler, Vitaly Puzrin and Andrey Tupitsin. It provides streaming gzip decoding and integrity checks inside the XMLTV worker. The [pako and zlib licence texts](licenses/pako.txt) ship with every application bundle.
+
 **Google Sans**, Regular and SemiBold script subsets, SIL Open Font License 1.1, Copyright 2025 The Google Sans Project Authors. The fonts provide the Latin, Cyrillic, Bengali and Devanagari interfaces in `public/fonts/fonts.css`. The licence text is in [licenses/OFL-Google-Sans.txt](licenses/OFL-Google-Sans.txt).
 
 **Vazirmatn**, Regular and SemiBold fonts, SIL Open Font License 1.1, Copyright 2015 The Vazirmatn Project Authors. The fonts provide the Arabic and Persian interfaces in `public/fonts/fonts.css`. The licence text is in [licenses/OFL.txt](licenses/OFL.txt).
@@ -38,7 +44,7 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 ## Additional Android libraries
 
-The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, and Guava support libraries. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
+The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, Guava support libraries, OkHttp and Okio. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). The Media3 HTTP data source uses OkHttp and Okio for scoped playback requests and a private session cookie store. Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
 
 **Media3 FFmpeg decoder**, version 1.11.1+2, published by put.io as `io.put:media3-ffmpeg-decoder`, supplies an optional Android audio renderer. Its Media3 Java and JNI code uses Apache License 2.0. Its FFmpeg n7.1.5 libraries, copyright 2000 to 2026 the FFmpeg developers, use LGPL 2.1 or later. OpenIPTV uses them under LGPL 2.1. The decoder remains a separate `libffmpegJNI.so` library and is loaded only on Android 8 or newer. Native decoders remain preferred. The library is not added to the Samsung widget or browser JavaScript bundle.
 
