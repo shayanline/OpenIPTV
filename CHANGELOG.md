@@ -7,6 +7,8 @@ Notable changes, newest first, in the format of [Keep a Changelog](https://keepa
 - Samsung movies and episodes no longer stall in demanding scenes when the provider slows each request after its opening burst.
 - Resuming or seeking in a Samsung movie or episode no longer freezes the app for 30 seconds.
 - MP4 files that kept a leftover protection header but are not encrypted now open in the television's own player.
+- Subtitles keep consistent safe margins and wrap long words within the screen.
+- M3U playlists can show programme guides from plain XML, gzip and XZ feeds, with channel name matching, time shift corrections and retry controls.
 - Samsung TVs now show embedded text subtitles in MP4 movies and episodes when the television lists the track but does not display it ([PR #106](https://github.com/shayanline/OpenIPTV/pull/106)).
 
 ## 2.3.4

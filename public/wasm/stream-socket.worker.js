@@ -103,7 +103,7 @@ function release() {
  * A plain HTTP request over the module's own socket.
  *
  * WHY NOT FETCH. While either of the set's players looks for its place in a film, the browser starts
- * no new request at all, not even from a worker. Measured on a 2025 set: every one waited 30 seconds,
+ * no new request at all, not even from a worker. Measured on a 2024 set: every one waited 30 seconds,
  * which is when the player gave up on the bytes it was waiting for. A seek always needs a new one.
  *
  * Opening a socket is held up in the same way, and takes the whole worker that asked with it. One

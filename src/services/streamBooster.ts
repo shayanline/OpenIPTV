@@ -4,7 +4,7 @@
  * WHY THIS EXISTS
  * Some providers pace each request at a multiple of the file's average bitrate, after an opening
  * burst at full speed. That is enough for most of a film and too little for its densest scenes.
- * Measured on a 2025 set with one episode: about 20MB arrived at 50Mbps, then the same request
+ * Measured on a 2024 set with one episode: about 20MB arrived at 50Mbps, then the same request
  * settled at 11Mbps, while the picture needed 20Mbps for over a minute. Both of the set's players
  * ran dry there, and neither can be told to ask again.
  *

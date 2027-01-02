@@ -84,6 +84,7 @@ src/
   services/remoteTransport.ts native management transports and direct server capability checks
   services/manifest.ts     reading and repairing a playlist, as pure functions
   services/repair.ts       serving a repaired playlist to AVPlay over a loopback socket
+  services/streamBooster.ts serving Samsung films to the player over a loopback socket
   services/artwork.ts      bounded poster and logo queues, bitmap limits and backdrop leases
   services/workload.ts     device hints, adaptive artwork limits and owned frame sampling
   services/logos.ts        the channel logo adapter over the shared artwork service
@@ -108,6 +109,7 @@ src/
   hooks/useRemoteAccess.ts the local remote access server state for React
   components/              panels, dialogs, and the debug Smart Remote
 wasm/manifest-socket.c     the loopback HTTP server, built with Samsung's Emscripten fork
+wasm/stream-socket.c       the sockets that carry films to the player
 wasm/management-socket.c   the private network HTTP server for authorised devices
 public/wasm/               the built modules and the workers that own their sockets
 public/remote/             the static remote access and management interface

@@ -419,6 +419,79 @@ http://example.com/a.m3u8`);
   assert.equal(c.group, "General");
 });
 
+test("guide links in the M3U header keep the original tvg-id for stream variants", async () => {
+  const address = "https://provider.example/iptv/list.m3u";
+  const text = `\uFEFF#EXTM3U url-tvg="https://provider.example/iptv/guide.xml.xz, https://other.example/tv, https://other.example/tv, relative.xml.xz" x-tvg-url='file:///tv.xml'
+#EXTINF:-1 tvg-id="News & Sport",News HD
+https://provider.example/hd
+#EXTINF:-1 tvg-id="News & Sport",News SD
+https://provider.example/sd
+#EXTINF:-1,Name only
+https://provider.example/name-only`;
+  const channels = parseM3U(text, address);
+  assert.deepEqual(await parseM3UInSlices(text, undefined, address), channels);
+  assert.equal(channels[1].id, "News & Sport#2");
+  assert.equal(channels[1].xmltv?.id, "News & Sport");
+  assert.equal(channels[0].xmltv?.key, channels[1].xmltv?.key);
+  assert.equal(channels[0].xmltv?.source, channels[1].xmltv?.source);
+  assert.deepEqual(channels[0].xmltv?.source.urls, [
+    "https://provider.example/iptv/guide.xml.xz",
+    "https://other.example/tv",
+    "https://provider.example/iptv/relative.xml.xz",
+  ]);
+  assert.equal(channels[2].xmltv?.id, "");
+  const named = channels[2].xmltv;
+  assert.deepEqual(named?.source.channels.get(named.key)?.names, ["Name only"]);
+});
+
+test("guide links and fractional time shifts inherit from the header with channel overrides", async () => {
+  const address = "https://provider.example/iptv/list.m3u";
+  const text = `#EXTM3U url-tvg="../guide.xml.gz" tvg-shift="1.5" m3uautoload="1"
+#EXTINF:-1 tvg-id="news" tvg-name="News_Channel",News HD
+https://provider.example/news
+#EXTINF:-1 tvg-id="west" x-tvg-url="/west.xml.xz" tvg-shift="-3.5",West
+https://provider.example/west
+#EXTINF:-1 tvg-id="zero" tvg-shift="0",Zero
+https://provider.example/zero
+#EXTINF:-1 tvg-id="invalid" tvg-shift="invalid",Invalid
+https://provider.example/invalid`;
+  const channels = parseM3U(text, address);
+  assert.deepEqual(await parseM3UInSlices(text, undefined, address), channels);
+  const metadata = channels.map((channel) => channel.xmltv!);
+  assert.deepEqual(metadata[0].source.urls, ["https://provider.example/guide.xml.gz"]);
+  assert.deepEqual(metadata[1].source.urls, ["https://provider.example/west.xml.xz"]);
+  assert.equal(metadata[0].source, metadata[2].source);
+  assert.equal(metadata[0].source, metadata[3].source);
+  assert.equal(metadata[0].source.autoload, true);
+  assert.deepEqual(
+    metadata.map(({ key, source }) => source.channels.get(key)?.shiftSeconds),
+    [5400, -12600, 0, 5400],
+  );
+  assert.equal(channels[0].name, "News HD");
+  assert.deepEqual(metadata[0].source.channels.get(metadata[0].key)?.names, [
+    "News_Channel",
+    "News HD",
+  ]);
+});
+
+test("a channel can declare its own guide and use its guide name without a tvg-id", () => {
+  const [channel] = parseM3U(
+    `#EXTM3U
+#EXTINF:-1 tvg-name="News_Channel" url-tvg="guide.xml.gz",News HD
+https://provider.example/news`,
+    "https://provider.example/list.m3u",
+  );
+  assert.equal(channel.id, "url:https://provider.example/news");
+  assert.equal(channel.xmltv?.id, "");
+  assert.deepEqual(channel.xmltv?.source.urls, ["https://provider.example/guide.xml.gz"]);
+  assert.equal(channel.xmltv?.source.autoload, false);
+  const metadata = channel.xmltv!;
+  assert.deepEqual(metadata.source.channels.get(metadata.key)?.names, [
+    "News_Channel",
+    "News HD",
+  ]);
+});
+
 const largePlaylist = (count: number) => {
   const lines = ["#EXTM3U"];
   for (let index = 1; index <= count; index += 1) {
