@@ -26,6 +26,7 @@ import {
   type AVPlayStreamInfo,
 } from "./playbackTracks";
 import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
+import { canBoost, closeBoost, openBoost } from "./streamBooster";
 import { prefersNativeHls } from "./tvPlatform";
 import {
   autoLiveVideoRect,
@@ -177,6 +178,7 @@ declare global {
       network?: {
         getIp?: () => string;
         isConnectedToGateway?: () => boolean;
+        getDns?: () => string;
         NetworkState?: {
           GATEWAY_CONNECTED: number;
           GATEWAY_DISCONNECTED: number;
@@ -206,6 +208,8 @@ const nativeQualityPlayers = new WeakMap<object, Set<AVPlay>>();
 export interface PlayerOpenRequest {
   url: string;
   browserRepair: boolean;
+  /** Retry this finite request through the Samsung browser's media element. */
+  videoFallback?: boolean;
   bufferSeconds: number;
   segmentSeconds: number;
   mode: "live" | "finite";
@@ -654,6 +658,10 @@ export class Player {
     }
   }
 
+  private usesAVPlay(): boolean {
+    return onTizen() && !this.openRequest?.videoFallback;
+  }
+
   private avplay(): AVPlay | undefined {
     return this.options.nativeLease ? this.options.nativeLease.player : window.webapis?.avplay;
   }
@@ -671,7 +679,7 @@ export class Player {
     if (this.android) return this.android.getPosition();
     if (this.qualityClock) return this.qualityClock.position;
     if (this.nativeSeek) return this.nativeClock?.position ?? null;
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       try {
         const av = this.avplay();
         const state = av?.getState();
@@ -694,7 +702,7 @@ export class Player {
   getDuration(): number | null {
     if (this.android) return this.android.getDuration();
     if (this.nativeSeek) return this.nativeClock?.duration ?? null;
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       try {
         const av = this.avplay();
         const state = av?.getState();
@@ -729,7 +737,7 @@ export class Player {
     const duration = this.getDuration();
     let seekableStart: number | null = null;
     let seekableEnd: number | null = null;
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       try {
         const av = this.avplay();
         const state = av?.getState();
@@ -759,7 +767,7 @@ export class Player {
       engineLiveEdge: this.engineLiveEdge,
       segmentSeconds: this.segmentSeconds,
     };
-    if (onTizen()) this.nativeClock = clock;
+    if (this.usesAVPlay()) this.nativeClock = clock;
     return clock;
   }
 
@@ -783,7 +791,7 @@ export class Player {
 
   canPause(): boolean {
     if (this.android) return this.android.isActive();
-    if (!onTizen()) return !!this.video;
+    if (!this.usesAVPlay()) return !!this.video;
     if (this.avPlayStarting) return false;
     if (this.nativeSeek)
       return this.nativeSeek.generation === this.generation && this.nativeSeek.canPause;
@@ -851,6 +859,10 @@ export class Player {
     this.video.removeEventListener("loadedmetadata", this.onMetadata);
     this.video.removeEventListener("resize", this.refreshFit);
     const removed = this.video;
+    if (this.openRequest?.videoFallback && removed.hasAttribute("src")) {
+      removed.removeAttribute("src");
+      removed.load();
+    }
     this.video = null;
     if (this.ownsVideo) {
       this.ownsVideo = false;
@@ -860,7 +872,7 @@ export class Player {
 
   private onMetadata = () => {
     this.refreshFit();
-    if (!this.hls && !onTizen()) this.requestQualities();
+    if (!this.hls && !this.usesAVPlay()) this.requestQualities();
   };
 
   private onPlaying = () => {
@@ -875,6 +887,10 @@ export class Player {
   // Native media errors cannot establish whether access failed or the format is unsupported.
   private onMediaError = () => {
     if (this.retryNativeWithoutCors()) return;
+    if (this.openRequest?.videoFallback) {
+      this.fail("VIDEO_FALLBACK_FAILED");
+      return;
+    }
     this.fail(this.mode === "finite" ? "FINITE_SOURCE_UNAVAILABLE" : "NOT_SUPPORTED");
   };
 
@@ -900,7 +916,8 @@ export class Player {
      * channel change rebuilt the pipeline anyway and the comment describing the intent was
      * the only place the intent survived.
      */
-    this.teardown(false);
+    const videoFallback = !this.android && onTizen() && mode === "finite" && !!request.videoFallback;
+    this.teardown(videoFallback);
     const generation = this.generation;
     if (seekComplete) {
       this.finiteSeek = {
@@ -921,7 +938,7 @@ export class Player {
     this.lastLevel = -1;
     this.frameSample = null;
     this.sourceUrl = url;
-    this.openRequest = { ...request };
+    this.openRequest = { ...request, videoFallback };
     this.qualityChoice = request.quality ?? "adaptive";
     this.defaultQuality = request.defaultQuality ?? "adaptive";
     this.qualityLoading = true;
@@ -946,11 +963,38 @@ export class Player {
         this.defaultQuality,
       );
       this.android.command("mute", { muted: this.muted });
-    } else if (onTizen()) {
+    } else if (videoFallback) {
+      // AVPlay draws below the page. Create an opaque surface only after releasing
+      // its decoder, behind the controls, and remove it on the very next teardown.
+      const video = document.createElement("video");
+      video.className = "video";
+      video.playsInline = true;
+      document.body.insertBefore(video, document.getElementById("root"));
+      this.attach(video);
+      this.ownsVideo = true;
+      this.emit({ type: "buffering-start" });
+      this.boosted(url, generation, (address) =>
+        this.playNative(video, address, startSeconds, generation),
+      );
+    } else if (this.usesAVPlay()) {
       const bitrate = this.options.initialBitrate;
       this.options.initialBitrate = undefined;
-      this.playAVPlay(url, bufferSeconds, startSeconds, generation, bitrate);
+      const open = (address: string) =>
+        this.playAVPlay(address, bufferSeconds, startSeconds, generation, bitrate);
+      if (mode === "finite") this.boosted(url, generation, open);
+      else open(url);
     } else void this.playBrowser(url, browserRepair, startSeconds, generation);
+  }
+
+  /** Open a film through the loopback booster when it can help, and directly when it cannot. */
+  private boosted(url: string, generation: number, open: (address: string) => void): void {
+    if (!canBoost(url)) {
+      open(url);
+      return;
+    }
+    void openBoost(url, () => this.getPosition()).then((address) => {
+      if (generation === this.generation) open(address ?? url);
+    });
   }
 
   /**
@@ -1381,7 +1425,7 @@ export class Player {
     if (this.mode === "finite") return "fit";
     if (this.android)
       return resolveFit(this.fit, this.mode, this.android.getStats(), this.screenAspect());
-    if (onTizen()) return resolveFit(this.fit, this.mode, shape ?? this.nativeVideoShape());
+    if (this.usesAVPlay()) return resolveFit(this.fit, this.mode, shape ?? this.nativeVideoShape());
     return resolveFit(
       this.fit,
       this.mode,
@@ -1405,8 +1449,8 @@ export class Player {
 
   setFit(fit: Fit) {
     this.fit = fit;
-    if (onTizen() && this.deferAVPlay("fit", () => this.setFit(fit))) return;
-    const shape = onTizen() && fit === "auto" && this.mode === "live"
+    if (this.usesAVPlay() && this.deferAVPlay("fit", () => this.setFit(fit))) return;
+    const shape = this.usesAVPlay() && fit === "auto" && this.mode === "live"
       ? this.nativeVideoShape()
       : undefined;
     const effective = this.effectiveFit(shape);
@@ -1414,7 +1458,7 @@ export class Player {
       this.android.command("fit", { fit: effective });
       return;
     }
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       try {
         const av = this.avplay();
         const autoRect = shape ? autoLiveVideoRect(shape) : null;
@@ -1444,10 +1488,8 @@ export class Player {
       this.android.command("mute", { muted });
       return;
     }
-    if (!onTizen()) {
-      if (this.video) this.video.muted = muted;
-      return;
-    }
+    if (this.video) this.video.muted = muted;
+    if (!onTizen()) return;
 
     const audio = window.tizen?.tvaudiocontrol;
     if (!audio) return;
@@ -1508,7 +1550,7 @@ export class Player {
       this.android.command("suspend");
       return;
     }
-    if (!onTizen()) {
+    if (!this.usesAVPlay()) {
       this.pausedByViewer = !!this.video?.paused;
       this.video?.pause();
       return;
@@ -1531,7 +1573,7 @@ export class Player {
       this.android.command("restore");
       return;
     }
-    if (!onTizen()) {
+    if (!this.usesAVPlay()) {
       if (!this.pausedByViewer && this.video) this.tryPlay(this.video);
       return;
     }
@@ -1567,6 +1609,11 @@ export class Player {
       if (startSeconds > 0) video.currentTime = startSeconds;
       if (!this.held) this.tryPlay(video, generation);
     };
+    if (this.openRequest?.videoFallback) {
+      // A single ordinary media request also works on providers without CORS headers.
+      start();
+      return;
+    }
     // Embedded text tracks require CORS access, while some providers permit only opaque playback.
     video.crossOrigin = "anonymous";
     this.nativeCorsFallback = () => {
@@ -2260,7 +2307,7 @@ export class Player {
   }
 
   requestQualities(): void {
-    if (this.browserOpening || this.avPlayPreparing) return;
+    if (this.browserOpening || this.avPlayPreparing || this.openRequest?.videoFallback) return;
     if (this.hls) {
       this.readHlsQualities(this.hls);
       return;
@@ -2270,7 +2317,7 @@ export class Player {
       return;
     }
     const generation = this.generation;
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       if (this.deferAVPlay("qualities", () => this.requestQualities())) return;
       const av = this.avplay();
       if (!av || !["READY", "PLAYING", "PAUSED"].includes(av.getState())) return;
@@ -2329,13 +2376,13 @@ export class Player {
     if (
       !this.android &&
       !this.hls &&
-      !onTizen() &&
+      !this.usesAVPlay() &&
       !this.browserQualitySwitchable &&
       !this.browserOpening
     ) {
       return false;
     }
-    if (onTizen() && !this.avplay()?.setStreamingProperty) return false;
+    if (this.usesAVPlay() && !this.avplay()?.setStreamingProperty) return false;
     if (this.handover.preparing) {
       this.handover.cancel();
       this.qualityLoading = false;
@@ -2375,7 +2422,7 @@ export class Player {
       }
       this.qualityNeedsHandover = false;
       this.applyHlsQuality();
-    } else if (onTizen()) {
+    } else if (this.usesAVPlay()) {
       if (this.deferAVPlay("quality", () => this.applyAvPlayQuality())) return true;
       this.applyAvPlayQuality();
     } else if (this.openRequest && this.effectiveQuality() !== "adaptive") {
@@ -2449,7 +2496,7 @@ export class Player {
     const generation = this.generation;
     const started = this.handover.prepare(() => {
       let lease: NativePlayerLease | undefined;
-      if (onTizen()) {
+      if (this.usesAVPlay()) {
         const store = window.webapis?.avplaystore;
         if (!store) return null;
         const players = nativeQualityPlayers.get(store) ?? new Set<AVPlay>();
@@ -2469,7 +2516,7 @@ export class Player {
       const candidate = new Player(
         (event) => {
           if (event.type === "error") failed();
-          else if (event.type === "playing" && onTizen()) ready();
+          else if (event.type === "playing" && this.usesAVPlay()) ready();
         },
         {
           replaced: this.options.replaced,
@@ -2486,7 +2533,7 @@ export class Player {
         candidate.detach();
       };
       try {
-        if (!onTizen()) {
+        if (!this.usesAVPlay()) {
           const video = document.createElement("video");
           video.className = this.video!.className;
           video.playsInline = true;
@@ -2573,7 +2620,7 @@ export class Player {
               if (!(await candidate.seekTo(Math.max(0, position)))) return false;
               await readyVideo();
             }
-            if (onTizen()) {
+            if (this.usesAVPlay()) {
               // Native activation and decoder retirement must not consume the same frame.
               await qualityPaint();
               if (!current() || !candidate.resumePlayback()) return false;
@@ -2637,7 +2684,7 @@ export class Player {
       return true;
     }
 
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       if (this.deferAVPlay(`track:${kind}`, () => this.selectTrack(kind, engineIndex)))
         return true;
       const av = this.avplay();
@@ -2716,7 +2763,7 @@ export class Player {
       else this.hls.recoverMediaError();
       return true;
     }
-    if (!onTizen()) return false;
+    if (!this.usesAVPlay()) return false;
     if (this.deferAVPlay("transport", () => this.warmRecover(kind))) return true;
     try {
       const av = this.avplay();
@@ -2795,7 +2842,7 @@ export class Player {
 
   getStats(): PlaybackStats {
     if (this.android) return this.android.getStats();
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       if (this.nativeSeek)
         return this.nativeStats ?? { engine: "AVPlay", switches: this.switches };
       const stats: PlaybackStats = { engine: "AVPlay", switches: this.switches };
@@ -3002,7 +3049,7 @@ export class Player {
       this.android.seek(target);
       return true;
     }
-    if (!onTizen()) {
+    if (!this.usesAVPlay()) {
       if (!this.video) return finish(false);
       try {
         this.video.currentTime = target;
@@ -3161,7 +3208,7 @@ export class Player {
       this.android.command("pause");
       return true;
     }
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       if (this.deferAVPlay("transport", () => this.pause())) return true;
       try {
         const av = this.avplay()!;
@@ -3212,7 +3259,7 @@ export class Player {
       this.android.command("resume");
       return true;
     }
-    if (onTizen()) {
+    if (this.usesAVPlay()) {
       if (this.deferAVPlay("transport", () => this.resumePlayback())) return true;
       try {
         const av = this.avplay()!;
@@ -3286,6 +3333,9 @@ export class Player {
     this.sourceUrl = "";
     cancelAnimationFrame(this.nativeQualityFrame);
     this.nativeQualityFrame = 0;
+    const videoFallback = this.openRequest?.videoFallback;
+    if (videoFallback) this.detach();
+    if (this.openRequest?.mode === "finite") closeBoost();
     this.openRequest = null;
     this.qualityRenditions = [];
     this.qualityLoading = false;
@@ -3313,7 +3363,7 @@ export class Player {
       this.video.removeAttribute("src");
       this.video.load();
     }
-    if (onTizen()) this.stopAVPlay(release);
+    if (!videoFallback && onTizen()) this.stopAVPlay(release);
   }
 
   private stopAVPlay(release: boolean): void {

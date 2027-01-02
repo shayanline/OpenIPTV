@@ -329,6 +329,16 @@ Held navigation keeps idle category and artwork preparation deferred even when a
 
 ### Native browser playback
 
+Samsung movies and episodes start on AVPlay. If its playhead has not moved within five seconds, AVPlay reports a failure other than an HTTP refusal before the first picture, or two refills interrupt playback within a minute, recovery releases AVPlay and opens the same address and position in a native video element. The playhead is the evidence because AVPlay can reopen a file repeatedly without reporting a fault. An unencrypted MP4 that still carries `pssh` boxes does this on a 2024 S95D. Pauses, seeks and refills around them do not count, and an alternate provider address still takes priority after a reported connection failure. A title that played in the video element starts there next time, with episodes sharing the choice of their series, until the video element fails to start it. An unsuccessful video start returns delayed retries to AVPlay. The video element uses ordinary media loading without a CORS probe, so some embedded tracks may be unavailable. Live TV and catch-up never switch.
+
+#### Loopback delivery for Samsung films
+
+Samsung MP4, MOV and MKV titles reach both players through `services/streamBooster`, which hands the file to a worker with its own loopback socket. This is separate from compatibility mode, which remains opt in and serves only live playlists. The worker keeps one request open to the provider, asks again from the byte it reached when the pace falls well below the best that request managed, and holds at most about 48 MB ahead. Any failure before playback gives the player the original address.
+
+Measured on a 2024 S95D, the browser starts no new request while AVPlay or the video element seeks, including requests from workers and to unrelated hosts. Each waited about 30 seconds, until the player gave up. Streams and sockets already open continued. Connecting a new socket was held up too, and blocked the worker that asked. The worker therefore fetches plain HTTP over connections made ahead of time by a second worker. HTTPS, or a name that cannot be resolved, falls back to `fetch` and keeps that limitation.
+
+When the index at the front of an MP4 contains `pssh` boxes but no encrypted track, those boxes are renamed to `free` as they pass, so AVPlay accepts the file. Files with an encrypted track are passed through unchanged, and an index at the end of the file is not inspected.
+
 Browser native playback requests anonymous CORS access because cross origin media otherwise hides embedded text tracks. A startup access failure retries once without CORS so providers that permit ordinary video playback can still play. Native track discovery refreshes at metadata, data readiness, canplay and playing events, rebinding listeners if the browser replaces its track lists. Browsers may still omit embedded tracks for unsupported containers or codecs. Playback information identifies native file playback separately from native HLS.
 
 ### Stream quality

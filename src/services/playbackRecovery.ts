@@ -54,6 +54,10 @@ export interface RecoverySession {
   /** The open request an ordinary reopen uses. */
   request: PlayerOpenRequest;
   segmentSeconds: number;
+  /** The platform can open this on-demand item with its video element. */
+  allowVideoFallback?: boolean;
+  /** This title was last playable only in the video element, so start there. */
+  startWithVideo?: boolean;
   /** Whether compatibility diagnosis is enabled for this session. */
   compatibility: boolean;
   /** Whether the viewer has asked live channels to keep reconnecting. */
@@ -88,6 +92,8 @@ export interface RecoveryActions {
   fallback(session: RecoverySession): PlayerOpenRequest | null;
   /** An alternate provider address, tried once before diagnosis or HTTP fallback. */
   streamFallback?(session: RecoverySession): PlayerOpenRequest | null;
+  /** The video element proved itself for this target, or failed to. */
+  videoOutcome?(session: RecoverySession, worked: boolean): void;
   /** Open a request and return any adjusted resume position for subsequent attempts. */
   reopen(request: PlayerOpenRequest): PlayerOpenRequest;
   /** Give the engine and decoder back while the app is off screen. */
@@ -104,6 +110,19 @@ export interface RecoveryActions {
  * take twenty to produce a first segment.
  */
 const STARTUP_LIMIT_MS = 30000;
+
+/**
+ * How long AVPlay may sit without a moving playhead before an on-demand title switches to the
+ * video element. The playhead is the evidence, because AVPlay can loop on a file without
+ * reporting any fault, or report playback that never advances.
+ */
+const VIDEO_SWITCH_MS = 5000;
+const VIDEO_WATCH_MS = 500;
+/** This many refills inside the window is stutter rather than one slow moment. */
+const VIDEO_REFILLS = 2;
+const VIDEO_REFILL_WINDOW_MS = 60000;
+/** Refills right after the first picture or a seek are ordinary. */
+const VIDEO_REFILL_GRACE_MS = 5000;
 
 /**
  * Rebuffering shorter than this produces no overlay at all, since a one second refill is
@@ -139,6 +158,8 @@ export const RETRY_DELAYS_MS = [4000, 8000, 15000];
 const MIN_REOPEN_MS = 1000;
 const RATE_LIMIT_FIRST_MS = 30000;
 const RATE_LIMIT_MAX_MS = 300000;
+/** The server answered and said no, which another engine would hear as well. */
+const httpRefusal = (code: string | null) => /\b[45]\d\d\b/.test(code ?? "");
 const rateLimited = (code: string) => /\b429\b|http\s*429\b/i.test(code);
 
 export class PlaybackRecoveryCoordinator {
@@ -175,6 +196,12 @@ export class PlaybackRecoveryCoordinator {
   private compatibilityTried = new Set<string>();
   private fallbackTried = new Set<string>();
   private streamFallbackTried = false;
+  private videoFallbackTried = false;
+  private videoProven = false;
+  private nativeProven = false;
+  private videoWatch: number | undefined;
+  private refills: number[] = [];
+  private refillGraceUntil = 0;
 
   private startupTimer: number | undefined;
   private statusTimer: number | undefined;
@@ -219,6 +246,82 @@ export class PlaybackRecoveryCoordinator {
     window.clearInterval(this.retryTick);
     this.retryTimer = undefined;
     this.retryTick = undefined;
+  }
+
+  private stopVideoWatch() {
+    window.clearInterval(this.videoWatch);
+    this.videoWatch = undefined;
+  }
+
+  /** Whether AVPlay owns an on-demand title that may still move to the video element. */
+  private canSwitchToVideo(): boolean {
+    return (
+      !!this.session?.allowVideoFallback &&
+      !this.videoFallbackTried &&
+      !this.currentRequest?.videoFallback &&
+      !this.offscreen &&
+      !this.disposed
+    );
+  }
+
+  /**
+   * Watch the playhead from the moment AVPlay opens. Kept apart from clearAll because it has to
+   * outlive the recovery steps in between, and pauses, seeks and server backoff do not count.
+   */
+  private armVideoWatch() {
+    this.stopVideoWatch();
+    this.nativeProven = false;
+    this.refills = [];
+    if (!this.canSwitchToVideo()) return;
+    let waited = 0;
+    let moves = 0;
+    let last: number | null = null;
+    this.videoWatch = window.setInterval(() => {
+      if (!this.canSwitchToVideo()) {
+        if (!this.offscreen) this.stopVideoWatch();
+        return;
+      }
+      if (this.pausedActive || this.seekingActive || Date.now() < this.rateLimitUntil) return;
+      const now = this.actions.clock().position;
+      // A resume point arrives as one jump, so only small steps count as playback.
+      if (now !== null && last !== null && now > last && now - last < 3) moves += 1;
+      if (now !== null) last = now;
+      if (moves >= 2) {
+        this.nativeProven = true;
+        this.refillGraceUntil = Date.now() + VIDEO_REFILL_GRACE_MS;
+        this.stopVideoWatch();
+        return;
+      }
+      waited += VIDEO_WATCH_MS;
+      if (waited >= VIDEO_SWITCH_MS) this.switchToVideo("startup-timeout");
+    }, VIDEO_WATCH_MS);
+  }
+
+  private switchToVideo(cause: RecoveryCause) {
+    const session = this.session;
+    if (!session) return;
+    this.token += 1;
+    this.clearAll();
+    this.stopVideoWatch();
+    this.videoFallbackTried = true;
+    this.cause = cause;
+    this.faultCode = null;
+    this.retryIn = 0;
+    this.currentRequest = { ...session.request, videoFallback: true };
+    this.stage = "reopen";
+    this.statusVisible = true;
+    this.emit();
+    this.reopen(this.currentRequest);
+  }
+
+  /** Count one refill, and move a title that keeps stopping. */
+  private refillStutters(): boolean {
+    const now = Date.now();
+    if (!this.nativeProven || this.seekingActive || this.pausedActive) return false;
+    if (now < this.refillGraceUntil || !this.canSwitchToVideo()) return false;
+    this.refills = this.refills.filter((at) => now - at < VIDEO_REFILL_WINDOW_MS);
+    this.refills.push(now);
+    return this.refills.length >= VIDEO_REFILLS;
   }
 
   private clearAll() {
@@ -293,6 +396,10 @@ export class PlaybackRecoveryCoordinator {
       }
       this.stalledFor += STALL_TICK_MS;
       if (this.stalledFor < STALL_LIMIT_MS) return;
+      if (this.canSwitchToVideo()) {
+        this.switchToVideo("frozen-playhead");
+        return;
+      }
       this.faultCode = "STALLED";
       this.cause = "frozen-playhead";
       this.runRecovery(null);
@@ -351,6 +458,11 @@ export class PlaybackRecoveryCoordinator {
         this.reopen(request);
         return;
       }
+    }
+    // Keep provider failover first, and never switch engines over an HTTP refusal.
+    if (this.canSwitchToVideo() && !this.hasPlayed && !httpRefusal(this.faultCode)) {
+      this.switchToVideo(this.cause ?? "engine-media");
+      return;
     }
     if (
       session.compatibility &&
@@ -424,6 +536,7 @@ export class PlaybackRecoveryCoordinator {
       bufferSeconds: opened.bufferSeconds,
       segmentSeconds: opened.segmentSeconds,
     };
+    if (this.videoWatch === undefined) this.armVideoWatch();
     this.armStartup();
     if (!this.hasPlayed && !this.statusVisible) this.armStatusDelay();
   }
@@ -433,6 +546,11 @@ export class PlaybackRecoveryCoordinator {
    * per second, while a reported HTTP 429 retains its longer backoff deadline.
    */
   private scheduleRetry(session: RecoverySession) {
+    // If video never started, spend the ordinary retry budget on the original engine.
+    if (this.currentRequest?.videoFallback && !this.videoProven) {
+      this.currentRequest = session.request;
+      this.actions.videoOutcome?.(session, false);
+    }
     const continuous = session.continuousReconnect;
     if (!continuous && this.attempt >= RETRY_DELAYS_MS.length) {
       this.stage = "terminal";
@@ -503,6 +621,12 @@ export class PlaybackRecoveryCoordinator {
     this.usingRepair =
       session.request.browserRepair || session.request.url !== session.originalUrl;
     this.streamFallbackTried = false;
+    this.videoProven = false;
+    this.videoFallbackTried = !!(session.allowVideoFallback && session.startWithVideo);
+    if (this.videoFallbackTried) {
+      this.currentRequest = { ...session.request, videoFallback: true };
+    }
+    this.armVideoWatch();
     this.armStartup();
     if (!hasPlayed) this.armStatusDelay();
     this.emit();
@@ -563,6 +687,10 @@ export class PlaybackRecoveryCoordinator {
       if (immediate) this.emit();
       return;
     }
+    if (!immediate && this.stage === "idle" && this.refillStutters()) {
+      this.switchToVideo("reported-buffer");
+      return;
+    }
     this.stage = "buffering";
     if (!immediate) this.armStatusDelay();
     // Before the first picture the startup limit still governs. The rebuffer limit exists
@@ -600,6 +728,9 @@ export class PlaybackRecoveryCoordinator {
     this.clearAll();
     this.faultCode = code;
     this.cause = cause;
+    // A refusal or a break in a running picture belongs to ordinary recovery. The reopen it
+    // leads to starts a fresh watch.
+    if (httpRefusal(code) || this.hasPlayed) this.stopVideoWatch();
     if (rateLimited(code)) {
       if (this.rateLimitedOpenAt !== this.lastOpenAt) {
         this.rateLimitedOpenAt = this.lastOpenAt;
@@ -612,7 +743,18 @@ export class PlaybackRecoveryCoordinator {
       this.scheduleRetry(this.session);
       return;
     }
+    // AVPlay naming a format it cannot open says nothing about the other engine.
+    if (
+      faultPolicy(code).terminal &&
+      this.canSwitchToVideo() &&
+      !this.hasPlayed &&
+      !httpRefusal(code)
+    ) {
+      this.switchToVideo(cause);
+      return;
+    }
     if (faultPolicy(code).terminal) {
+      this.stopVideoWatch();
       this.networkRestorePending = false;
       if (this.session.continuousReconnect) {
         this.scheduleRetry(this.session);
@@ -691,6 +833,10 @@ export class PlaybackRecoveryCoordinator {
     this.statusVisible = false;
     this.seenPicture = true;
     this.hasPlayed = true;
+    if (this.currentRequest?.videoFallback && !this.videoProven) {
+      this.videoProven = true;
+      this.actions.videoOutcome?.(this.session, true);
+    }
     this.warmTried = false;
     this.networkRestorePending = false;
     this.emit();
@@ -701,6 +847,7 @@ export class PlaybackRecoveryCoordinator {
   /** Return whether completing a seek reopened the decoder after a network restoration. */
   seeking(active: boolean, paused = this.pausedActive): boolean {
     this.seekingActive = active;
+    this.refillGraceUntil = Date.now() + VIDEO_REFILL_GRACE_MS;
     if (active || !this.networkRestorePending) return false;
     this.pausedActive = paused;
     return this.networkRestored();
@@ -772,6 +919,7 @@ export class PlaybackRecoveryCoordinator {
   /** Release the target, optionally without notifying an owner during cleanup. */
   stop(notify = true): void {
     this.clearAll();
+    this.stopVideoWatch();
     this.token += 1;
     this.session = null;
     this.stage = "idle";
@@ -798,6 +946,7 @@ export class PlaybackRecoveryCoordinator {
   /** The coordinator is finished: no further emission, and every timer is dead. */
   dispose(): void {
     this.clearAll();
+    this.stopVideoWatch();
     this.token += 1;
     this.session = null;
     this.disposed = true;

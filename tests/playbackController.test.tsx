@@ -336,6 +336,95 @@ test.each([false, true])(
   },
 );
 
+test("a silent Samsung episode tries video once and retains the resume point", async () => {
+  playerMock.tizen = true;
+  const { result } = mount();
+  act(() => result.current.start(episode));
+  const player = playerMock.instances[0];
+  await act(async () => vi.advanceTimersByTimeAsync(4_999));
+  expect(player.play).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(player.play.mock.calls[1][0]).toMatchObject({
+    url: episode.url,
+    startSeconds: 25,
+    videoFallback: true,
+  });
+  await act(async () => {
+    player.emit({ type: "error", code: "VIDEO_FALLBACK_FAILED", warmKind: null });
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(player.play.mock.calls[2][0].videoFallback).toBeFalsy();
+  await act(async () => vi.advanceTimersByTimeAsync(40_000));
+  expect(player.play.mock.calls.filter(([request]) => request.videoFallback)).toHaveLength(1);
+});
+
+test("a title that played in video starts there next time, until video fails", async () => {
+  localStorage.removeItem("openiptv.videoEngine");
+  playerMock.tizen = true;
+  const { result } = mount();
+  act(() => result.current.start(episode));
+  const player = playerMock.instances[0];
+  expect(player.play.mock.calls[0][0].videoFallback).toBeFalsy();
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  act(() => player.emit({ type: "playing" }));
+  act(() => result.current.start(movie));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
+  act(() => result.current.start(episode));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBe(true);
+  expect(localStorage.getItem("openiptv.videoEngine")).not.toContain("http");
+  await act(async () => {
+    player.emit({ type: "error", code: "VIDEO_FALLBACK_FAILED", warmKind: null });
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
+  act(() => result.current.start(movie));
+  act(() => result.current.start(episode));
+  expect(player.play.mock.calls.at(-1)![0].videoFallback).toBeFalsy();
+});
+
+test("the alternate provider precedes Samsung video and a new selection starts on AVPlay", async () => {
+  playerMock.tizen = true;
+  const { result } = mount();
+  const fallbackUrl = "https://alternate.invalid/movie.mp4";
+  act(() => result.current.start({ ...movie, fallbackUrl }));
+  const player = playerMock.instances[0];
+  const fail = () => player.emit({
+    type: "error",
+    code: "PLAYER_ERROR_CONNECTION_FAILED",
+    warmKind: null,
+  });
+  await act(async () => {
+    fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    fail();
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(player.play.mock.calls[1][0].url).toBe(fallbackUrl);
+  expect(player.play.mock.calls[1][0].videoFallback).toBeFalsy();
+  expect(player.play.mock.calls[2][0]).toMatchObject({ url: fallbackUrl, videoFallback: true });
+  act(() => result.current.start(episode));
+  expect(player.play.mock.calls[3][0].videoFallback).toBeFalsy();
+});
+
+test.each([
+  [true, "PLAYER_ERROR_CONNECTION_FAILED (http 403)", false],
+  [true, "PLAYER_ERROR_CONNECTION_FAILED (http 429)", false],
+  [true, "PLAYER_ERROR_CONNECTION_FAILED (http 503)", false],
+  [true, "PLAYER_ERROR_CONNECTION_FAILED", true],
+  [false, "PLAYER_ERROR_CONNECTION_FAILED", false],
+] as const)("video fallback exclusions: Tizen %s, %s, started %s", async (tizen, code, started) => {
+  playerMock.tizen = tizen;
+  const { result } = mount();
+  act(() => result.current.start(movie));
+  const player = playerMock.instances[0];
+  await act(async () => {
+    if (started) player.emit({ type: "playing" });
+    player.emit({ type: "error", code, warmKind: null });
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(player.play.mock.calls.some(([request]) => request.videoFallback)).toBe(false);
+});
+
 test("a finite upstream fallback preserves resume position before the first picture", async () => {
   const { result } = mount();
   const target = {
