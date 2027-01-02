@@ -368,7 +368,16 @@ emcc wasm/management-socket.c -o public/wasm/management-socket.wasm -Os --no-ent
   -s "EXPORTED_FUNCTIONS=['_start_server','_receive_request','_request_text','_send_response','_stop_server','_malloc','_free']"
 ```
 
-Its hand written `management-socket.js` loader passes the platform functions directly as WebAssembly imports. It must not wrap or call them in JavaScript because the television refuses host binding calls made outside WebAssembly.
+The module that carries boosted films to the player, used by `src/services/streamBooster.ts`, is built the same way and loaded by its own worker:
+
+```bash
+emcc wasm/stream-socket.c -o public/wasm/stream-socket.wasm -Os --no-entry \
+  -s STANDALONE_WASM=1 -s FILESYSTEM=0 -s ALLOW_MEMORY_GROWTH=0 \
+  -s INITIAL_MEMORY=1048576 -s STACK_SIZE=65536 \
+  -s "EXPORTED_FUNCTIONS=['_exchange_buffer','_start_server','_accept_client','_receive_from','_send_to','_close_client','_connect_to','_stop_server']"
+```
+
+The management module's hand written `management-socket.js` loader passes the platform functions directly as WebAssembly imports. It must not wrap or call them in JavaScript because the television refuses host binding calls made outside WebAssembly.
 
 The imported signatures come from Samsung's `system/include/libc/socket_host.h`, rather than the POSIX declarations. In particular, `__wasm_accept` takes five arguments: descriptor, address, address capacity, output length pointer and flags. Passing a three argument POSIX import prevents the module from instantiating on the television. `wasm:check` links the management module against typed WebAssembly exports with Samsung's signatures, so a JavaScript mock cannot conceal that mismatch.
 

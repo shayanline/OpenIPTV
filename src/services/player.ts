@@ -26,6 +26,7 @@ import {
   type AVPlayStreamInfo,
 } from "./playbackTracks";
 import { parseAvPlayLiveRange, SEEK_TIMEOUT_MS } from "./playbackRange";
+import { canBoost, closeBoost, openBoost } from "./streamBooster";
 import { prefersNativeHls } from "./tvPlatform";
 import {
   autoLiveVideoRect,
@@ -177,6 +178,7 @@ declare global {
       network?: {
         getIp?: () => string;
         isConnectedToGateway?: () => boolean;
+        getDns?: () => string;
         NetworkState?: {
           GATEWAY_CONNECTED: number;
           GATEWAY_DISCONNECTED: number;
@@ -971,12 +973,28 @@ export class Player {
       this.attach(video);
       this.ownsVideo = true;
       this.emit({ type: "buffering-start" });
-      this.playNative(video, url, startSeconds, generation);
+      this.boosted(url, generation, (address) =>
+        this.playNative(video, address, startSeconds, generation),
+      );
     } else if (this.usesAVPlay()) {
       const bitrate = this.options.initialBitrate;
       this.options.initialBitrate = undefined;
-      this.playAVPlay(url, bufferSeconds, startSeconds, generation, bitrate);
+      const open = (address: string) =>
+        this.playAVPlay(address, bufferSeconds, startSeconds, generation, bitrate);
+      if (mode === "finite") this.boosted(url, generation, open);
+      else open(url);
     } else void this.playBrowser(url, browserRepair, startSeconds, generation);
+  }
+
+  /** Open a film through the loopback booster when it can help, and directly when it cannot. */
+  private boosted(url: string, generation: number, open: (address: string) => void): void {
+    if (!canBoost(url)) {
+      open(url);
+      return;
+    }
+    void openBoost(url, () => this.getPosition()).then((address) => {
+      if (generation === this.generation) open(address ?? url);
+    });
   }
 
   /**
@@ -3317,6 +3335,7 @@ export class Player {
     this.nativeQualityFrame = 0;
     const videoFallback = this.openRequest?.videoFallback;
     if (videoFallback) this.detach();
+    if (this.openRequest?.mode === "finite") closeBoost();
     this.openRequest = null;
     this.qualityRenditions = [];
     this.qualityLoading = false;

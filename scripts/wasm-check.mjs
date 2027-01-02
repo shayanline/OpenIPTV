@@ -31,6 +31,9 @@ const MANAGEMENT_GLUE = "public/wasm/management-socket.js";
 const MANAGEMENT_WORKER = "public/wasm/management-socket.worker.js";
 const MANAGEMENT_MODULE = "public/wasm/management-socket.wasm";
 const MANAGEMENT_SOURCE = "wasm/management-socket.c";
+const STREAM_WORKER = "public/wasm/stream-socket.worker.js";
+const STREAM_MODULE = "public/wasm/stream-socket.wasm";
+const STREAM_SOURCE = "wasm/stream-socket.c";
 const SUMS = "wasm/checksums.txt";
 
 /**
@@ -43,11 +46,11 @@ const SUMS = "wasm/checksums.txt";
  */
 const HEADER = `# What the committed WebAssembly modules were built from, so changes cannot drift apart.
 #
-# The compatibility module needs Samsung's Emscripten fork, while the management module imports the
-# same socket ABI directly. The built files are committed because CI does not rebuild either module.
+# The compatibility module needs Samsung's Emscripten fork, while the management and
+# stream modules import the same socket ABI directly. The built files are committed because CI does not rebuild them.
 # Editing C without rebuilding, or replacing a binary without its source, fails this check.
 #
-# Both build recipes are in docs/testing.md.
+# The build recipes are in docs/testing.md.
 # Regenerate with: npm run wasm:sums
 `;
 
@@ -61,6 +64,9 @@ if (process.argv.includes("--write")) {
     MANAGEMENT_GLUE,
     MANAGEMENT_MODULE,
     MANAGEMENT_WORKER,
+    STREAM_SOURCE,
+    STREAM_MODULE,
+    STREAM_WORKER,
   ].map((file) => {
     const digest = createHash("sha256").update(readFileSync(file)).digest("hex");
     return `${digest}  ${file}`;
@@ -127,6 +133,26 @@ for (const name of supplied) {
     console.log(`  note: ${WORKER} supplies ${name}, which the module never asks for`);
 }
 
+let compiledStream;
+try {
+  compiledStream = await WebAssembly.compile(readFileSync(STREAM_MODULE));
+} catch (error) {
+  complaints.push(`${STREAM_MODULE} is not something a browser will compile: ${error.message}`);
+}
+if (compiledStream) {
+  const streamWorker = readFileSync(STREAM_WORKER, "utf8");
+  for (const { name } of WebAssembly.Module.imports(compiledStream)) {
+    if (!streamWorker.includes(`${name}:`))
+      complaints.push(
+        `${STREAM_MODULE} asks the host for ${name} and ${STREAM_WORKER} does not supply it`,
+      );
+  }
+  const exported = new Set(WebAssembly.Module.exports(compiledStream).map(({ name }) => name));
+  for (const [, name] of streamWorker.matchAll(/(?:api|exports)\.(\w+)\(/g)) {
+    if (!exported.has(name)) complaints.push(`${STREAM_MODULE} no longer exports ${name}`);
+  }
+}
+
 const managementExports = new Set(
   compiledManagement
     ? WebAssembly.Module.exports(compiledManagement).map(({ name }) => name)
@@ -172,6 +198,7 @@ if (compiledManagement) {
     ["__wasm_close", 1],
     ["__wasm_poll", 3],
     ["__wasm_accept", 5],
+    ["__wasm_connect", 3],
     ["__wasm_recv", 4],
     ["__wasm_send", 4],
   ];
@@ -215,12 +242,16 @@ if (compiledManagement) {
     ...section(10, [count, ...signatures.flatMap(() => [4, 0, 65, 0, 11])]),
   ]);
   const env = new WebAssembly.Instance(new WebAssembly.Module(fixture)).exports;
-  try {
-    new WebAssembly.Instance(compiledManagement, { env });
-  } catch (error) {
-    complaints.push(
-      `${MANAGEMENT_MODULE} does not link against Samsung's socket ABI: ${error.message}`,
-    );
+  for (const [file, compiled] of [
+    [MANAGEMENT_MODULE, compiledManagement],
+    [STREAM_MODULE, compiledStream],
+  ]) {
+    if (!compiled) continue;
+    try {
+      new WebAssembly.Instance(compiled, { env });
+    } catch (error) {
+      complaints.push(`${file} does not link against Samsung's socket ABI: ${error.message}`);
+    }
   }
 }
 
