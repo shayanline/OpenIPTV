@@ -79,9 +79,11 @@ To update on a Samsung TV, install the latest `OpenIPTV.wgt` from the [latest re
 
 The browser demo needs HTTPS provider addresses that allow browser access through CORS. Browser codec and audio or subtitle track support can also differ from the TV app, so a source that fails in the demo may still work on your TV.
 
+OpenIPTV reads supported Kodi M3U playback and DRM settings, including inline ClearKey and license server configuration. Availability depends on the device's codecs, CDM and request support. [Kodi playlist compatibility](docs/kodi-playback.md) lists the exact mappings and platform limits for Android, Samsung and the shared web builds.
+
 Phone pairing uses HTTP on your local network. Use it only on a trusted network and never expose the dashboard to the internet.
 
-[Report a bug](https://github.com/shayanline/OpenIPTV/issues/new?template=bug_report.yml) with your app version, TV model and what happened. Do not include provider passwords, playlist addresses containing credentials or pairing codes. Report security issues through the [security policy](SECURITY.md).
+[Report a bug](https://github.com/shayanline/OpenIPTV/issues/new?template=bug_report.yml) with your app version, TV model and what happened. Do not include provider passwords, playlist addresses containing credentials, DRM keys or pairing codes. Report security issues through the [security policy](SECURITY.md).
 
 ## Contributing and licence
 

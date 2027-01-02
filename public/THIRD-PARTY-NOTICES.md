@@ -12,6 +12,10 @@ This file lives in `public/` because Vite copies it and the licence texts into `
 
 **hls.js**, version 1.7.4, Apache License 2.0, Copyright 2017 Dailymotion. The shared build ships its separate UMD script and loads it on demand when HTML video needs MSE or compatibility repair. Samsung AVPlay and preferred native HLS avoid loading it. Parts derive from videojs-contrib-hls, Copyright 2013 to 2015 Brightcove, under the same licence. Both notices are in [licenses/hls.js.txt](licenses/hls.js.txt) exactly as published, with the full licence in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
+**Shaka Player**, version 5.3.9, Apache License 2.0, Copyright 2016 Google LLC. The shared build includes its classic script, which loads on demand for configured DASH and HLS playback outside Android. The published licence and bundled component notices are in [licenses/shaka-player.txt](licenses/shaka-player.txt).
+
+**js-md5**, version 0.8.3, MIT License, Copyright 2014-2023 Chen, Yi-Cyuan. It formats the challenge identifier required by some Kodi license URLs. It does not authenticate data or protect stored information. The licence is in [licenses/js-md5.txt](licenses/js-md5.txt).
+
 **Lucide Icons**, SVG icon geometry from the Lucide project, ISC License, Copyright 2026 Lucide Icons and Contributors. Some icons derive from Feather Icons under the MIT License, Copyright 2013-present Cole Bemis. The application embeds the selected SVG paths directly without the Lucide runtime package. The licence texts and attribution are in [licenses/lucide.txt](licenses/lucide.txt).
 
 **flag-icons**, version 7.3.2, MIT, Copyright (c) 2013 Panayiotis Lipiridis. Only the selected 4x3 SVGs from the [flag-icons v7.3.2 source](https://github.com/lipis/flag-icons/tree/v7.3.2) ship with the application. No JavaScript or CSS runtime package is included. The licence text is in [licenses/flag-icons.txt](licenses/flag-icons.txt).
@@ -40,7 +44,7 @@ Text in [licenses/react.txt](licenses/react.txt), which covers both packages.
 
 ## Additional Android libraries
 
-The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, and Guava support libraries. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
+The Android APK additionally contains AndroidX Activity, WebKit, Media3 and their AndroidX support libraries, Kotlin and kotlinx.coroutines, Guava support libraries, OkHttp and Okio. These libraries use the Apache License 2.0, which is included in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Attribution is in [licenses/android.txt](licenses/android.txt). The Media3 HTTP data source uses OkHttp and Okio for scoped playback requests and a private session cookie store. Their direct versions are pinned in `android/app/build.gradle.kts` and `android/build.gradle.kts`. They are Android dependencies and are not added to the Samsung widget or browser JavaScript bundle.
 
 **Media3 FFmpeg decoder**, version 1.11.1+2, published by put.io as `io.put:media3-ffmpeg-decoder`, supplies an optional Android audio renderer. Its Media3 Java and JNI code uses Apache License 2.0. Its FFmpeg n7.1.5 libraries, copyright 2000 to 2026 the FFmpeg developers, use LGPL 2.1 or later. OpenIPTV uses them under LGPL 2.1. The decoder remains a separate `libffmpegJNI.so` library and is loaded only on Android 8 or newer. Native decoders remain preferred. The library is not added to the Samsung widget or browser JavaScript bundle.
 

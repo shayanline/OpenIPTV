@@ -145,9 +145,14 @@ Vitest resolves imports through Vite, matching the application. Test files under
 | `playbackRecovery` | Startup, rebuffering, frozen playheads, sequential recovery, fallback, retries and visibility. |
 | `playbackController` | Tuning, preview state, resume, track memory, delayed status and reconnect sessions. |
 | `playbackDeck` | Control order, focus, seeking, Go live and dismissal. |
+| `kodi`, `kodiOptions`, `kodiLicense`, `kodiDash`, `kodiSdk` | Entry scoping, property validation, license formats, isolated credentials, manifest refresh state and configuration accepted by the installed Shaka SDK. |
 | `keyLaws` | Surface transitions, track drawers, subtitles, Guide, Stop and progress migration. |
 
 Add a row to the transition matrix in `tests/keyLaws.test.tsx` when introducing a focus owning surface. Recovery fixtures inspect sanitised state without addresses, engine strings or provider details.
+
+For ClearKey playback, use a locally generated encrypted DASH stream and two M3U entries with the same synthetic keys in the modern and legacy formats. Check for an advancing playhead with each entry, then tune an ordinary channel and confirm the DASH connection closes. On Samsung, test both directions of the switch in the packaged app. A browser or simulator can check shared wiring but cannot establish support on a TV model.
+
+The [Kodi compatibility matrix](kodi-playback.md) describes the configured playback paths. Use synthetic endpoints when exercising license and header behaviour. Native regression cases in `KodiPlaybackTest`, `KodiOptionsTest`, `KodiLicenseTest` and `KodiHttpTest` cover actual Media3 parser and selector integration, license formatting, cookie scope, redirect credential removal and cancellation of an owned response body. Building their APK only checks compilation and packaging. Run them in an Android TV emulator during the approved final verification phase, then distinguish those results from physical device CDM and protected playback evidence.
 
 ### VOD catalogue and interface
 

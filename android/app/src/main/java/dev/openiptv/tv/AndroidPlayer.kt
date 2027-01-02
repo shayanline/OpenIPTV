@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.View
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -17,16 +18,23 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -50,6 +58,9 @@ internal class AndroidPlayer(
     private var audioDecoderName: String? = null
     private var mediaSession: MediaSession? = null
     private var address: String? = null
+    private var clearKeyResponse: ByteArray? = null
+    private var kodi: KodiPlayback? = null
+    private var adaptiveGuesses: List<String?>? = null
     private var finite = false
     private var positionMs = 0L
     private var wantsPlay = true
@@ -93,6 +104,26 @@ internal class AndroidPlayer(
             event("error", "INVALID_URI")
             return
         }
+        try {
+            kodi = command.optJSONObject("inputstream")?.let {
+                KodiPlayback(it, command.optJSONObject("clearKeys"))
+            }
+        } catch (error: KodiPlaybackException) {
+            event("error", error.code)
+            return
+        }
+        if (kodi == null && command.has("clearKeys")) {
+            val response = command.optJSONObject("clearKeys")?.let(::localClearKeyResponse)
+            if (response == null) {
+                event("error", "INVALID_CLEARKEY")
+                return
+            }
+            if (!FrameworkMediaDrm.isCryptoSchemeSupported(C.CLEARKEY_UUID)) {
+                event("error", "ERROR_CODE_DRM_SCHEME_UNSUPPORTED")
+                return
+            }
+            clearKeyResponse = response
+        }
         address = url
         finite = command.optString("mode") == "finite"
         positionMs = (command.optDouble("startSeconds", 0.0).coerceAtLeast(0.0) * 1_000).toLong()
@@ -101,22 +132,54 @@ internal class AndroidPlayer(
         previousFormat = null
         readQuality(command)
         val extension = Uri.parse(url).lastPathSegment.orEmpty().substringAfterLast('.', "")
-        inferHls = !finite && extension.lowercase() !in
-            setOf("m3u8", "mpd", "ism", "ts", "mpegts", "mp4", "mkv", "webm", "mp3", "aac")
+        adaptiveGuesses = kodi?.mimeGuesses(url)
+        inferHls = kodi?.mimeTypeFor(url) == null && clearKeyResponse == null && !finite && extension.lowercase() !in
+            setOf("m3u8", "mpd", "ism", "ts", "mpegts", "mp4", "mkv", "webm", "mp3", "aac") &&
+            adaptiveGuesses == null &&
+            Util.inferContentTypeForUriAndMimeType(Uri.parse(url), null) == C.CONTENT_TYPE_OTHER
         setFit(command.optString("fit", "fit"))
         if (foreground) prepare()
     }
 
     private fun prepare(staging: Boolean = false) {
+        try {
+            prepareSource(staging)
+        } catch (error: Exception) {
+            if (staging) throw error
+            event("error", (error as? KodiPlaybackException)?.code ?: "ERROR_CODE_UNSPECIFIED")
+            stop()
+        }
+    }
+
+    private fun prepareSource(staging: Boolean) {
         val url = address ?: return
-        val source = DefaultMediaSourceFactory(
+        val inferredMime = if (adaptiveGuesses != null) adaptiveGuesses?.first()
+            else kodi?.mimeTypeFor(url) ?: if (clearKeyResponse != null) MimeTypes.APPLICATION_MPD
+            else if (inferHls) MimeTypes.APPLICATION_M3U8 else null
+        val source = kodi?.sourceFactory(url, inferredMime) ?: DefaultMediaSourceFactory(
             DefaultHttpDataSource.Factory()
                 .setUserAgent("OpenIPTV/${BuildConfig.VERSION_NAME}")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true),
         )
-        val owned = ExoPlayer.Builder(context, playbackRenderers(context))
+        val item = MediaItem.Builder().setUri(url)
+        inferredMime?.let(item::setMimeType)
+        kodi?.configureItem(item)
+        val response = clearKeyResponse
+        if (response != null) {
+            source.setDrmSessionManagerProvider {
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setMultiSession(true)
+                    .build(LocalMediaDrmCallback(response))
+            }
+            item.setMimeType(MimeTypes.APPLICATION_MPD)
+                .setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build())
+        } else if (inferHls) {
+            item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        val owned = ExoPlayer.Builder(context, kodi?.renderers(context) ?: playbackRenderers(context))
             .setMediaSourceFactory(source).setBandwidthMeter(bandwidthMeter).build()
         if (staging) qualityCandidate = owned
         else {
@@ -126,6 +189,7 @@ internal class AndroidPlayer(
         }
         owned.trackSelectionParameters = owned.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        kodi?.configureTracks(owned)
         applyQuality(owned, Tracks.EMPTY)
         owned.setAudioAttributes(
             AudioAttributes.Builder()
@@ -158,6 +222,12 @@ internal class AndroidPlayer(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (player === owned && isPlaying) event("playing")
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                if (player !== owned) return
+                val start = kodi?.seekStartMs(owned) ?: 0L
+                if (start > 0 && owned.currentPosition < start) owned.seekTo(start)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -200,31 +270,44 @@ internal class AndroidPlayer(
                     return
                 }
                 if (player !== owned) return
-                // Extensionless live URLs can carry either HLS or a progressive TS stream.
-                if (inferHls && error.errorCode in setOf(
-                        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-                        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
-                    )
-                ) {
-                    inferHls = false
-                    release()
-                    prepare()
-                    return
-                }
                 var cause: Throwable? = error
                 var status: Int? = null
                 while (cause != null) {
+                    if (cause is KodiPlaybackException) {
+                        event("error", cause.code)
+                        return
+                    }
                     if (cause is HttpDataSource.InvalidResponseCodeException) {
                         status = cause.responseCode
                         break
                     }
                     cause = cause.cause
                 }
+                if (error.errorCode in setOf(
+                        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+                    ) && (inferHls || (adaptiveGuesses?.size ?: 0) > 1)
+                ) {
+                    inferHls = false
+                    adaptiveGuesses = adaptiveGuesses?.drop(1)
+                    release()
+                    prepare()
+                    return
+                }
                 val suffix = if (status != null) " (http $status)" else ""
                 event("error", "${error.errorCodeName}$suffix")
             }
         })
         owned.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadCompleted(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+            ) {
+                if (player === owned && mediaLoadData.dataType == C.DATA_TYPE_MANIFEST)
+                    adaptiveGuesses = adaptiveGuesses?.take(1)
+            }
+
             override fun onAudioDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
                 decoderName: String,
@@ -256,9 +339,9 @@ internal class AndroidPlayer(
             }
         })
         if (!staging) bindMediaSession(owned)
-        val item = MediaItem.Builder().setUri(url)
-        if (inferHls) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-        owned.setMediaItem(item.build())
+        if (!finite && kodi?.fromBeginning == true && kodi?.windowLimitMs == 0L)
+            owned.setMediaItem(item.build(), 0L)
+        else owned.setMediaItem(item.build())
         val start = if (staging) player?.currentPosition ?: 0 else positionMs
         if (finite && start > 0) owned.seekTo(start)
         owned.prepare()
@@ -373,7 +456,8 @@ internal class AndroidPlayer(
         val current = player ?: return
         if (!seconds.isFinite() || (!finite && !current.isCurrentMediaItemSeekable)) return
         val end = if (current.duration > 0) current.duration - 1 else Long.MAX_VALUE
-        current.seekTo((seconds.coerceAtLeast(0.0) * 1_000).toLong().coerceAtMost(end))
+        val start = kodi?.seekStartMs(current) ?: 0L
+        current.seekTo((seconds.coerceAtLeast(0.0) * 1_000).toLong().coerceIn(start, end.coerceAtLeast(start)))
         publishState()
     }
 
@@ -494,6 +578,7 @@ internal class AndroidPlayer(
                 if (result.size >= 512) return result
                 val format = group.getTrackFormat(index)
                 if (!group.isTrackSupported(index) || format.roleFlags and C.ROLE_FLAG_TRICK_PLAY != 0) continue
+                if (kodi?.allows(format) == false) continue
                 result.add(VideoChoice(group.mediaTrackGroup, index, format))
             }
         }
@@ -512,15 +597,16 @@ internal class AndroidPlayer(
     private fun applyQuality(current: ExoPlayer, tracks: Tracks) {
         if (qualityCandidate != null && current === player) return
         val choices = videoChoices(tracks)
-        val fixed = fixedVideoChoice(choices)
-        val mode = if (quality.mode == "fixed" && fixed == null && choices.isNotEmpty()) {
+        val outside = kodi?.allows(quality.width, quality.height, quality.bitrate) == false
+        val fixed = if (outside) null else fixedVideoChoice(choices)
+        val mode = if (quality.mode == "fixed" && (outside || fixed == null && choices.isNotEmpty())) {
             defaultQuality
         } else quality.mode
         val parameters = current.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .setViewportSizeToPhysicalDisplaySize(true)
-            .setMinVideoSize(0, 0).setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-            .setMinVideoBitrate(0).setMaxVideoBitrate(Int.MAX_VALUE)
+            .setMinVideoSize(0, 0).setMaxVideoSize(kodi?.maxWidth ?: Int.MAX_VALUE, kodi?.maxHeight ?: Int.MAX_VALUE)
+            .setMinVideoBitrate(0).setMaxVideoBitrate(kodi?.maxBandwidth ?: Int.MAX_VALUE)
             .setForceHighestSupportedBitrate(mode == "highest")
             .setForceLowestBitrate(mode == "lowest")
         if (mode != "adaptive") parameters.clearViewportSizeConstraints()
@@ -577,7 +663,8 @@ internal class AndroidPlayer(
         val alreadyAdaptive = quality.mode == "adaptive" &&
             !parameters.forceHighestSupportedBitrate && !parameters.forceLowestBitrate &&
             parameters.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO }
-        if (hasPicture && !sameFormat && !alreadyAdaptive) beginQualitySwitch()
+        if (hasPicture && !sameFormat && !alreadyAdaptive && kodi == null && clearKeyResponse == null)
+            beginQualitySwitch()
         else applyQuality(current, current.currentTracks)
         publishQualities(current.currentTracks)
     }
@@ -610,10 +697,15 @@ internal class AndroidPlayer(
     }
 
     fun stop() {
+        val previousKodi = kodi
         address = null
+        clearKeyResponse = null
+        kodi = null
+        adaptiveGuesses = null
         positionMs = 0
         session = 0
         release()
+        previousKodi?.close()
     }
 
     private fun release() {
@@ -674,7 +766,7 @@ internal class AndroidPlayer(
                     "duration",
                     if (current.duration == C.TIME_UNSET) JSONObject.NULL else current.duration / 1_000.0,
                 )
-                .put("seekableStart", if (seekable) 0.0 else JSONObject.NULL)
+                .put("seekableStart", if (seekable) (kodi?.seekStartMs(current) ?: 0L) / 1_000.0 else JSONObject.NULL)
                 .put("seekableEnd", if (seekable) current.duration / 1_000.0 else JSONObject.NULL)
                 .put("engineLiveEdge", if (!finite && seekable) current.duration / 1_000.0 else JSONObject.NULL)
                 .put("segmentSeconds", if (segment != null && segment > 0) segment / 1_000_000.0 else JSONObject.NULL)
@@ -701,3 +793,23 @@ internal class AndroidPlayer(
         }
     }
 }
+
+private val hexClearKey = Regex("[0-9a-f]{32}")
+
+internal fun localClearKeyResponse(keys: JSONObject): ByteArray? {
+    if (keys.length() !in 1..64) return null
+    val jwks = JSONArray()
+    for (id in keys.keys()) {
+        val key = keys.opt(id) as? String ?: return null
+        if (!hexClearKey.matches(id) || !hexClearKey.matches(key)) return null
+        jwks.put(
+            JSONObject().put("kty", "oct").put("kid", encodeClearKey(id)).put("k", encodeClearKey(key)),
+        )
+    }
+    return JSONObject().put("keys", jwks).put("type", "temporary").toString().toByteArray()
+}
+
+private fun encodeClearKey(hex: String): String = Base64.encodeToString(
+    ByteArray(16) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() },
+    Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+)

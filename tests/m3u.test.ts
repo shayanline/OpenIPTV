@@ -222,6 +222,78 @@ http://example.com/a.m3u8`);
   assert.equal(channels[0].url, "http://example.com/a.m3u8");
 });
 
+const kid = "01".repeat(16);
+const secondKid = "ab".repeat(16);
+const clearKey = "23".repeat(16);
+const secondKey = "cd".repeat(16);
+const modernDrm = (keyids: unknown) =>
+  `#KODIPROP:inputstream.adaptive.drm=${JSON.stringify({ "org.w3.clearkey": { license: { keyids } } })}`;
+const legacyDrm = `#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|${kid}:${clearKey},${secondKid.toUpperCase()}:${secondKey.toUpperCase()}`;
+
+test("Kodi DRM directives attach equivalent ClearKey maps only to their own entries", async () => {
+  const keys = { [kid]: clearKey, [secondKid]: secondKey };
+  const playlist = `#EXTM3U
+${legacyDrm}
+#EXTINF:-1,Clear before
+https://example.invalid/clear-before.m3u8
+#EXTINF:-1,Modern DRM
+#EXTVLCOPT:network-caching=1000
+${modernDrm({ [kid]: clearKey, [secondKid.toUpperCase()]: secondKey.toUpperCase() })}
+https://example.invalid/modern.mpd?token=fixture
+#EXTINF:-1,Legacy DRM
+${legacyDrm}
+https://example.invalid/legacy.mpd
+#EXTINF:-1,Abandoned entry
+${legacyDrm}
+#EXTINF:-1,Clear after
+https://example.invalid/clear-after.m3u8`;
+  const channels = parseM3U(playlist);
+  assert.deepEqual(
+    channels.map((channel) => [channel.name, channel.clearKeys]),
+    [
+      ["Clear before", undefined],
+      ["Modern DRM", keys],
+      ["Legacy DRM", keys],
+      ["Clear after", undefined],
+    ],
+  );
+  assert.equal(channels[1].url, "https://example.invalid/modern.mpd?token=fixture");
+  assert.deepEqual(await parseM3UInSlices(playlist), channels);
+});
+
+test("valid Kodi DRM JSON takes precedence over the legacy property regardless of order", () => {
+  const json = modernDrm({ [kid]: secondKey });
+  for (const directives of [[json, legacyDrm], [legacyDrm, json]]) {
+    const [channel] = parseM3U(`#EXTINF:-1,DRM
+${directives.join("\n")}
+https://example.invalid/live.mpd`);
+    assert.deepEqual(channel.clearKeys, { [kid]: secondKey });
+  }
+});
+
+test("malformed and unsupported Kodi DRM directives do not reject playlist entries", () => {
+  for (const directive of [
+    "#KODIPROP:inputstream.adaptive.drm={",
+    '#KODIPROP:inputstream.adaptive.drm={"com.widevine.alpha":{}}',
+    modernDrm([]),
+    modernDrm({ [kid]: 123 }),
+    modernDrm({ [kid]: clearKey, [secondKid]: "short" }),
+    `${legacyDrm},invalid`,
+    "#KODIPROP:inputstream.adaptive.drm_legacy=org.w3.clearkey|https://example.invalid/license",
+  ]) {
+    const [channel] = parseM3U(`#EXTINF:-1,DRM
+${directive}
+https://example.invalid/live.mpd`);
+    assert.equal(channel.clearKeys, undefined);
+    assert.equal(channel.name, "DRM");
+  }
+  const [fallback] = parseM3U(`#EXTINF:-1,DRM
+${legacyDrm}
+${modernDrm(null)}
+https://example.invalid/live.mpd`);
+  assert.deepEqual(fallback.clearKeys, { [kid]: clearKey, [secondKid]: secondKey });
+});
+
 test("#EXTGRP supplies the group when group-title is absent", () => {
   const [c] = parseM3U(`#EXTINF:-1,A
 #EXTGRP:Sport

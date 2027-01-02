@@ -1,4 +1,5 @@
 import type { Channel, XmltvChannel } from "../types";
+import { kodiPlayback, MAX_KODI_PROPERTIES } from "./kodi";
 import { createWorkSlicer } from "./slices";
 
 /**
@@ -108,7 +109,13 @@ function guideShift(value: string | undefined): number | undefined {
 function m3uParser(playlistUrl?: string) {
   const channels: Channel[] = [];
   let pending:
-    | (Partial<Channel> & { guideName: string; guideUrls: string[]; guideShift: number })
+    | (Partial<Channel> & {
+        guideName: string;
+        guideUrls: string[];
+        guideShift: number;
+        kodi: Record<string, string>;
+        kodiBytes: number;
+      })
     | null = null;
   let defaultGuideUrls: string[] = [];
   let defaultGuideShift = 0;
@@ -189,6 +196,8 @@ function m3uParser(playlistUrl?: string) {
       const attrs = attributes(attrText);
       const channelGuideUrls = guideUrls(attrs, playlistUrl);
       pending = {
+        kodi: Object.create(null) as Record<string, string>,
+        kodiBytes: 0,
         id: attrs["tvg-id"] || "",
         name: attrs["tvg-name"] || title || "Unnamed",
         logo: attrs["tvg-logo"] || "",
@@ -220,6 +229,26 @@ function m3uParser(playlistUrl?: string) {
       group = line.slice(8).trim();
       return;
     }
+    if (pending && line.startsWith("#KODIPROP:")) {
+      const equal = line.indexOf("=", 10);
+      if (equal < 0) return;
+      const property = line.slice(10, equal).trim();
+      const name = property.startsWith("inputstream.adaptive.")
+        ? property.slice("inputstream.adaptive.".length)
+        : property;
+      if (!property.startsWith("inputstream.adaptive.") &&
+        !["inputstream", "inputstreamaddon", "mimetype"].includes(property)) return;
+      const value = line.slice(equal + 1);
+      const bytes = pending.kodiBytes - (pending.kodi[name]?.length ?? 0) + value.length;
+      if (value.length > 65_536 || bytes > 131_072 ||
+        Object.keys(pending.kodi).length >= MAX_KODI_PROPERTIES)
+        pending.kodi.property_limit = "";
+      else {
+        pending.kodi[name] = value;
+        pending.kodiBytes = bytes;
+      }
+      return;
+    }
     // Any other directive, and any tag someone forgot the '#' on, is not a url.
     if (line.startsWith("#") || KNOWN_TAG.test(line)) return;
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(line)) return;
@@ -234,6 +263,8 @@ function m3uParser(playlistUrl?: string) {
       const nextNumber = previousNumber + 1;
       const number =
         pending.number ?? (Number.isSafeInteger(nextNumber) ? nextNumber : channels.length + 1);
+      const inputstream = kodiPlayback(pending.kodi);
+      const clearKeys = inputstream?.drm?.length === 1 ? inputstream.drm[0].clearKeys : undefined;
       let xmltv: Channel["xmltv"];
       if (pending.guideUrls.length) {
         const sourceKey = JSON.stringify(pending.guideUrls);
@@ -274,6 +305,8 @@ function m3uParser(playlistUrl?: string) {
             ? baseFingerprint
             : `${baseFingerprint}${occurrence.toString(16).padStart(8, "0")}`,
         url: line,
+        ...(clearKeys ? { clearKeys } : {}),
+        ...(inputstream ? { inputstream } : {}),
         quality: pending.quality || "",
         number,
         ...(xmltv ? { xmltv } : {}),

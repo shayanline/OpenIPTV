@@ -1,4 +1,6 @@
+import type { ClearKeys } from "../types";
 import { androidCommand, subscribeAndroid } from "./android";
+import type { KodiPlayback } from "./kodi";
 import type { Fit, PlaybackClock, PlaybackStats, PlayerEvent } from "./player";
 import { normalizeBrowserTracks, type BrowserTrackSource } from "./playbackTracks";
 import type {
@@ -35,6 +37,8 @@ export class AndroidPlayer {
     startSeconds: number,
     quality: StreamQualityChoice = "adaptive",
     defaultQuality: StreamQualityMode = "adaptive",
+    clearKeys?: ClearKeys,
+    inputstream?: KodiPlayback,
   ): void {
     this.session = ++nextSession;
     this.position = null;
@@ -145,6 +149,8 @@ export class AndroidPlayer {
       startSeconds,
       quality,
       defaultQuality,
+      ...(clearKeys ? { clearKeys } : {}),
+      ...(inputstream ? { inputstream } : {}),
     });
   }
 
